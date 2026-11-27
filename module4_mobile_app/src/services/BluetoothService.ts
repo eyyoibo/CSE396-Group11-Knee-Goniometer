@@ -6,11 +6,10 @@
  * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
  */
 
+import { ConnectionState } from '../data/DataSource';
 import { parsePacket as decodePacket, TelemetryData } from '../protocol/packet';
 
-export type { TelemetryData };
-
-export type ConnectionState = 'DISCONNECTED' | 'SCANNING' | 'CONNECTING' | 'CONNECTED';
+export type { ConnectionState, TelemetryData };
 
 export class BluetoothService {
   private static instance: BluetoothService;

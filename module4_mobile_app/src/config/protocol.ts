@@ -34,6 +34,15 @@ export const PacketOffset = {
   crc16: 26,
 } as const;
 
+/**
+ * Enkoder parametreleri: 5000 PPR, 4x kuadratur -> tur basina 20000 sayim.
+ * (Eski esp32_encoder.ino prototipi 600 PPR kullaniyordu.)
+ */
+export const ENCODER_PPR = 5000;
+export const QUADRATURE_MULTIPLIER = 4;
+export const COUNTS_PER_REV = ENCODER_PPR * QUADRATURE_MULTIPLIER;
+export const DEG_PER_COUNT = 360 / COUNTS_PER_REV;
+
 /** Telemetri gonderim frekansi. */
 export const TX_FREQ_HZ = 50;
 export const TX_PERIOD_MS = 1000 / TX_FREQ_HZ;
