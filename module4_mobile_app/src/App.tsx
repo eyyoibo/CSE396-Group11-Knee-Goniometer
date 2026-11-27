@@ -11,8 +11,9 @@ import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
+import { DashboardScreen } from './screens/DashboardScreen';
+
 // TODO: Ekran bilesenlerini import et
-// import { DashboardScreen } from './screens/DashboardScreen';
 // import { ControlScreen } from './screens/ControlScreen';
 // import { BluetoothService } from './services/BluetoothService';
 
@@ -38,12 +39,7 @@ export default function App() {
 
         {/* Ekran Icerik Alani */}
         <View style={styles.content}>
-          {activeTab === 'dashboard' && (
-            <View style={styles.placeholderContainer}>
-              <Text style={styles.placeholderText}>[DashboardScreen: Canli Analog Kadran & Aci Grafigi]</Text>
-              {/* TODO: <DashboardScreen /> bilesenini yerlestir */}
-            </View>
-          )}
+          {activeTab === 'dashboard' && <DashboardScreen />}
           {activeTab === 'control' && (
             <View style={styles.placeholderContainer}>
               <Text style={styles.placeholderText}>[ControlScreen: Z/S/P Butonlari & Sifir Kalibrasyonu]</Text>

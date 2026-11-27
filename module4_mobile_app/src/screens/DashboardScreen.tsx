@@ -9,8 +9,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, View, Text, ScrollView } from 'react-native';
 
-// TODO: AngleGauge bilesenini import et
-// import { AngleGauge } from '../components/AngleGauge';
+import { AngleGauge } from '../components/AngleGauge';
 
 export const DashboardScreen: React.FC = () => {
   const [leftAngle, setLeftAngle] = useState<number>(0.0);
@@ -39,11 +38,7 @@ export const DashboardScreen: React.FC = () => {
 
       {/* Kadran Gosterge Alani */}
       <View style={styles.gaugeContainer}>
-        <Text style={styles.gaugeHeader}>Canli Aci Kadran (0° - 150°)</Text>
-        {/* TODO: <AngleGauge angle={leftAngle} label="Sol Bacak" /> */}
-        <View style={styles.gaugeMock}>
-          <Text style={styles.mockText}>[AngleGauge SVG Bileseni: {leftAngle.toFixed(1)}°]</Text>
-        </View>
+        <AngleGauge angle={leftAngle} label="Sol Diz" />
       </View>
 
       {/* Akis Durumu */}
@@ -97,23 +92,6 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     borderWidth: 1,
     borderColor: '#2D2D2D',
-  },
-  gaugeHeader: {
-    color: '#E0E0E0',
-    fontSize: 15,
-    marginBottom: 12,
-  },
-  gaugeMock: {
-    height: 180,
-    width: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#262626',
-    borderRadius: 6,
-  },
-  mockText: {
-    color: '#AAAAAA',
-    fontSize: 13,
   },
   footerInfo: {
     flexDirection: 'row',
