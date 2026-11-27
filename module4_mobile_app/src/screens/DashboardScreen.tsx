@@ -1,50 +1,87 @@
 /**
  * @file DashboardScreen.tsx
- * @brief Canli Aci Gostergeleri ve Grafik Ekrani
+ * @brief Canli Aci Gostergeleri ekrani
+ *
+ * Sol ve sag diz icin yan yana iki kadran, seans boyunca gorulen
+ * min/maks/ROM degerleri ve veri akisinin durumu (Hz, paket kaybi).
+ * Veriler TelemetryContext'ten gelir.
  *
  * Proje Ekibi: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin
  * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
  */
 
-import React, { useState } from 'react';
-import { StyleSheet, View, Text, ScrollView } from 'react-native';
+import React from 'react';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 
 import { AngleGauge } from '../components/AngleGauge';
+import { TX_FREQ_HZ } from '../config/protocol';
+import { useTelemetry } from '../state/TelemetryContext';
+import { AngleRange, rangeOfMotion } from '../telemetry/LiveMetrics';
+
+/** App icerik alani (16) + kart (8) yatay bosluklari ve kartlar arasi bosluk. */
+const HORIZONTAL_CHROME = 2 * 16 + 4 * 8 + 12;
+const MAX_GAUGE_SIZE = 220;
+
+function formatDeg(value: number): string {
+  return Number.isFinite(value) ? `${value.toFixed(1)}°` : '--';
+}
+
+const RangeRow: React.FC<{ title: string; left: number; right: number }> = ({ title, left, right }) => (
+  <View style={styles.tableRow}>
+    <Text style={[styles.tableCell, styles.rowTitle]}>{title}</Text>
+    <Text style={styles.tableCell}>{formatDeg(left)}</Text>
+    <Text style={styles.tableCell}>{formatDeg(right)}</Text>
+  </View>
+);
+
+const rangeMin = (range: AngleRange | null) => (range === null ? Number.NaN : range.min);
+const rangeMax = (range: AngleRange | null) => (range === null ? Number.NaN : range.max);
 
 export const DashboardScreen: React.FC = () => {
-  const [leftAngle, setLeftAngle] = useState<number>(0.0);
-  const [rightAngle, setRightAngle] = useState<number>(0.0);
-  const [packetRate, setPacketRate] = useState<number>(50);
+  const { metrics, resetRange } = useTelemetry();
+  const { width } = useWindowDimensions();
+  const gaugeSize = Math.max(120, Math.min(MAX_GAUGE_SIZE, Math.floor((width - HORIZONTAL_CHROME) / 2)));
 
-  // TODO: BluetoothService veri dinleyicisine abone ol
-  // TODO: Her yeni pakette sol/sag aci state'lerini guncelle
-  // TODO: Min/Maks aci araligini (ROM) seans suresince hesapla
+  const { leftRange, rightRange } = metrics;
 
   return (
     <ScrollView style={styles.container}>
-      <View style={styles.metricsRow}>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>SOL DIZ</Text>
-          <Text style={styles.angleValue}>{leftAngle.toFixed(1)}°</Text>
-          <Text style={styles.cardSubtitle}>Enkoder Aci</Text>
+      {/* Iki kadran yan yana */}
+      <View style={styles.gaugeRow}>
+        <View style={styles.gaugeCard}>
+          <AngleGauge angle={metrics.leftAngle} label="Sol Diz" size={gaugeSize} />
         </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>SAG DIZ</Text>
-          <Text style={styles.angleValue}>{rightAngle.toFixed(1)}°</Text>
-          <Text style={styles.cardSubtitle}>Enkoder Aci</Text>
+        <View style={styles.gaugeCard}>
+          <AngleGauge angle={metrics.rightAngle} label="Sag Diz" size={gaugeSize} />
         </View>
       </View>
 
-      {/* Kadran Gosterge Alani */}
-      <View style={styles.gaugeContainer}>
-        <AngleGauge angle={leftAngle} label="Sol Diz" />
+      {/* Hareket acikligi (ROM) */}
+      <View style={styles.card}>
+        <View style={styles.tableRow}>
+          <Text style={[styles.tableCell, styles.rowTitle]}>Hareket Acikligi</Text>
+          <Text style={[styles.tableCell, styles.columnTitle]}>Sol</Text>
+          <Text style={[styles.tableCell, styles.columnTitle]}>Sag</Text>
+        </View>
+        <RangeRow title="Min" left={rangeMin(leftRange)} right={rangeMin(rightRange)} />
+        <RangeRow title="Maks" left={rangeMax(leftRange)} right={rangeMax(rightRange)} />
+        <RangeRow title="ROM" left={rangeOfMotion(leftRange)} right={rangeOfMotion(rightRange)} />
+
+        <TouchableOpacity
+          style={styles.resetButton}
+          onPress={resetRange}
+          accessibilityRole="button"
+        >
+          <Text style={styles.resetText}>Araligi Sifirla</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Akis Durumu */}
+      {/* Akis durumu */}
       <View style={styles.footerInfo}>
-        <Text style={styles.infoText}>Veri Hizi: {packetRate} Hz (Hedef: 50 Hz)</Text>
-        <Text style={styles.infoText}>Paket Kaybi: %0.0</Text>
+        <Text style={styles.infoText}>
+          Veri Hizi: {metrics.packetRateHz.toFixed(0)} Hz (Hedef: {TX_FREQ_HZ} Hz)
+        </Text>
+        <Text style={styles.infoText}>Paket Kaybi: %{metrics.lossPercent.toFixed(1)}</Text>
       </View>
     </ScrollView>
   );
@@ -55,43 +92,63 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#121212',
   },
-  metricsRow: {
+  gaugeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 16,
   },
-  card: {
-    flex: 0.48,
+  gaugeCard: {
     backgroundColor: '#1E1E1E',
     borderRadius: 8,
-    padding: 16,
+    padding: 8,
+    paddingBottom: 12,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#2D2D2D',
   },
-  cardTitle: {
-    color: '#00B4D8',
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  angleValue: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: 'bold',
-    marginVertical: 8,
-  },
-  cardSubtitle: {
-    color: '#888888',
-    fontSize: 12,
-  },
-  gaugeContainer: {
+  card: {
     backgroundColor: '#1E1E1E',
     borderRadius: 8,
     padding: 16,
-    alignItems: 'center',
     marginBottom: 16,
     borderWidth: 1,
     borderColor: '#2D2D2D',
+  },
+  tableRow: {
+    flexDirection: 'row',
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#2D2D2D',
+  },
+  tableCell: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 15,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  rowTitle: {
+    flex: 1.4,
+    color: '#B0BEC5',
+    textAlign: 'left',
+  },
+  columnTitle: {
+    color: '#00B4D8',
+    fontWeight: 'bold',
+  },
+  resetButton: {
+    marginTop: 12,
+    alignSelf: 'flex-end',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#00B4D8',
+  },
+  resetText: {
+    color: '#00B4D8',
+    fontSize: 13,
+    fontWeight: '600',
   },
   footerInfo: {
     flexDirection: 'row',
@@ -99,7 +156,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   infoText: {
-    color: '#666666',
+    color: '#888888',
     fontSize: 12,
   },
 });

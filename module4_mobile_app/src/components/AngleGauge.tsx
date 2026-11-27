@@ -133,7 +133,13 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
         <Circle cx={cx} cy={cy} r={3} fill="#121212" />
       </Svg>
 
-      <Text style={[styles.value, outOfRange && styles.valueOutOfRange]}>
+      <Text
+        style={[
+          styles.value,
+          { fontSize: Math.max(20, Math.round(size * 0.13)) },
+          outOfRange && styles.valueOutOfRange,
+        ]}
+      >
         {isValid ? `${angle.toFixed(1)}°` : '--.-°'}
       </Text>
       <Text style={styles.rangeText}>
@@ -155,7 +161,6 @@ const styles = StyleSheet.create({
   },
   value: {
     color: '#00B4D8',
-    fontSize: 32,
     fontWeight: 'bold',
     fontVariant: ['tabular-nums'],
   },
