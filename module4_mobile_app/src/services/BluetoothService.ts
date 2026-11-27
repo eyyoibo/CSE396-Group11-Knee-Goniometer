@@ -6,14 +6,9 @@
  * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
  */
 
-export interface TelemetryData {
-  sequenceNumber: number;
-  timestampMs: number;
-  leftCount: number;
-  rightCount: number;
-  leftAngle: number;
-  rightAngle: number;
-}
+import { parsePacket as decodePacket, TelemetryData } from '../protocol/packet';
+
+export type { TelemetryData };
 
 export type ConnectionState = 'DISCONNECTED' | 'SCANNING' | 'CONNECTING' | 'CONNECTED';
 
@@ -73,10 +68,8 @@ export class BluetoothService {
    * Gelen bayt akisindan 28 baytlik telemetri paketini ayristir.
    */
   public parsePacket(buffer: Uint8Array): TelemetryData | null {
-    // TODO: 0xAA 0x55 basligini kontrol et
-    // TODO: Little-endian struct cozumlemesi yap
-    // TODO: CRC16 dogrulamasini gerceklestir
-    throw new Error('parsePacket() henuz uygulanmadi.');
+    const result = decodePacket(buffer);
+    return result.ok ? result.packet : null;
   }
 
   /**
