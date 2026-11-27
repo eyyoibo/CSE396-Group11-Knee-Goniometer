@@ -7,7 +7,8 @@
  */
 
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 // TODO: Ekran bilesenlerini import et
@@ -23,60 +24,62 @@ export default function App() {
   // TODO: Gelen 50 Hz telemetri paketlerini global state veya context icine aktar
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="light" />
-      
-      {/* Baslik ve Baglanti Durumu */}
-      <View style={styles.header}>
-        <Text style={styles.title}>Diz Goniyometresi</Text>
-        <View style={[styles.statusBadge, isConnected ? styles.connected : styles.disconnected]}>
-          <Text style={styles.statusText}>{isConnected ? 'Bagli' : 'Bagli Degil'}</Text>
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.container}>
+        <StatusBar style="light" />
+
+        {/* Baslik ve Baglanti Durumu */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Diz Goniyometresi</Text>
+          <View style={[styles.statusBadge, isConnected ? styles.connected : styles.disconnected]}>
+            <Text style={styles.statusText}>{isConnected ? 'Bagli' : 'Bagli Degil'}</Text>
+          </View>
         </View>
-      </View>
 
-      {/* Ekran Icerik Alani */}
-      <View style={styles.content}>
-        {activeTab === 'dashboard' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[DashboardScreen: Canli Analog Kadran & Aci Grafigi]</Text>
-            {/* TODO: <DashboardScreen /> bilesenini yerlestir */}
-          </View>
-        )}
-        {activeTab === 'control' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[ControlScreen: Z/S/P Butonlari & Sifir Kalibrasyonu]</Text>
-            {/* TODO: <ControlScreen /> bilesenini yerlestir */}
-          </View>
-        )}
-        {activeTab === 'history' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[HistoryScreen: Gecmis Seans Kayitlari & CSV Paylasma]</Text>
-          </View>
-        )}
-      </View>
+        {/* Ekran Icerik Alani */}
+        <View style={styles.content}>
+          {activeTab === 'dashboard' && (
+            <View style={styles.placeholderContainer}>
+              <Text style={styles.placeholderText}>[DashboardScreen: Canli Analog Kadran & Aci Grafigi]</Text>
+              {/* TODO: <DashboardScreen /> bilesenini yerlestir */}
+            </View>
+          )}
+          {activeTab === 'control' && (
+            <View style={styles.placeholderContainer}>
+              <Text style={styles.placeholderText}>[ControlScreen: Z/S/P Butonlari & Sifir Kalibrasyonu]</Text>
+              {/* TODO: <ControlScreen /> bilesenini yerlestir */}
+            </View>
+          )}
+          {activeTab === 'history' && (
+            <View style={styles.placeholderContainer}>
+              <Text style={styles.placeholderText}>[HistoryScreen: Gecmis Seans Kayitlari & CSV Paylasma]</Text>
+            </View>
+          )}
+        </View>
 
-      {/* Alt Sekme Navigasyonu */}
-      <View style={styles.tabBar}>
-        <TouchableOpacity 
-          style={[styles.tabButton, activeTab === 'dashboard' && styles.activeTab]}
-          onPress={() => setActiveTab('dashboard')}
-        >
-          <Text style={styles.tabText}>Gosterge</Text>
-        </TouchableOpacity>
-        <TouchableOpacity 
-          style={[styles.tabButton, activeTab === 'control' && styles.activeTab]}
-          onPress={() => setActiveTab('control')}
-        >
-          <Text style={styles.tabText}>Kontrol</Text>
-        </TouchableOpacity>
-        <TouchableOpacity 
-          style={[styles.tabButton, activeTab === 'history' && styles.activeTab]}
-          onPress={() => setActiveTab('history')}
-        >
-          <Text style={styles.tabText}>Gecmis</Text>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+        {/* Alt Sekme Navigasyonu */}
+        <View style={styles.tabBar}>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'dashboard' && styles.activeTab]}
+            onPress={() => setActiveTab('dashboard')}
+          >
+            <Text style={styles.tabText}>Gosterge</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'control' && styles.activeTab]}
+            onPress={() => setActiveTab('control')}
+          >
+            <Text style={styles.tabText}>Kontrol</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'history' && styles.activeTab]}
+            onPress={() => setActiveTab('history')}
+          >
+            <Text style={styles.tabText}>Gecmis</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
