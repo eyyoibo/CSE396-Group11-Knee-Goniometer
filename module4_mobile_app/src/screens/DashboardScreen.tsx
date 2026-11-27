@@ -38,7 +38,7 @@ const rangeMin = (range: AngleRange | null) => (range === null ? Number.NaN : ra
 const rangeMax = (range: AngleRange | null) => (range === null ? Number.NaN : range.max);
 
 export const DashboardScreen: React.FC = () => {
-  const { metrics, resetRange } = useTelemetry();
+  const { metrics, resetRange, connectionState, isStreaming } = useTelemetry();
   const { width } = useWindowDimensions();
   const gaugeSize = Math.max(120, Math.min(MAX_GAUGE_SIZE, Math.floor((width - HORIZONTAL_CHROME) / 2)));
 
@@ -46,6 +46,14 @@ export const DashboardScreen: React.FC = () => {
 
   return (
     <ScrollView style={styles.container}>
+      {!isStreaming && (
+        <Text style={styles.hint}>
+          {connectionState === 'CONNECTED'
+            ? 'Akis duraklatildi. Baslatmak icin Kontrol sekmesinde [S] kullanin.'
+            : 'Cihaz bagli degil. Kontrol sekmesinden baglanin.'}
+        </Text>
+      )}
+
       {/* Iki kadran yan yana */}
       <View style={styles.gaugeRow}>
         <View style={styles.gaugeCard}>
@@ -91,6 +99,12 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#121212',
+  },
+  hint: {
+    color: '#FFB74D',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 12,
   },
   gaugeRow: {
     flexDirection: 'row',

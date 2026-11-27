@@ -12,11 +12,9 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { ConnectionState } from './data/DataSource';
+import { ControlScreen } from './screens/ControlScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
-
-// TODO: Ekran bilesenlerini import et
-// import { ControlScreen } from './screens/ControlScreen';
 
 const STATE_LABELS: Record<ConnectionState, string> = {
   DISCONNECTED: 'Bagli Degil',
@@ -26,10 +24,9 @@ const STATE_LABELS: Record<ConnectionState, string> = {
 };
 
 export default function App() {
-  // Kontrol ekrani (Z/S/P) gelene kadar sahte cihaza otomatik baglanip akisi baslatir.
   return (
     <SafeAreaProvider>
-      <TelemetryProvider autoStart>
+      <TelemetryProvider>
         <AppShell />
       </TelemetryProvider>
     </SafeAreaProvider>
@@ -66,12 +63,7 @@ function AppShell() {
       {/* Ekran Icerik Alani */}
       <View style={styles.content}>
         {activeTab === 'dashboard' && <DashboardScreen />}
-        {activeTab === 'control' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[ControlScreen: Z/S/P Butonlari & Sifir Kalibrasyonu]</Text>
-            {/* TODO: <ControlScreen /> bilesenini yerlestir */}
-          </View>
-        )}
+        {activeTab === 'control' && <ControlScreen />}
         {activeTab === 'history' && (
           <View style={styles.placeholderContainer}>
             <Text style={styles.placeholderText}>[HistoryScreen: Gecmis Seans Kayitlari & CSV Paylasma]</Text>
