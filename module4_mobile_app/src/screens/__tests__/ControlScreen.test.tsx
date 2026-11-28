@@ -165,4 +165,24 @@ describe('ControlScreen', () => {
     expect(alertSpy).toHaveBeenCalledWith('Command failed (S)', 'Socket closed');
     expect(screen.getByText('IDLE')).toBeTruthy();
   });
+
+  it('shows the REC indicator and saves the session on End & Save', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert');
+    const { store } = await renderWithTelemetry(<ControlScreen />);
+    await press('Connect');
+    expect(isDisabled('END & SAVE SESSION')).toBe(true);
+
+    await press('[S] START MEASUREMENT');
+    await advance(1000);
+    expect(screen.getByText(/^● REC\s+\d+ samples$/)).toBeTruthy();
+    expect(isDisabled('END & SAVE SESSION')).toBe(false);
+
+    await press('END & SAVE SESSION');
+    const [title, message] = alertSpy.mock.calls[0];
+    expect(title).toBe('Session saved');
+    expect(message).toMatch(/^session_\d{8}_\d{6}\.csv\n\d+ samples\. See the History tab\.$/);
+    expect(await store.list()).toHaveLength(1);
+    expect(screen.queryByText(/REC/)).toBeNull();
+    expect(screen.getByText('IDLE')).toBeTruthy();
+  });
 });

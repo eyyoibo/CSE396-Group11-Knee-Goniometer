@@ -14,6 +14,7 @@ import { ConnectionState } from './data/DataSource';
 import { ConnectionScreen } from './screens/ConnectionScreen';
 import { ControlScreen } from './screens/ControlScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
 import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -75,11 +76,7 @@ function AppShell() {
         {activeTab === 'connect' && <ConnectionScreen />}
         {activeTab === 'dashboard' && <DashboardScreen />}
         {activeTab === 'control' && <ControlScreen />}
-        {activeTab === 'history' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[HistoryScreen: Cached Session Records & CSV Export]</Text>
-          </View>
-        )}
+        {activeTab === 'history' && <HistoryScreen />}
       </View>
 
       {/* Bottom tab bar */}
@@ -152,16 +149,6 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     padding: 16,
-  },
-  placeholderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  placeholderText: {
-    color: '#888888',
-    textAlign: 'center',
-    fontSize: 14,
   },
   tabBar: {
     flexDirection: 'row',

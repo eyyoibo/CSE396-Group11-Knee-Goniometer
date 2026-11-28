@@ -27,7 +27,10 @@ import { UI_REFRESH_MS } from '../config/ui';
 import { ConnectionState, DataSource, DataSourceKind } from '../data/DataSource';
 import { MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryClient } from '../data/TelemetryClient';
+import { SessionRecorder } from '../recording/SessionRecorder';
+import { SessionSummary } from '../recording/types';
 import { BluetoothSppSource } from '../services/BluetoothService';
+import { FileSessionStore, SessionStore } from '../storage/SessionStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
 import { SessionClock } from '../telemetry/SessionClock';
 
@@ -58,6 +61,17 @@ export interface TelemetryContextValue {
   sendCommand: (command: Command) => Promise<void>;
   /** Resets the min/max (ROM) range. */
   resetRange: () => void;
+  /** A recording is open: started by the first 'S', saved by endSession() or a disconnect. */
+  isRecording: boolean;
+  recordedSamples: number;
+  /** Sends 'P' if streaming, saves the recording and starts a fresh session. */
+  endSession: () => Promise<SessionSummary | null>;
+  sessionStore: SessionStore;
+  /** Increments whenever the saved sessions change, so History can reload. */
+  historyVersion: number;
+  notifyHistoryChanged: () => void;
+  /** Error from the last automatic save (e.g. on disconnect), if any. */
+  saveError: string | null;
 }
 
 const TelemetryContext = createContext<TelemetryContextValue | null>(null);
@@ -68,6 +82,8 @@ export interface TelemetryProviderProps {
   source?: DataSource;
   /** Builds a source when the user switches kind; replaceable in tests. */
   createSource?: (kind: DataSourceKind) => DataSource;
+  /** Where sessions are saved; defaults to CSV files in the app's documents. */
+  sessionStore?: SessionStore;
   refreshMs?: number;
 }
 
@@ -79,8 +95,15 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   children,
   source,
   createSource = createDefaultSource,
+  sessionStore,
   refreshMs = UI_REFRESH_MS,
 }) => {
+  const [store] = useState<SessionStore>(() => sessionStore ?? new FileSessionStore());
+  const recorderRef = useRef(new SessionRecorder());
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordedSamples, setRecordedSamples] = useState(0);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [client, setClient] = useState(() => new TelemetryClient(source ?? createSource('mock')));
   const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
   const trackerRef = useRef(new LiveMetricsTracker());
@@ -103,7 +126,33 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     const now = Date.now();
     setMetrics(trackerRef.current.snapshot(now, client.getStats()));
     setSessionElapsedMs(clockRef.current.elapsedMs(now));
+    setRecordedSamples(recorderRef.current.sampleCount);
   }, [client]);
+
+  /** Closes the open recording and saves it (no-op if nothing was recorded). */
+  const finishRecording = useCallback(async (): Promise<SessionSummary | null> => {
+    const now = Date.now();
+    clockRef.current.pause(now);
+    const finished = recorderRef.current.finish(
+      clockRef.current.elapsedMs(now),
+      client.getStats().lostPackets,
+    );
+    setIsRecording(false);
+    setRecordedSamples(0);
+    if (finished === null) {
+      return null;
+    }
+    const saved = await store.save(finished.summary, finished.samples);
+    setSaveError(null);
+    setHistoryVersion((v) => v + 1);
+    return saved;
+  }, [client, store]);
+
+  /** Lets event callbacks reach the latest finishRecording without re-subscribing. */
+  const finishRecordingRef = useRef(finishRecording);
+  useEffect(() => {
+    finishRecordingRef.current = finishRecording;
+  }, [finishRecording]);
 
   useEffect(() => {
     const tracker = trackerRef.current;
@@ -138,10 +187,21 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         resumeAfterReconnectRef.current = false;
         clock.pause(Date.now());
         setIsStreaming(false);
+        if (recorderRef.current.isActive) {
+          // The session is over; keep what was recorded.
+          finishRecordingRef.current().catch((e: unknown) => {
+            setSaveError(e instanceof Error ? e.message : String(e));
+          });
+        }
       }
       setConnectionState(state);
     });
-    const offPacket = client.onPacket((packet) => tracker.addPacket(packet, Date.now()));
+    const offPacket = client.onPacket((packet) => {
+      tracker.addPacket(packet, Date.now());
+      if (streamingRef.current) {
+        recorderRef.current.add(packet);
+      }
+    });
     const timer = setInterval(refresh, refreshMs);
 
     return () => {
@@ -192,6 +252,15 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       const now = Date.now();
       switch (command) {
         case 'S':
+          if (!recorderRef.current.isActive) {
+            // The first 'S' of a session starts the recording.
+            recorderRef.current.start({
+              startedAt: now,
+              sourceKind: client.sourceKind,
+              deviceName: client.sourceKind === 'bluetooth' ? selectedDevice?.name ?? null : 'Simulation',
+            });
+            setIsRecording(true);
+          }
           clockRef.current.start(now);
           setIsStreaming(true);
           break;
@@ -208,8 +277,22 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       }
       refresh();
     },
-    [client, refresh, setIsStreaming],
+    [client, refresh, selectedDevice, setIsStreaming],
   );
+
+  const endSession = useCallback(async () => {
+    if (streamingRef.current) {
+      await client.sendCommand('P');
+      setIsStreaming(false);
+    }
+    const saved = await finishRecording();
+    clockRef.current.reset();
+    trackerRef.current.resetRange();
+    refresh();
+    return saved;
+  }, [client, finishRecording, refresh, setIsStreaming]);
+
+  const notifyHistoryChanged = useCallback(() => setHistoryVersion((v) => v + 1), []);
 
   const resetRange = useCallback(() => {
     trackerRef.current.resetRange();
@@ -231,6 +314,13 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       disconnect,
       sendCommand,
       resetRange,
+      isRecording,
+      recordedSamples,
+      endSession,
+      sessionStore: store,
+      historyVersion,
+      notifyHistoryChanged,
+      saveError,
     }),
     [
       client,
@@ -245,6 +335,13 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       disconnect,
       sendCommand,
       resetRange,
+      isRecording,
+      recordedSamples,
+      endSession,
+      store,
+      historyVersion,
+      notifyHistoryChanged,
+      saveError,
     ],
   );
 

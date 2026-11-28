@@ -34,7 +34,8 @@
           "backgroundColor": "#121212"
         }
       ],
-      "./plugins/withBluetoothClassicBuildConfig"
+      "./plugins/withBluetoothClassicBuildConfig",
+      "expo-sharing"
     ]
   }
 }

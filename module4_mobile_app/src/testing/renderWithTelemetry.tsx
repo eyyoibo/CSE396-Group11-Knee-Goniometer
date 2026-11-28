@@ -12,9 +12,11 @@ import React from 'react';
 
 import { MockEsp32Options, MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../state/TelemetryContext';
+import { MemorySessionStore } from '../storage/SessionStore';
 
 export async function renderWithTelemetry(ui: React.ReactElement, options: MockEsp32Options = {}) {
   const source = new MockEsp32Source({ connectDelayMs: 0, random: () => 0.5, ...options });
+  const store = new MemorySessionStore();
   const ref: { current: TelemetryContextValue | null } = { current: null };
 
   const Probe = () => {
@@ -23,7 +25,7 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
   };
 
   const result = await render(
-    <TelemetryProvider source={source}>
+    <TelemetryProvider source={source} sessionStore={store}>
       {ui}
       <Probe />
     </TelemetryProvider>,
@@ -36,7 +38,7 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
     return ref.current;
   };
 
-  return { ...result, source, telemetry };
+  return { ...result, source, store, telemetry };
 }
 
 /** Advances the fake clock and waits for React updates. */

@@ -14,6 +14,7 @@ import { MockEsp32Source } from '../../data/MockEsp32Source';
 import * as bluetooth from '../../services/BluetoothService';
 import { requestBluetoothPermissions } from '../../services/permissions';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../../state/TelemetryContext';
+import { MemorySessionStore } from '../../storage/SessionStore';
 import { FakeBluetoothSource } from '../../testing/FakeBluetoothSource';
 import { ConnectionScreen } from '../ConnectionScreen';
 
@@ -61,7 +62,7 @@ async function setup() {
     return null;
   };
   await render(
-    <TelemetryProvider createSource={createSource}>
+    <TelemetryProvider createSource={createSource} sessionStore={new MemorySessionStore()}>
       <ConnectionScreen />
       <Probe />
     </TelemetryProvider>,

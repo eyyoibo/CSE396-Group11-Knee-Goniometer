@@ -15,6 +15,8 @@
   },
   "dependencies": {
     "expo": "~58.1.0",
+    "expo-file-system": "~58.0.15",
+    "expo-sharing": "~58.0.24",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",

@@ -10,6 +10,7 @@ import { act, render } from '@testing-library/react-native';
 import React from 'react';
 
 import { ConnectionState, DataSource } from '../../data/DataSource';
+import { MemorySessionStore } from '../../storage/SessionStore';
 import { Emitter } from '../../utils/Emitter';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../TelemetryContext';
 
@@ -63,7 +64,7 @@ async function setup() {
     return null;
   };
   await render(
-    <TelemetryProvider source={source}>
+    <TelemetryProvider source={source} sessionStore={new MemorySessionStore()}>
       <Probe />
     </TelemetryProvider>,
   );

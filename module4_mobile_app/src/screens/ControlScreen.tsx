@@ -33,6 +33,10 @@ export const ControlScreen: React.FC = () => {
     connect,
     disconnect,
     sendCommand,
+    isRecording,
+    recordedSamples,
+    endSession,
+    saveError,
   } = useTelemetry();
   const [busy, setBusy] = useState(false);
 
@@ -52,6 +56,17 @@ export const ControlScreen: React.FC = () => {
       setBusy(false);
     }
   };
+
+  const handleEndSession = () => run('Could not save session', async () => {
+    const saved = await endSession();
+    Alert.alert(
+      saved === null ? 'Nothing to save' : 'Session saved',
+      saved === null
+        ? 'No data was recorded in this session.'
+        : `${saved.fileName}
+${saved.sampleCount} samples. See the History tab.`,
+    );
+  });
 
   const send = (command: Command) => run(`Command failed (${command})`, () => sendCommand(command));
 
@@ -111,6 +126,12 @@ export const ControlScreen: React.FC = () => {
               ? `STREAMING (${TX_FREQ_HZ} Hz)`
               : 'IDLE'}
         </Text>
+        {isRecording && (
+          <Text style={styles.recording} accessibilityLabel={`Recording, ${recordedSamples} samples`}>
+            {`● REC  ${recordedSamples} samples`}
+          </Text>
+        )}
+        {saveError !== null && <Text style={styles.saveError}>{`Could not save session: ${saveError}`}</Text>}
       </View>
 
       {/* Commands */}
@@ -145,6 +166,16 @@ export const ControlScreen: React.FC = () => {
       >
         <Text style={styles.btnText}>[P] PAUSE MEASUREMENT</Text>
         <Text style={styles.btnSub}>Pause packet transmission</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={[styles.btn, styles.endBtn, (!isRecording || busy) && styles.disabledBtn]}
+        onPress={handleEndSession}
+        disabled={!isRecording || busy}
+        accessibilityRole="button"
+      >
+        <Text style={styles.btnText}>END &amp; SAVE SESSION</Text>
+        <Text style={styles.btnSub}>Stop recording and save it to History</Text>
       </TouchableOpacity>
     </ScrollView>
   );
@@ -194,6 +225,23 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontVariant: ['tabular-nums'],
     marginVertical: 4,
+  },
+  recording: {
+    color: '#EF5350',
+    fontSize: 13,
+    fontWeight: 'bold',
+    marginTop: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  saveError: {
+    color: '#EF9A9A',
+    fontSize: 12,
+    marginTop: 6,
+    textAlign: 'center',
+  },
+  endBtn: {
+    borderWidth: 1,
+    borderColor: '#B0BEC5',
   },
   statusValue: {
     fontSize: 14,
