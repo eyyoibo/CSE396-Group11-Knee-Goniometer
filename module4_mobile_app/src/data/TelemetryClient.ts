@@ -47,6 +47,11 @@ export class TelemetryClient {
     return this.parser.getStats();
   }
 
+  /** Selects the device to open on connect() (no-op for the mock source). */
+  setTargetDevice(address: string | null): void {
+    this.source.setTargetDevice?.(address);
+  }
+
   async connect(): Promise<void> {
     this.parser.reset();
     await this.source.connect();

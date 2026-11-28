@@ -38,4 +38,7 @@ export interface DataSource {
   onData(listener: (chunk: Uint8Array) => void): Unsubscribe;
 
   onStateChange(listener: (state: ConnectionState) => void): Unsubscribe;
+
+  /** Chooses which device connect() opens. Only sources with a device list implement it. */
+  setTargetDevice?(address: string | null): void;
 }

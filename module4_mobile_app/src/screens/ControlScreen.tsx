@@ -25,7 +25,8 @@ function errorMessage(error: unknown): string {
 
 export const ControlScreen: React.FC = () => {
   const {
-    client,
+    sourceKind,
+    selectedDevice,
     connectionState,
     isStreaming,
     sessionElapsedMs,
@@ -62,6 +63,10 @@ export const ControlScreen: React.FC = () => {
     }
   };
 
+  /** Bluetooth needs a device chosen on the Connect tab first. */
+  const needsDevice = sourceKind === 'bluetooth' && selectedDevice === null && !isConnected;
+  const connectDisabled = busy || isTransitioning || needsDevice;
+
   const connectionLabel = isConnected
     ? 'Disconnect'
     : connectionState === 'RECONNECTING'
@@ -76,12 +81,17 @@ export const ControlScreen: React.FC = () => {
       <View style={styles.card}>
         <Text style={styles.cardLabel}>Device</Text>
         <Text style={styles.deviceText}>
-          {client.sourceKind === 'mock' ? 'Mock ESP32 (simulation)' : 'ESP32 Goniometer'}
+          {sourceKind === 'mock'
+            ? 'Mock ESP32 (simulation)'
+            : selectedDevice?.name ?? 'No device selected'}
         </Text>
+        {sourceKind === 'bluetooth' && selectedDevice === null && (
+          <Text style={styles.cardLabel}>Choose a device on the Connect tab.</Text>
+        )}
         <TouchableOpacity
-          style={[styles.connectBtn, isConnected && styles.disconnectBtn, (busy || isTransitioning) && styles.disabledBtn]}
+          style={[styles.connectBtn, isConnected && styles.disconnectBtn, connectDisabled && styles.disabledBtn]}
           onPress={handleConnection}
-          disabled={busy || isTransitioning}
+          disabled={connectDisabled}
           accessibilityRole="button"
         >
           <Text style={styles.btnText}>{connectionLabel}</Text>

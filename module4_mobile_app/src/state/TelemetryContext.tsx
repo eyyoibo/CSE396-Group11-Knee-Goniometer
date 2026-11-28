@@ -24,14 +24,28 @@ import React, {
 
 import { Command } from '../config/protocol';
 import { UI_REFRESH_MS } from '../config/ui';
-import { ConnectionState, DataSource } from '../data/DataSource';
+import { ConnectionState, DataSource, DataSourceKind } from '../data/DataSource';
 import { MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryClient } from '../data/TelemetryClient';
+import { BluetoothSppSource } from '../services/BluetoothService';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
 import { SessionClock } from '../telemetry/SessionClock';
 
+/** The Bluetooth device chosen on the Connect screen. */
+export interface SelectedDevice {
+  name: string;
+  address: string;
+}
+
 export interface TelemetryContextValue {
   client: TelemetryClient;
+  /** 'mock' = built-in simulation, 'bluetooth' = real ESP32 over SPP. */
+  sourceKind: DataSourceKind;
+  /** Switches between simulation and Bluetooth; disconnects and starts a new session. */
+  selectSource: (kind: DataSourceKind) => Promise<void>;
+  selectedDevice: SelectedDevice | null;
+  /** Chooses the Bluetooth device that connect() will open. */
+  selectDevice: (device: SelectedDevice | null) => void;
   connectionState: ConnectionState;
   metrics: LiveMetrics;
   /** 'S' was sent and no 'P' or disconnect has happened since. */
@@ -50,17 +64,25 @@ const TelemetryContext = createContext<TelemetryContextValue | null>(null);
 
 export interface TelemetryProviderProps {
   children: React.ReactNode;
-  /** Data source; defaults to the mock ESP32. */
+  /** Initial data source; defaults to createSource('mock'). */
   source?: DataSource;
+  /** Builds a source when the user switches kind; replaceable in tests. */
+  createSource?: (kind: DataSourceKind) => DataSource;
   refreshMs?: number;
+}
+
+export function createDefaultSource(kind: DataSourceKind): DataSource {
+  return kind === 'bluetooth' ? new BluetoothSppSource() : new MockEsp32Source();
 }
 
 export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   children,
   source,
+  createSource = createDefaultSource,
   refreshMs = UI_REFRESH_MS,
 }) => {
-  const [client] = useState(() => new TelemetryClient(source ?? new MockEsp32Source()));
+  const [client, setClient] = useState(() => new TelemetryClient(source ?? createSource('mock')));
+  const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
   const trackerRef = useRef(new LiveMetricsTracker());
   const clockRef = useRef(new SessionClock());
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => client.getState());
@@ -130,6 +152,36 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     };
   }, [client, refresh, refreshMs, setIsStreaming]);
 
+  const selectSource = useCallback(
+    async (kind: DataSourceKind) => {
+      if (kind === client.sourceKind) {
+        return;
+      }
+      await client.disconnect().catch(() => {});
+      client.dispose();
+      trackerRef.current.reset();
+      clockRef.current.reset();
+      resumeAfterReconnectRef.current = false;
+      setIsStreaming(false);
+
+      const next = new TelemetryClient(createSource(kind));
+      next.setTargetDevice(selectedDevice?.address ?? null);
+      setConnectionState(next.getState());
+      setMetrics(EMPTY_METRICS);
+      setSessionElapsedMs(0);
+      setClient(next);
+    },
+    [client, createSource, selectedDevice, setIsStreaming],
+  );
+
+  const selectDevice = useCallback(
+    (device: SelectedDevice | null) => {
+      setSelectedDevice(device);
+      client.setTargetDevice(device?.address ?? null);
+    },
+    [client],
+  );
+
   const connect = useCallback(() => client.connect(), [client]);
 
   const disconnect = useCallback(() => client.disconnect(), [client]);
@@ -167,6 +219,10 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const value = useMemo(
     () => ({
       client,
+      sourceKind: client.sourceKind,
+      selectSource,
+      selectedDevice,
+      selectDevice,
       connectionState,
       metrics,
       isStreaming,
@@ -178,6 +234,9 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     }),
     [
       client,
+      selectSource,
+      selectedDevice,
+      selectDevice,
       connectionState,
       metrics,
       isStreaming,

@@ -11,6 +11,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { ConnectionState } from './data/DataSource';
+import { ConnectionScreen } from './screens/ConnectionScreen';
 import { ControlScreen } from './screens/ControlScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
@@ -23,6 +24,15 @@ const STATE_LABELS: Record<ConnectionState, string> = {
   RECONNECTING: 'Reconnecting',
 };
 
+type Tab = 'connect' | 'dashboard' | 'control' | 'history';
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'connect', label: 'Connect' },
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'control', label: 'Control' },
+  { key: 'history', label: 'History' },
+];
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -34,7 +44,7 @@ export default function App() {
 }
 
 function AppShell() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'control' | 'history'>('dashboard');
+  const [activeTab, setActiveTab] = useState<Tab>('connect');
   const { client, connectionState } = useTelemetry();
 
   const badgeStyle = connectionState === 'CONNECTED'
@@ -62,6 +72,7 @@ function AppShell() {
 
       {/* Screen content */}
       <View style={styles.content}>
+        {activeTab === 'connect' && <ConnectionScreen />}
         {activeTab === 'dashboard' && <DashboardScreen />}
         {activeTab === 'control' && <ControlScreen />}
         {activeTab === 'history' && (
@@ -73,24 +84,17 @@ function AppShell() {
 
       {/* Bottom tab bar */}
       <View style={styles.tabBar}>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'dashboard' && styles.activeTab]}
-          onPress={() => setActiveTab('dashboard')}
-        >
-          <Text style={styles.tabText}>Dashboard</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'control' && styles.activeTab]}
-          onPress={() => setActiveTab('control')}
-        >
-          <Text style={styles.tabText}>Control</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'history' && styles.activeTab]}
-          onPress={() => setActiveTab('history')}
-        >
-          <Text style={styles.tabText}>History</Text>
-        </TouchableOpacity>
+        {TABS.map((tab) => (
+          <TouchableOpacity
+            key={tab.key}
+            style={[styles.tabButton, activeTab === tab.key && styles.activeTab]}
+            onPress={() => setActiveTab(tab.key)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === tab.key }}
+          >
+            <Text style={styles.tabText}>{tab.label}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </SafeAreaView>
   );
