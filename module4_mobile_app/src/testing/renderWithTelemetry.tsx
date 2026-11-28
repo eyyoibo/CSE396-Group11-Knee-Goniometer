@@ -12,11 +12,18 @@ import React from 'react';
 
 import { MockEsp32Options, MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../state/TelemetryContext';
+import { AppSettings } from '../settings/settings';
 import { MemorySessionStore } from '../storage/SessionStore';
+import { MemorySettingsStore } from '../storage/SettingsStore';
 
-export async function renderWithTelemetry(ui: React.ReactElement, options: MockEsp32Options = {}) {
+export async function renderWithTelemetry(
+  ui: React.ReactElement,
+  options: MockEsp32Options = {},
+  initialSettings: Partial<AppSettings> = {},
+) {
   const source = new MockEsp32Source({ connectDelayMs: 0, random: () => 0.5, ...options });
   const store = new MemorySessionStore();
+  const settingsStore = new MemorySettingsStore(initialSettings);
   const ref: { current: TelemetryContextValue | null } = { current: null };
 
   const Probe = () => {
@@ -25,7 +32,7 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
   };
 
   const result = await render(
-    <TelemetryProvider source={source} sessionStore={store}>
+    <TelemetryProvider source={source} sessionStore={store} settingsStore={settingsStore}>
       {ui}
       <Probe />
     </TelemetryProvider>,
@@ -38,7 +45,10 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
     return ref.current;
   };
 
-  return { ...result, source, store, telemetry };
+  // Let the provider finish loading settings.
+  await act(async () => {});
+
+  return { ...result, source, store, settingsStore, telemetry };
 }
 
 /** Advances the fake clock and waits for React updates. */

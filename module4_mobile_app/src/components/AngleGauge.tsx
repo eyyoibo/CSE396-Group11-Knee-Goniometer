@@ -20,6 +20,8 @@ import {
   GAUGE_ZONES,
   GaugeZone,
 } from '../config/gauge';
+import { AngleUnit } from '../settings/settings';
+import { formatAngle } from '../utils/format';
 import { arcPath, pointOnArc, tickValues, valueToSweep } from './gaugeGeometry';
 
 export interface AngleGaugeProps {
@@ -32,6 +34,8 @@ export interface AngleGaugeProps {
   /** Title above the gauge, e.g. "Left Knee". */
   label?: string;
   zones?: readonly GaugeZone[];
+  /** Unit of the numeric read-out; the dial scale is always in degrees. */
+  unit?: AngleUnit;
 }
 
 const ARC_WIDTH = 14;
@@ -44,6 +48,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
   size = 240,
   label = 'Knee Flexion Angle',
   zones = GAUGE_ZONES,
+  unit = 'deg',
 }) => {
   const cx = size / 2;
   const radius = size / 2 - ARC_WIDTH / 2 - PADDING;
@@ -51,6 +56,11 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
   const svgHeight = cy + PADDING + 8;
 
   const isValid = Number.isFinite(angle);
+  const spoken = !isValid
+    ? 'no data'
+    : unit === 'rad'
+      ? `${((angle * Math.PI) / 180).toFixed(3)} radians`
+      : `${angle.toFixed(1)} degrees`;
   const outOfRange = isValid && (angle < minAngle || angle > maxAngle);
   const needleSweep = valueToSweep(angle, minAngle, maxAngle);
   const needleTip = pointOnArc(cx, cy, radius - ARC_WIDTH - 6, needleSweep);
@@ -63,7 +73,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
       style={[styles.container, { width: size }]}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`${label}: ${isValid ? angle.toFixed(1) : 'no data'} degrees`}
+      accessibilityLabel={`${label}: ${spoken}`}
     >
       <Text style={styles.label}>{label}</Text>
       <Svg width={size} height={svgHeight} viewBox={`0 0 ${size} ${svgHeight}`}>
@@ -140,7 +150,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
           outOfRange && styles.valueOutOfRange,
         ]}
       >
-        {isValid ? `${angle.toFixed(1)}°` : '--.-°'}
+        {formatAngle(angle, unit, unit === 'rad' ? '--.--- rad' : '--.-°')}
       </Text>
       <Text style={styles.rangeText}>
         {outOfRange ? 'Out of range' : `${minAngle}° - ${maxAngle}°`}

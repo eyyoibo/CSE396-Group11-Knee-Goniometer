@@ -22,6 +22,15 @@ export interface SessionStore {
   remove(id: string): Promise<void>;
   /** Location of the CSV file, for the share sheet. */
   fileUri(id: string): string;
+  /** Number of saved sessions and the space their CSV files take. */
+  storageInfo(): Promise<StorageInfo>;
+  /** Deletes every saved session. */
+  clear(): Promise<void>;
+}
+
+export interface StorageInfo {
+  sessionCount: number;
+  bytes: number;
 }
 
 const newestFirst = (a: SessionSummary, b: SessionSummary) => b.startedAt - a.startedAt;
@@ -79,6 +88,28 @@ export class FileSessionStore implements SessionStore {
 
   fileUri(id: string): string {
     return new File(this.dir, `${id}.csv`).uri;
+  }
+
+  async storageInfo(): Promise<StorageInfo> {
+    const index = await this.readIndex();
+    const bytes = index.reduce((sum, s) => {
+      const file = new File(this.dir, s.fileName);
+      return sum + (file.exists ? file.size ?? 0 : 0);
+    }, 0);
+    return { sessionCount: index.length, bytes };
+  }
+
+  async clear(): Promise<void> {
+    const index = await this.readIndex();
+    index.forEach((s) => {
+      const file = new File(this.dir, s.fileName);
+      if (file.exists) {
+        file.delete();
+      }
+    });
+    if (this.dir.exists) {
+      await this.writeIndex([]);
+    }
   }
 
   private ensureDir(): void {
@@ -143,6 +174,18 @@ export class MemorySessionStore implements SessionStore {
 
   fileUri(id: string): string {
     return `memory://sessions/${id}.csv`;
+  }
+
+  async storageInfo(): Promise<StorageInfo> {
+    const entries = [...this.sessions.values()];
+    return {
+      sessionCount: entries.length,
+      bytes: entries.reduce((sum, e) => sum + e.csv.length, 0),
+    };
+  }
+
+  async clear(): Promise<void> {
+    this.sessions.clear();
   }
 
   /** Raw CSV text, for assertions in tests. */

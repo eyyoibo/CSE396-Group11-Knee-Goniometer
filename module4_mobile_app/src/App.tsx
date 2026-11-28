@@ -15,6 +15,7 @@ import { ConnectionScreen } from './screens/ConnectionScreen';
 import { ControlScreen } from './screens/ControlScreen';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -25,13 +26,14 @@ const STATE_LABELS: Record<ConnectionState, string> = {
   RECONNECTING: 'Reconnecting',
 };
 
-type Tab = 'connect' | 'dashboard' | 'control' | 'history';
+type Tab = 'connect' | 'dashboard' | 'control' | 'history' | 'settings';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'connect', label: 'Connect' },
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'control', label: 'Control' },
   { key: 'history', label: 'History' },
+  { key: 'settings', label: 'Settings' },
 ];
 
 export default function App() {
@@ -77,6 +79,7 @@ function AppShell() {
         {activeTab === 'dashboard' && <DashboardScreen />}
         {activeTab === 'control' && <ControlScreen />}
         {activeTab === 'history' && <HistoryScreen />}
+        {activeTab === 'settings' && <SettingsScreen />}
       </View>
 
       {/* Bottom tab bar */}
@@ -89,7 +92,7 @@ function AppShell() {
             accessibilityRole="tab"
             accessibilityState={{ selected: activeTab === tab.key }}
           >
-            <Text style={styles.tabText}>{tab.label}</Text>
+            <Text style={styles.tabText} numberOfLines={1} adjustsFontSizeToFit>{tab.label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -168,6 +171,7 @@ const styles = StyleSheet.create({
   },
   tabText: {
     color: '#E0E0E0',
-    fontSize: 13,
+    fontSize: 12,
+    paddingHorizontal: 2,
   },
 });

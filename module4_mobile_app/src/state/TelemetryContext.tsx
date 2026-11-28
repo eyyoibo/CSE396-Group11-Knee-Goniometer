@@ -29,8 +29,11 @@ import { MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryClient } from '../data/TelemetryClient';
 import { SessionRecorder } from '../recording/SessionRecorder';
 import { SessionSummary } from '../recording/types';
-import { BluetoothSppSource } from '../services/BluetoothService';
+import { BluetoothSppSource, isBluetoothSupported } from '../services/BluetoothService';
+import { requestBluetoothPermissions } from '../services/permissions';
+import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
 import { FileSessionStore, SessionStore } from '../storage/SessionStore';
+import { FileSettingsStore, SettingsStore } from '../storage/SettingsStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
 import { SessionClock } from '../telemetry/SessionClock';
 
@@ -72,6 +75,9 @@ export interface TelemetryContextValue {
   notifyHistoryChanged: () => void;
   /** Error from the last automatic save (e.g. on disconnect), if any. */
   saveError: string | null;
+  settings: AppSettings;
+  /** Changes and persists settings. */
+  updateSettings: (patch: Partial<AppSettings>) => void;
 }
 
 const TelemetryContext = createContext<TelemetryContextValue | null>(null);
@@ -84,6 +90,8 @@ export interface TelemetryProviderProps {
   createSource?: (kind: DataSourceKind) => DataSource;
   /** Where sessions are saved; defaults to CSV files in the app's documents. */
   sessionStore?: SessionStore;
+  /** Where settings are kept; defaults to a JSON file in the app's documents. */
+  settingsStore?: SettingsStore;
   refreshMs?: number;
 }
 
@@ -96,15 +104,27 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   source,
   createSource = createDefaultSource,
   sessionStore,
+  settingsStore,
   refreshMs = UI_REFRESH_MS,
 }) => {
   const [store] = useState<SessionStore>(() => sessionStore ?? new FileSessionStore());
+  const [prefs] = useState<SettingsStore>(() => settingsStore ?? new FileSettingsStore());
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  /** An explicit `source` prop (tests) wins over the saved source choice. */
+  const [restoreSource] = useState(() => source === undefined);
   const recorderRef = useRef(new SessionRecorder());
   const [isRecording, setIsRecording] = useState(false);
   const [recordedSamples, setRecordedSamples] = useState(0);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [client, setClient] = useState(() => new TelemetryClient(source ?? createSource('mock')));
+  /** Latest client for async flows (startup restore) that outlive a render. */
+  const clientRef = useRef(client);
+  /** The client whose state/packet listeners are currently attached. */
+  const subscribedClientRef = useRef<TelemetryClient | null>(null);
+  /** Client to auto-connect as soon as its listeners are attached. */
+  const autoConnectClientRef = useRef<TelemetryClient | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
   const trackerRef = useRef(new LiveMetricsTracker());
   const clockRef = useRef(new SessionClock());
@@ -204,7 +224,17 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     });
     const timer = setInterval(refresh, refreshMs);
 
+    // Connect only once this client's listeners exist, so no state change is missed.
+    subscribedClientRef.current = client;
+    if (autoConnectClientRef.current === client) {
+      autoConnectClientRef.current = null;
+      client.connect().catch(() => {
+        // A failed attempt leaves the app disconnected; the Connect tab shows it.
+      });
+    }
+
     return () => {
+      subscribedClientRef.current = null;
       clearInterval(timer);
       offState();
       offPacket();
@@ -212,35 +242,99 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     };
   }, [client, refresh, refreshMs, setIsStreaming]);
 
-  const selectSource = useCallback(
-    async (kind: DataSourceKind) => {
-      if (kind === client.sourceKind) {
-        return;
+  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    prefs.save(next).catch(() => {
+      // Not fatal: the setting still applies for this run.
+    });
+  }, [prefs]);
+
+  /** Replaces the client with one for `kind` (no-op if already that kind) and targets `device`. */
+  const switchSource = useCallback(
+    async (kind: DataSourceKind, device: SelectedDevice | null): Promise<TelemetryClient> => {
+      const current = clientRef.current;
+      if (kind === current.sourceKind) {
+        current.setTargetDevice(device?.address ?? null);
+        return current;
       }
-      await client.disconnect().catch(() => {});
-      client.dispose();
+      await current.disconnect().catch(() => {});
+      current.dispose();
       trackerRef.current.reset();
       clockRef.current.reset();
       resumeAfterReconnectRef.current = false;
       setIsStreaming(false);
 
       const next = new TelemetryClient(createSource(kind));
-      next.setTargetDevice(selectedDevice?.address ?? null);
+      next.setTargetDevice(device?.address ?? null);
+      clientRef.current = next;
       setConnectionState(next.getState());
       setMetrics(EMPTY_METRICS);
       setSessionElapsedMs(0);
       setClient(next);
+      return next;
     },
-    [client, createSource, selectedDevice, setIsStreaming],
+    [createSource, setIsStreaming],
+  );
+
+  const selectSource = useCallback(
+    async (kind: DataSourceKind) => {
+      await switchSource(kind, selectedDevice);
+      updateSettings({ lastSourceKind: kind });
+    },
+    [switchSource, selectedDevice, updateSettings],
   );
 
   const selectDevice = useCallback(
     (device: SelectedDevice | null) => {
       setSelectedDevice(device);
-      client.setTargetDevice(device?.address ?? null);
+      clientRef.current.setTargetDevice(device?.address ?? null);
+      updateSettings({ lastDevice: device });
     },
-    [client],
+    [updateSettings],
   );
+
+  /* Startup: load settings, restore the last source and device, auto-connect. */
+  const switchSourceRef = useRef(switchSource);
+  useEffect(() => {
+    switchSourceRef.current = switchSource;
+  }, [switchSource]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const loaded = await prefs.load();
+      if (!active) {
+        return;
+      }
+      settingsRef.current = loaded;
+      setSettings(loaded);
+      if (!restoreSource || loaded.lastSourceKind !== 'bluetooth' || !isBluetoothSupported()) {
+        return;
+      }
+      const next = await switchSourceRef.current('bluetooth', loaded.lastDevice);
+      if (!active) {
+        return;
+      }
+      setSelectedDevice(loaded.lastDevice);
+      if (loaded.autoConnect && loaded.lastDevice !== null) {
+        const permission = await requestBluetoothPermissions();
+        if (active && permission.canConnect) {
+          if (subscribedClientRef.current === next) {
+            await next.connect().catch(() => {});
+          } else {
+            autoConnectClientRef.current = next; // the subscription effect connects it
+          }
+        }
+      }
+    })().catch(() => {
+      // Startup restore is best effort; the app works with the defaults.
+    });
+    return () => {
+      active = false;
+    };
+  }, [prefs, restoreSource]);
 
   const connect = useCallback(() => client.connect(), [client]);
 
@@ -321,6 +415,8 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       historyVersion,
       notifyHistoryChanged,
       saveError,
+      settings,
+      updateSettings,
     }),
     [
       client,
@@ -342,6 +438,8 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       historyVersion,
       notifyHistoryChanged,
       saveError,
+      settings,
+      updateSettings,
     ],
   );
 

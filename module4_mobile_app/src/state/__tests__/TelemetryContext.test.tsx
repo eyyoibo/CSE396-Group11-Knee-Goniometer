@@ -11,6 +11,7 @@ import React from 'react';
 
 import { ConnectionState, DataSource } from '../../data/DataSource';
 import { MemorySessionStore } from '../../storage/SessionStore';
+import { MemorySettingsStore } from '../../storage/SettingsStore';
 import { Emitter } from '../../utils/Emitter';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../TelemetryContext';
 
@@ -64,7 +65,11 @@ async function setup() {
     return null;
   };
   await render(
-    <TelemetryProvider source={source} sessionStore={new MemorySessionStore()}>
+    <TelemetryProvider
+      source={source}
+      sessionStore={new MemorySessionStore()}
+      settingsStore={new MemorySettingsStore()}
+    >
       <Probe />
     </TelemetryProvider>,
   );

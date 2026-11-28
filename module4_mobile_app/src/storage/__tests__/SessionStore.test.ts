@@ -45,6 +45,10 @@ jest.mock('expo-file-system', () => {
       return files.has(this.uri);
     }
 
+    get size() {
+      return files.get(this.uri)?.length ?? 0;
+    }
+
     create() {
       files.set(this.uri, '');
     }
@@ -121,6 +125,19 @@ describe.each<[string, () => SessionStore]>([
     const second = await store.save(summary('session_x', 1000), SAMPLES);
     expect(second).toMatchObject({ id: 'session_x_2', fileName: 'session_x_2.csv' });
     expect(await store.list()).toHaveLength(2);
+  });
+
+  it('reports storage usage and clears everything', async () => {
+    const store = create();
+    await store.save(summary('session_a', 1000), SAMPLES);
+    await store.save(summary('session_b', 2000), SAMPLES);
+    const info = await store.storageInfo();
+    expect(info.sessionCount).toBe(2);
+    expect(info.bytes).toBeGreaterThan(0);
+
+    await store.clear();
+    await expect(store.list()).resolves.toEqual([]);
+    await expect(store.storageInfo()).resolves.toEqual({ sessionCount: 0, bytes: 0 });
   });
 
   it('removes a session', async () => {

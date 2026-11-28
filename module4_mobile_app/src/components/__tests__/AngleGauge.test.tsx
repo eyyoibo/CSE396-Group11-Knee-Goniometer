@@ -35,6 +35,13 @@ describe('AngleGauge', () => {
     expect(screen.getByText('Out of range')).toBeTruthy();
   });
 
+  it('shows the read-out in radians when asked (scale stays in degrees)', async () => {
+    await render(<AngleGauge angle={90} label="Left Knee" unit="rad" />);
+    expect(screen.getByText('1.571 rad')).toBeTruthy();
+    expect(screen.getByText('0° - 150°')).toBeTruthy();
+    expect(screen.getByLabelText('Left Knee: 1.571 radians')).toBeTruthy();
+  });
+
   it('hides the needle and shows a placeholder for invalid data', async () => {
     await render(<AngleGauge angle={Number.NaN} />);
     expect(screen.getByText('--.-°')).toBeTruthy();

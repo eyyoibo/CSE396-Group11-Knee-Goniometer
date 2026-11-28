@@ -25,18 +25,20 @@ import {
 import { SessionChart } from '../components/SessionChart';
 import { LegSummary, SessionSample, SessionSummary } from '../recording/types';
 import { useTelemetry } from '../state/TelemetryContext';
-import { formatDateTime, formatDuration } from '../utils/format';
+import { formatAngle, formatDateTime, formatDuration } from '../utils/format';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const deg = (value: number | undefined) => (value === undefined ? '--' : `${value.toFixed(1)}°`);
 
 const sourceLabel = (s: SessionSummary) => (s.sourceKind === 'mock' ? 'Simulation' : s.deviceName ?? 'Bluetooth');
 
 export const HistoryScreen: React.FC = () => {
-  const { sessionStore, historyVersion, notifyHistoryChanged } = useTelemetry();
+  const {
+    sessionStore, historyVersion, notifyHistoryChanged, settings,
+  } = useTelemetry();
+  const deg = (value: number | undefined) => formatAngle(value ?? Number.NaN, settings.angleUnit);
   const { width } = useWindowDimensions();
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [selected, setSelected] = useState<SessionSummary | null>(null);

@@ -15,6 +15,7 @@ import * as bluetooth from '../../services/BluetoothService';
 import { requestBluetoothPermissions } from '../../services/permissions';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../../state/TelemetryContext';
 import { MemorySessionStore } from '../../storage/SessionStore';
+import { MemorySettingsStore } from '../../storage/SettingsStore';
 import { FakeBluetoothSource } from '../../testing/FakeBluetoothSource';
 import { ConnectionScreen } from '../ConnectionScreen';
 
@@ -62,7 +63,11 @@ async function setup() {
     return null;
   };
   await render(
-    <TelemetryProvider createSource={createSource} sessionStore={new MemorySessionStore()}>
+    <TelemetryProvider
+      createSource={createSource}
+      sessionStore={new MemorySessionStore()}
+      settingsStore={new MemorySettingsStore()}
+    >
       <ConnectionScreen />
       <Probe />
     </TelemetryProvider>,

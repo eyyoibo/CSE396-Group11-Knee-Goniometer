@@ -15,21 +15,21 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, Vi
 import { AngleGauge } from '../components/AngleGauge';
 import { TX_FREQ_HZ } from '../config/protocol';
 import { useTelemetry } from '../state/TelemetryContext';
+import { AngleUnit } from '../settings/settings';
 import { AngleRange, rangeOfMotion } from '../telemetry/LiveMetrics';
+import { formatAngle } from '../utils/format';
 
 /** Horizontal padding of the app content (16) and cards (8), plus the gap between cards. */
 const HORIZONTAL_CHROME = 2 * 16 + 4 * 8 + 12;
 const MAX_GAUGE_SIZE = 220;
 
-function formatDeg(value: number): string {
-  return Number.isFinite(value) ? `${value.toFixed(1)}°` : '--';
-}
-
-const RangeRow: React.FC<{ title: string; left: number; right: number }> = ({ title, left, right }) => (
+const RangeRow: React.FC<{ title: string; left: number; right: number; unit: AngleUnit }> = ({
+  title, left, right, unit,
+}) => (
   <View style={styles.tableRow}>
     <Text style={[styles.tableCell, styles.rowTitle]}>{title}</Text>
-    <Text style={styles.tableCell}>{formatDeg(left)}</Text>
-    <Text style={styles.tableCell}>{formatDeg(right)}</Text>
+    <Text style={styles.tableCell}>{formatAngle(left, unit)}</Text>
+    <Text style={styles.tableCell}>{formatAngle(right, unit)}</Text>
   </View>
 );
 
@@ -37,7 +37,10 @@ const rangeMin = (range: AngleRange | null) => (range === null ? Number.NaN : ra
 const rangeMax = (range: AngleRange | null) => (range === null ? Number.NaN : range.max);
 
 export const DashboardScreen: React.FC = () => {
-  const { metrics, resetRange, connectionState, isStreaming } = useTelemetry();
+  const {
+    metrics, resetRange, connectionState, isStreaming, settings,
+  } = useTelemetry();
+  const unit = settings.angleUnit;
   const { width } = useWindowDimensions();
   const gaugeSize = Math.max(120, Math.min(MAX_GAUGE_SIZE, Math.floor((width - HORIZONTAL_CHROME) / 2)));
 
@@ -58,10 +61,10 @@ export const DashboardScreen: React.FC = () => {
       {/* Two gauges side by side */}
       <View style={styles.gaugeRow}>
         <View style={styles.gaugeCard}>
-          <AngleGauge angle={metrics.leftAngle} label="Left Knee" size={gaugeSize} />
+          <AngleGauge angle={metrics.leftAngle} label="Left Knee" size={gaugeSize} unit={unit} />
         </View>
         <View style={styles.gaugeCard}>
-          <AngleGauge angle={metrics.rightAngle} label="Right Knee" size={gaugeSize} />
+          <AngleGauge angle={metrics.rightAngle} label="Right Knee" size={gaugeSize} unit={unit} />
         </View>
       </View>
 
@@ -72,9 +75,14 @@ export const DashboardScreen: React.FC = () => {
           <Text style={[styles.tableCell, styles.columnTitle]}>Left</Text>
           <Text style={[styles.tableCell, styles.columnTitle]}>Right</Text>
         </View>
-        <RangeRow title="Min" left={rangeMin(leftRange)} right={rangeMin(rightRange)} />
-        <RangeRow title="Max" left={rangeMax(leftRange)} right={rangeMax(rightRange)} />
-        <RangeRow title="ROM" left={rangeOfMotion(leftRange)} right={rangeOfMotion(rightRange)} />
+        <RangeRow title="Min" left={rangeMin(leftRange)} right={rangeMin(rightRange)} unit={unit} />
+        <RangeRow title="Max" left={rangeMax(leftRange)} right={rangeMax(rightRange)} unit={unit} />
+        <RangeRow
+          title="ROM"
+          left={rangeOfMotion(leftRange)}
+          right={rangeOfMotion(rightRange)}
+          unit={unit}
+        />
 
         <TouchableOpacity
           style={styles.resetButton}

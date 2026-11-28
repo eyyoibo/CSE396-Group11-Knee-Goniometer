@@ -5,6 +5,34 @@
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
+/**
+ * Formats an angle given in degrees for display in the chosen unit:
+ * "45.3°" or "0.791 rad". Invalid values give `fallback`.
+ */
+export function formatAngle(
+  degrees: number,
+  unit: 'deg' | 'rad',
+  fallback = '--',
+): string {
+  if (!Number.isFinite(degrees)) {
+    return fallback;
+  }
+  return unit === 'rad'
+    ? `${((degrees * Math.PI) / 180).toFixed(3)} rad`
+    : `${degrees.toFixed(1)}°`;
+}
+
+/** Formats a byte count as "512 B", "12.3 KB" or "4.5 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Formats a wall-clock time (epoch ms) as local "YYYY-MM-DD HH:MM". */
 export function formatDateTime(epochMs: number): string {
   const d = new Date(epochMs);
