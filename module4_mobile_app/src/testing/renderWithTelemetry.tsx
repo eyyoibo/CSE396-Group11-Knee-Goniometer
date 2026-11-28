@@ -1,10 +1,10 @@
 /**
  * @file renderWithTelemetry.tsx
- * @brief Ekran testleri icin yardimcilar (uygulama koduna dahil degildir).
+ * @brief Helpers for screen tests (not part of the app code).
  *
- * Ekrani gurultusuz, kayipsiz ve aninda baglanan bir sahte ESP32 ile
- * TelemetryProvider icinde cizer; context'e testten erisim saglar.
- * Sahte zamanlayicilarla (jest.useFakeTimers) birlikte kullanilir.
+ * Renders a screen inside TelemetryProvider with a noise-free, loss-free,
+ * instantly connecting mock ESP32 and exposes the context to the test.
+ * Meant to be used with fake timers (jest.useFakeTimers).
  */
 
 import { act, render } from '@testing-library/react-native';
@@ -31,7 +31,7 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
 
   const telemetry = () => {
     if (ref.current === null) {
-      throw new Error('Telemetri context hazir degil.');
+      throw new Error('Telemetry context is not ready.');
     }
     return ref.current;
   };
@@ -39,14 +39,14 @@ export async function renderWithTelemetry(ui: React.ReactElement, options: MockE
   return { ...result, source, telemetry };
 }
 
-/** Sahte saati ilerletir ve React guncellemelerini bekler. */
+/** Advances the fake clock and waits for React updates. */
 export async function advance(ms: number) {
   await act(async () => {
     await jest.advanceTimersByTimeAsync(ms);
   });
 }
 
-/** Context fonksiyonunu act icinde calistirir (connect, sendCommand vb.). */
+/** Runs a context function inside act (connect, sendCommand, etc.). */
 export async function actAsync(fn: () => Promise<void> | void) {
   await act(async () => {
     await fn();

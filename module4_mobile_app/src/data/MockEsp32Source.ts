@@ -1,14 +1,14 @@
 /**
  * @file MockEsp32Source.ts
- * @brief Donanim olmadan calisan sahte ESP32 gonyometre.
+ * @brief Mock ESP32 goniometer that runs without hardware.
  *
- * Firmware'in (telemetry_packet.h) davranisini taklit eder:
- *  - Baglaninca BOSTA (IDLE) durumdadir, veri gondermez.
- *  - 'S' gelince 50 Hz'de gercek 28 baytlik paket (CRC'li) gonderir.
- *  - 'P' gelince gondermeyi durdurur.
- *  - 'Z' gelince enkoder sayaclarini mevcut konumda sifirlar.
- * Paketler Bluetooth'taki gibi rastgele parcalara bolunerek iletilir.
- * Istenirse paket kaybi ve bozulma da uretilebilir (test ve demo icin).
+ * Mimics the firmware behavior (telemetry_packet.h):
+ *  - After connecting it is IDLE and sends nothing.
+ *  - On 'S' it sends real 28-byte packets (with CRC) at 50 Hz.
+ *  - On 'P' it stops sending.
+ *  - On 'Z' it zeroes the encoder counts at the current position.
+ * Packets are split into arbitrary chunks, as over Bluetooth.
+ * Packet loss and corruption can be simulated (for tests and demos).
  */
 
 import { Command, DEG_PER_COUNT, TX_PERIOD_MS } from '../config/protocol';
@@ -20,15 +20,15 @@ import { DEFAULT_MOTION, MotionProfile, simulateKneeAngles } from './motion';
 
 export interface MockEsp32Options {
   motion?: MotionProfile;
-  /** true ise baglanir baglanmaz akisa baslar (eski firmware gibi). */
+  /** If true, starts streaming right after connecting (like the old firmware). */
   autoStart?: boolean;
-  /** Baglanma suresi (ms); arayuzdeki "baglaniyor" durumunu gostermek icin. */
+  /** Connection delay (ms), so the UI can show the "connecting" state. */
   connectDelayMs?: number;
-  /** Gonderilmeden atilan paket orani (0..1). */
+  /** Fraction of packets dropped before sending (0..1). */
   packetLossRate?: number;
-  /** Bir baytı bozulan paket orani (0..1). */
+  /** Fraction of packets with one corrupted byte (0..1). */
   corruptionRate?: number;
-  /** Rastgele sayi ureteci; testlerde deterministik sonuc icin degistirilir. */
+  /** Random number generator; replaced in tests for deterministic results. */
   random?: () => number;
 }
 
@@ -45,7 +45,7 @@ export class MockEsp32Source implements DataSource {
 
   private sequence = 0;
 
-  /** Z komutunda kaydedilen ham sayimlar (sifir referansi). */
+  /** Raw counts stored on the Z command (zero reference). */
   private leftZeroCount = 0;
 
   private rightZeroCount = 0;
@@ -103,9 +103,9 @@ export class MockEsp32Source implements DataSource {
 
   async write(bytes: Uint8Array): Promise<void> {
     if (this.state !== 'CONNECTED') {
-      throw new Error('Cihaz bagli degil.');
+      throw new Error('Device is not connected.');
     }
-    // Firmware gibi her bayti ayri bir komut olarak isle; \r, \n vb. yok sayilir.
+    // Like the firmware, treat each byte as a separate command; \r, \n etc. are ignored.
     bytes.forEach((byte) => {
       const ch = String.fromCharCode(byte);
       if (isCommand(ch)) {
@@ -157,7 +157,7 @@ export class MockEsp32Source implements DataSource {
     }
   }
 
-  /** Simule edilen gercek diz acisinin enkoder ham sayimlari. */
+  /** Raw encoder counts for the simulated true knee angle. */
   private readRawCounts(): { left: number; right: number } {
     const angles = simulateKneeAngles(
       Date.now() - this.bootTime,
@@ -179,7 +179,7 @@ export class MockEsp32Source implements DataSource {
     const sequenceNumber = this.sequence;
     this.sequence += 1;
 
-    // Kayip paket: sira numarasi ilerler ama paket gonderilmez.
+    // Lost packet: the sequence number advances but nothing is sent.
     if (random() < packetLossRate) {
       return;
     }
@@ -198,7 +198,7 @@ export class MockEsp32Source implements DataSource {
       packet[index] ^= 0xff;
     }
 
-    // Bluetooth verisi paket sinirlarina uymaz: paketi iki parcaya bol.
+    // Bluetooth data ignores packet boundaries: split the packet in two.
     const split = 1 + Math.floor(random() * (packet.length - 1));
     this.dataEmitter.emit(packet.subarray(0, split));
     this.dataEmitter.emit(packet.subarray(split));

@@ -1,14 +1,13 @@
 /**
  * @file ControlScreen.tsx
- * @brief Baglanti, uzaktan Z/S/P komutlari ve seans suresi ekrani
+ * @brief Connection, remote Z/S/P commands and session timer screen
  *
- * - Baglan / Baglantiyi Kes
- * - [Z] Sifir kalibrasyonu: yanlislikla basilmasin diye onay penceresi ister.
- * - [S] Akisi baslat, [P] akisi duraklat.
- * - Seans suresi: akis acikken sayar, P ile durur, S ile devam eder.
+ * - Connect / Disconnect
+ * - [Z] Zero calibration: asks for confirmation to prevent accidental presses.
+ * - [S] Start streaming, [P] pause streaming.
+ * - Session timer: runs while streaming, stops on P, resumes on S.
  *
- * Proje Ekibi: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin
- * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import React, { useState } from 'react';
@@ -37,7 +36,7 @@ export const ControlScreen: React.FC = () => {
   const isConnected = connectionState === 'CONNECTED';
   const isTransitioning = connectionState === 'CONNECTING' || connectionState === 'SCANNING';
 
-  /** Islemi calistirir; hata olursa kullaniciya gosterir. */
+  /** Runs the action and shows any error to the user. */
   const run = async (title: string, action: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -49,40 +48,40 @@ export const ControlScreen: React.FC = () => {
     }
   };
 
-  const send = (command: Command) => run(`Komut gonderilemedi (${command})`, () => sendCommand(command));
+  const send = (command: Command) => run(`Command failed (${command})`, () => sendCommand(command));
 
   const handleConnection = () => {
     if (isConnected) {
-      run('Baglanti kesilemedi', disconnect);
+      run('Disconnect failed', disconnect);
     } else {
-      run('Baglanilamadi', connect);
+      run('Connection failed', connect);
     }
   };
 
   const handleZeroCalibration = () => {
     Alert.alert(
-      'Sifir Kalibrasyonu (Z)',
-      'Katilimcinin bacaklari duz konumda mi? Mevcut enkoder sayaci 0 derece referansi olarak ayarlanacaktir.',
+      'Zero Calibration (Z)',
+      'Are the participant\'s legs fully extended? The current encoder position will be set as the 0 degree reference.',
       [
-        { text: 'Iptal', style: 'cancel' },
-        { text: 'Sifirla', onPress: () => send('Z') },
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Set Zero', onPress: () => send('Z') },
       ],
     );
   };
 
   const connectionLabel = isConnected
-    ? 'Baglantiyi Kes'
+    ? 'Disconnect'
     : isTransitioning
-      ? 'Baglaniyor...'
-      : 'Baglan';
+      ? 'Connecting...'
+      : 'Connect';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* Baglanti */}
+      {/* Connection */}
       <View style={styles.card}>
-        <Text style={styles.cardLabel}>Cihaz</Text>
+        <Text style={styles.cardLabel}>Device</Text>
         <Text style={styles.deviceText}>
-          {client.sourceKind === 'mock' ? 'Sahte ESP32 (simulasyon)' : 'ESP32 Gonyometre'}
+          {client.sourceKind === 'mock' ? 'Mock ESP32 (simulation)' : 'ESP32 Goniometer'}
         </Text>
         <TouchableOpacity
           style={[styles.connectBtn, isConnected && styles.disconnectBtn, (busy || isTransitioning) && styles.disabledBtn]}
@@ -94,30 +93,30 @@ export const ControlScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
-      {/* Seans durumu */}
+      {/* Session status */}
       <View style={styles.card}>
-        <Text style={styles.cardLabel}>Seans Suresi</Text>
-        <Text style={styles.timer} accessibilityLabel={`Seans suresi ${formatDuration(sessionElapsedMs)}`}>
+        <Text style={styles.cardLabel}>Session Time</Text>
+        <Text style={styles.timer} accessibilityLabel={`Session time ${formatDuration(sessionElapsedMs)}`}>
           {formatDuration(sessionElapsedMs)}
         </Text>
         <Text style={[styles.statusValue, isStreaming ? styles.activeText : styles.inactiveText]}>
           {!isConnected
-            ? 'BAGLI DEGIL'
+            ? 'NOT CONNECTED'
             : isStreaming
-              ? `AKIS AKTIF (${TX_FREQ_HZ} Hz)`
-              : 'BEKLEMEDE'}
+              ? `STREAMING (${TX_FREQ_HZ} Hz)`
+              : 'IDLE'}
         </Text>
       </View>
 
-      {/* Komutlar */}
+      {/* Commands */}
       <TouchableOpacity
         style={[styles.btn, styles.zeroBtn, (!isConnected || busy) && styles.disabledBtn]}
         onPress={handleZeroCalibration}
         disabled={!isConnected || busy}
         accessibilityRole="button"
       >
-        <Text style={styles.btnText}>[Z] SIFIR KALIBRASYONU</Text>
-        <Text style={styles.btnSub}>Mevcut durusu 0° referansi yap</Text>
+        <Text style={styles.btnText}>[Z] ZERO CALIBRATION</Text>
+        <Text style={styles.btnSub}>Set the current posture as 0°</Text>
       </TouchableOpacity>
 
       <TouchableOpacity
@@ -126,8 +125,8 @@ export const ControlScreen: React.FC = () => {
         disabled={!isConnected || isStreaming || busy}
         accessibilityRole="button"
       >
-        <Text style={styles.btnText}>[S] OLCUMU BASLAT</Text>
-        <Text style={styles.btnSub}>{TX_FREQ_HZ} Hz telemetri akisini baslat</Text>
+        <Text style={styles.btnText}>[S] START MEASUREMENT</Text>
+        <Text style={styles.btnSub}>Start the {TX_FREQ_HZ} Hz telemetry stream</Text>
       </TouchableOpacity>
 
       <TouchableOpacity
@@ -136,8 +135,8 @@ export const ControlScreen: React.FC = () => {
         disabled={!isConnected || !isStreaming || busy}
         accessibilityRole="button"
       >
-        <Text style={styles.btnText}>[P] OLCUMU DURAKLAT</Text>
-        <Text style={styles.btnSub}>Paket iletimini dondur</Text>
+        <Text style={styles.btnText}>[P] PAUSE MEASUREMENT</Text>
+        <Text style={styles.btnSub}>Pause packet transmission</Text>
       </TouchableOpacity>
     </ScrollView>
   );

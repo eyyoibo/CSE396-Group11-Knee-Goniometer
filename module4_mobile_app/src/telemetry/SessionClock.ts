@@ -1,17 +1,17 @@
 /**
  * @file SessionClock.ts
- * @brief Duraklatilabilen seans kronometresi (saf mantik).
+ * @brief Pausable session stopwatch (pure logic).
  *
- * 'S' ile calisir, 'P' ile durur, tekrar 'S' ile kaldigi yerden devam eder.
- * Yeni baglantida sifirlanir. Zaman disaridan verilir; boylece testlerde
- * gercek saate ihtiyac kalmaz.
+ * Runs on 'S', stops on 'P' and resumes where it left off on the next 'S'.
+ * Resets on a new connection. Time is passed in from outside, so tests do
+ * not depend on the real clock.
  */
 
 export class SessionClock {
-  /** Onceki calisma dilimlerinin toplami (ms). */
+  /** Total of the previous running intervals (ms). */
   private accumulatedMs = 0;
 
-  /** Su anki calisma diliminin baslangici; duruyorsa null. */
+  /** Start of the current running interval; null when stopped. */
   private runningSince: number | null = null;
 
   get isRunning(): boolean {

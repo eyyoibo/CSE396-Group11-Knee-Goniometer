@@ -1,10 +1,10 @@
 /**
  * @file LiveMetrics.ts
- * @brief Canli olcum ozetini hesaplayan saf mantik (React'ten bagimsiz).
+ * @brief Pure logic for the live measurement summary (independent of React).
  *
- * Gelen paketlerden son acilari, seans boyunca gorulen en kucuk / en buyuk
- * acilari (hareket acikligi, ROM), son bir saniyedeki veri hizini (Hz) ve
- * paket kaybi yuzdesini tutar.
+ * From incoming packets it keeps the latest angles, the smallest / largest
+ * angles seen during the session (range of motion, ROM), the data rate over
+ * the last second (Hz) and the packet loss percentage.
  */
 
 import { RATE_WINDOW_MS } from '../config/ui';
@@ -17,17 +17,17 @@ export interface AngleRange {
 }
 
 export interface LiveMetrics {
-  /** Son paketteki acilar; henuz veri yoksa NaN. */
+  /** Angles from the latest packet; NaN before any data. */
   leftAngle: number;
   rightAngle: number;
-  /** Seans boyunca gorulen aralik; henuz veri yoksa null. */
+  /** Range seen during the session; null before any data. */
   leftRange: AngleRange | null;
   rightRange: AngleRange | null;
-  /** Son RATE_WINDOW_MS icinde gelen paketlerden hesaplanan hiz. */
+  /** Rate computed from packets received in the last RATE_WINDOW_MS. */
   packetRateHz: number;
-  /** Kayip paketlerin, beklenen tum paketlere orani (yuzde). */
+  /** Lost packets as a percentage of all expected packets. */
   lossPercent: number;
-  /** Baglantidan beri alinan gecerli paket sayisi. */
+  /** Valid packets received since connecting. */
   receivedPackets: number;
 }
 
@@ -41,7 +41,7 @@ export const EMPTY_METRICS: LiveMetrics = {
   receivedPackets: 0,
 };
 
-/** Araligi yeni degerle genisletir; gecersiz degerleri yok sayar. */
+/** Extends the range with a new value; ignores invalid values. */
 export function extendRange(range: AngleRange | null, value: number): AngleRange | null {
   if (!Number.isFinite(value)) {
     return range;
@@ -52,12 +52,12 @@ export function extendRange(range: AngleRange | null, value: number): AngleRange
   return { min: Math.min(range.min, value), max: Math.max(range.max, value) };
 }
 
-/** Araligin genisligi (ROM); aralik yoksa NaN. */
+/** Width of the range (ROM); NaN if there is no range. */
 export function rangeOfMotion(range: AngleRange | null): number {
   return range === null ? Number.NaN : range.max - range.min;
 }
 
-/** Kayip yuzdesi = kayip / (alinan + kayip) * 100. */
+/** Loss percentage = lost / (received + lost) * 100. */
 export function lossPercent(stats: Pick<StreamStats, 'validPackets' | 'lostPackets'>): number {
   const expected = stats.validPackets + stats.lostPackets;
   return expected === 0 ? 0 : (stats.lostPackets / expected) * 100;
@@ -72,7 +72,7 @@ export class LiveMetricsTracker {
 
   private rightRange: AngleRange | null = null;
 
-  /** Paketlerin geldigi anlar (ms); kayan pencere icin. */
+  /** Packet arrival times (ms), for the sliding window. */
   private arrivals: number[] = [];
 
   constructor(private readonly rateWindowMs: number = RATE_WINDOW_MS) {}
@@ -99,13 +99,13 @@ export class LiveMetricsTracker {
     };
   }
 
-  /** Yalnizca min/maks araligini sifirlar (yeni tekrar serisi icin). */
+  /** Resets only the min/max range (for a new set of repetitions). */
   resetRange(): void {
     this.leftRange = null;
     this.rightRange = null;
   }
 
-  /** Her seyi sifirlar (yeni baglanti icin). */
+  /** Resets everything (for a new connection). */
   reset(): void {
     this.leftAngle = Number.NaN;
     this.rightAngle = Number.NaN;

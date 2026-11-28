@@ -1,9 +1,8 @@
 /**
  * @file App.tsx
- * @brief Diz Goniyometresi Mobil Uygulama Ana Giris Noktasi
+ * @brief Mobile Application Entry Point - Dual-Encoder Knee Goniometer
  *
- * Proje Ekibi: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin
- * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import React, { useState } from 'react';
@@ -17,10 +16,10 @@ import { DashboardScreen } from './screens/DashboardScreen';
 import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
 
 const STATE_LABELS: Record<ConnectionState, string> = {
-  DISCONNECTED: 'Bagli Degil',
-  SCANNING: 'Taraniyor',
-  CONNECTING: 'Baglaniyor',
-  CONNECTED: 'Bagli',
+  DISCONNECTED: 'Disconnected',
+  SCANNING: 'Scanning',
+  CONNECTING: 'Connecting',
+  CONNECTED: 'Connected',
 };
 
 export default function App() {
@@ -47,12 +46,12 @@ function AppShell() {
     <SafeAreaView style={styles.container}>
       <StatusBar style="light" />
 
-      {/* Baslik ve Baglanti Durumu */}
+      {/* Header and connection status */}
       <View style={styles.header}>
-        <Text style={styles.title}>Diz Goniyometresi</Text>
+        <Text style={styles.title}>Knee Goniometer</Text>
         <View style={styles.headerRight}>
           {client.sourceKind === 'mock' && (
-            <Text style={styles.simulationTag}>SIMULASYON</Text>
+            <Text style={styles.simulationTag}>SIMULATION</Text>
           )}
           <View style={[styles.statusBadge, badgeStyle]}>
             <Text style={styles.statusText}>{STATE_LABELS[connectionState]}</Text>
@@ -60,36 +59,36 @@ function AppShell() {
         </View>
       </View>
 
-      {/* Ekran Icerik Alani */}
+      {/* Screen content */}
       <View style={styles.content}>
         {activeTab === 'dashboard' && <DashboardScreen />}
         {activeTab === 'control' && <ControlScreen />}
         {activeTab === 'history' && (
           <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[HistoryScreen: Gecmis Seans Kayitlari & CSV Paylasma]</Text>
+            <Text style={styles.placeholderText}>[HistoryScreen: Cached Session Records & CSV Export]</Text>
           </View>
         )}
       </View>
 
-      {/* Alt Sekme Navigasyonu */}
+      {/* Bottom tab bar */}
       <View style={styles.tabBar}>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'dashboard' && styles.activeTab]}
           onPress={() => setActiveTab('dashboard')}
         >
-          <Text style={styles.tabText}>Gosterge</Text>
+          <Text style={styles.tabText}>Dashboard</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'control' && styles.activeTab]}
           onPress={() => setActiveTab('control')}
         >
-          <Text style={styles.tabText}>Kontrol</Text>
+          <Text style={styles.tabText}>Control</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.tabButton, activeTab === 'history' && styles.activeTab]}
           onPress={() => setActiveTab('history')}
         >
-          <Text style={styles.tabText}>Gecmis</Text>
+          <Text style={styles.tabText}>History</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>

@@ -1,6 +1,6 @@
 /**
  * @file PacketStreamParser.test.ts
- * @brief Bayt akisi ayristiricisinin parcali veri, gurultu ve kayip testleri.
+ * @brief Stream parser tests: chunked data, noise and packet loss.
  */
 
 import { encodePacket, TelemetryData } from '../packet';
@@ -28,14 +28,14 @@ const concat = (...parts: Uint8Array[]) => {
 const seqs = (packets: TelemetryData[]) => packets.map((p) => p.sequenceNumber);
 
 describe('PacketStreamParser', () => {
-  it('tek parca halinde gelen ardisik paketleri cozer', () => {
+  it('decodes consecutive packets that arrive in one chunk', () => {
     const parser = new PacketStreamParser();
     const stream = concat(encodePacket(makeData(1)), encodePacket(makeData(2)), encodePacket(makeData(3)));
     expect(seqs(parser.push(stream))).toEqual([1, 2, 3]);
     expect(parser.getStats()).toEqual({ validPackets: 3, crcErrors: 0, discardedBytes: 0, lostPackets: 0 });
   });
 
-  it('bayt bayt gelen veriyi birlestirir', () => {
+  it('reassembles data that arrives byte by byte', () => {
     const parser = new PacketStreamParser();
     const stream = concat(encodePacket(makeData(1)), encodePacket(makeData(2)));
     const received: TelemetryData[] = [];
@@ -43,7 +43,7 @@ describe('PacketStreamParser', () => {
     expect(seqs(received)).toEqual([1, 2]);
   });
 
-  it('paket sinirlarina uymayan parcalari dogru birlestirir', () => {
+  it('reassembles chunks that do not align with packet boundaries', () => {
     const parser = new PacketStreamParser();
     const stream = concat(encodePacket(makeData(1)), encodePacket(makeData(2)), encodePacket(makeData(3)));
     const received = [
@@ -54,7 +54,7 @@ describe('PacketStreamParser', () => {
     expect(seqs(received)).toEqual([1, 2, 3]);
   });
 
-  it('baslangictaki cop baytlari atlayip senkron olur', () => {
+  it('skips leading garbage bytes and synchronizes', () => {
     const parser = new PacketStreamParser();
     const garbage = Uint8Array.from([0x00, 0x13, 0xaa, 0x00, 0x55]);
     const packets = parser.push(concat(garbage, encodePacket(makeData(7))));
@@ -62,7 +62,7 @@ describe('PacketStreamParser', () => {
     expect(parser.getStats().discardedBytes).toBe(garbage.length);
   });
 
-  it('bozuk paketi atar ve sonraki paketle devam eder', () => {
+  it('drops a corrupt packet and continues with the next one', () => {
     const parser = new PacketStreamParser();
     const broken = encodePacket(makeData(1));
     broken[15] ^= 0xff;
@@ -71,7 +71,7 @@ describe('PacketStreamParser', () => {
     expect(parser.getStats().crcErrors).toBeGreaterThanOrEqual(1);
   });
 
-  it('verinin icinde 0xAA 0x55 gecse bile yanlis senkron olmaz', () => {
+  it('does not mis-sync when 0xAA 0x55 appears inside the payload', () => {
     const parser = new PacketStreamParser();
     const tricky: TelemetryData = { ...makeData(1), leftCount: 0x55aa55aa };
     const packets = parser.push(concat(encodePacket(tricky), encodePacket(makeData(2))));
@@ -79,19 +79,19 @@ describe('PacketStreamParser', () => {
     expect(packets[0].leftCount).toBe(0x55aa55aa);
   });
 
-  it('sira numarasi boslugundan kayip paketleri sayar', () => {
+  it('counts lost packets from sequence-number gaps', () => {
     const parser = new PacketStreamParser();
     parser.push(concat(encodePacket(makeData(1)), encodePacket(makeData(2)), encodePacket(makeData(6))));
     expect(parser.getStats().lostPackets).toBe(3);
   });
 
-  it('cihaz yeniden baslarsa (sira numarasi kuculurse) kayip saymaz', () => {
+  it('does not count losses when the device restarts (sequence decreases)', () => {
     const parser = new PacketStreamParser();
     parser.push(concat(encodePacket(makeData(500)), encodePacket(makeData(0)), encodePacket(makeData(1))));
     expect(parser.getStats().lostPackets).toBe(0);
   });
 
-  it('reset tamponu ve istatistikleri temizler', () => {
+  it('reset clears the buffer and statistics', () => {
     const parser = new PacketStreamParser();
     parser.push(encodePacket(makeData(1)).subarray(0, 20));
     parser.reset();

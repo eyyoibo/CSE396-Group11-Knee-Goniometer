@@ -1,9 +1,9 @@
 /**
  * @file DashboardScreen.test.tsx
- * @brief Dashboard'un sahte ESP32'den gelen canli veriyi gostermesi.
+ * @brief The dashboard shows live data from the mock ESP32.
  *
- * TelemetryProvider + MockEsp32Source birlikte calistirilir; sahte
- * zamanlayicilarla saat ileri sarilip ekrandaki degerler kontrol edilir.
+ * TelemetryProvider and MockEsp32Source run together; fake timers advance
+ * the clock and the values on screen are checked.
  */
 
 import { render, screen } from '@testing-library/react-native';
@@ -22,38 +22,38 @@ afterEach(() => {
 });
 
 describe('DashboardScreen', () => {
-  it('bagli degilken yer tutucu ve yonlendirme gosterir', async () => {
+  it('shows placeholders and a hint while disconnected', async () => {
     await renderWithTelemetry(<DashboardScreen />);
-    expect(screen.getByText('Sol Diz')).toBeTruthy();
-    expect(screen.getByText('Sag Diz')).toBeTruthy();
+    expect(screen.getByText('Left Knee')).toBeTruthy();
+    expect(screen.getByText('Right Knee')).toBeTruthy();
     expect(screen.getAllByText('--.-°')).toHaveLength(2);
-    expect(screen.getByText('Veri Hizi: 0 Hz (Hedef: 50 Hz)')).toBeTruthy();
-    expect(screen.getByText(/Cihaz bagli degil/)).toBeTruthy();
+    expect(screen.getByText('Data Rate: 0 Hz (Target: 50 Hz)')).toBeTruthy();
+    expect(screen.getByText(/Device not connected/)).toBeTruthy();
   });
 
-  it('bagli ama akis kapaliyken [S] icin yonlendirir', async () => {
+  it('points to [S] when connected but not streaming', async () => {
     const { telemetry } = await renderWithTelemetry(<DashboardScreen />);
     await actAsync(() => telemetry().connect());
-    expect(screen.getByText(/Akis duraklatildi/)).toBeTruthy();
+    expect(screen.getByText(/Stream paused/)).toBeTruthy();
   });
 
-  it('S sonrasi acilar, hiz ve kayip ekrana gelir', async () => {
+  it('shows angles, rate and loss after S', async () => {
     const { telemetry } = await renderWithTelemetry(<DashboardScreen />);
     await actAsync(() => telemetry().connect());
     await actAsync(() => telemetry().sendCommand('S'));
-    // Hareket profili: 4 s periyot, 2. saniyede ~100° en derin nokta.
+    // Motion profile: 4 s period, deepest point (~100°) at 2 s.
     await advance(2000);
 
-    expect(screen.queryByText(/Akis duraklatildi|Cihaz bagli degil/)).toBeNull();
+    expect(screen.queryByText(/Stream paused|Device not connected/)).toBeNull();
     expect(screen.queryAllByText('--.-°')).toHaveLength(0);
-    // 1 s pencere sinirina denk gelen paket yuzunden olcum 49-50 Hz arasinda oynar.
-    expect(screen.getByText(/^Veri Hizi: (49|50) Hz \(Hedef: 50 Hz\)$/)).toBeTruthy();
-    expect(screen.getByText('Paket Kaybi: %0.0')).toBeTruthy();
+    // A packet landing on the 1 s window edge makes the reading 49-50 Hz.
+    expect(screen.getByText(/^Data Rate: (49|50) Hz \(Target: 50 Hz\)$/)).toBeTruthy();
+    expect(screen.getByText('Packet Loss: 0.0%')).toBeTruthy();
     expect(telemetry().metrics.leftAngle).toBeGreaterThan(95);
     expect(telemetry().metrics.leftAngle).toBeLessThanOrEqual(100.5);
   });
 
-  it('Araligi Sifirla, min/maks degerlerini temizler', async () => {
+  it('Reset Range clears the min/max values', async () => {
     const { telemetry } = await renderWithTelemetry(<DashboardScreen />);
     await actAsync(() => telemetry().connect());
     await actAsync(() => telemetry().sendCommand('S'));
@@ -61,13 +61,13 @@ describe('DashboardScreen', () => {
     expect(screen.queryAllByText('--')).toHaveLength(0);
 
     await actAsync(() => telemetry().resetRange());
-    // 3 satir (Min, Maks, ROM) x 2 bacak bos gorunur.
+    // 3 rows (Min, Max, ROM) x 2 legs show as empty.
     expect(screen.getAllByText('--')).toHaveLength(6);
   });
 });
 
 describe('useTelemetry', () => {
-  it('provider disinda kullanilirsa anlasilir hata verir', async () => {
+  it('throws a clear error outside the provider', async () => {
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
     await expect(render(<DashboardScreen />)).rejects.toThrow('TelemetryProvider');
     spy.mockRestore();

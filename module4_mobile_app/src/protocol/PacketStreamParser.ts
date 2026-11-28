@@ -1,29 +1,29 @@
 /**
  * @file PacketStreamParser.ts
- * @brief Bayt akisindan telemetri paketlerini cikaran ayristirici.
+ * @brief Extracts telemetry packets from a raw byte stream.
  *
- * Bluetooth verisi paket sinirlarina gore degil, rastgele parcalar halinde
- * gelir. Bu sinif gelen parcalari biriktirir, 0xAA 0x55 basligini arar,
- * 28 baytlik paketleri CRC ile dogrular. Bozuk bir pakette bir bayt
- * kaydirip basligi yeniden arar (senkron kurtarma). Sira numarasindaki
- * bosluklardan kayip paket sayisini hesaplar.
+ * Bluetooth data does not arrive on packet boundaries but in arbitrary
+ * chunks. This class buffers incoming chunks, searches for the 0xAA 0x55
+ * header and validates each 28-byte packet with its CRC. On a corrupt
+ * packet it skips one byte and searches again (resynchronization). Gaps
+ * in the sequence number are counted as lost packets.
  */
 
 import { PACKET_HEADER_0, PACKET_HEADER_1, PACKET_SIZE } from '../config/protocol';
 import { parsePacket, TelemetryData } from './packet';
 
 export interface StreamStats {
-  /** Dogrulanip teslim edilen paket sayisi. */
+  /** Packets that passed validation and were delivered. */
   validPackets: number;
-  /** CRC hatasi nedeniyle atilan paket sayisi. */
+  /** Packets dropped because of a CRC error. */
   crcErrors: number;
-  /** Baslik aranirken atlanan bayt sayisi. */
+  /** Bytes skipped while searching for a header. */
   discardedBytes: number;
-  /** Sira numarasi boslugundan tahmin edilen kayip paket sayisi. */
+  /** Packets estimated as lost from sequence-number gaps. */
   lostPackets: number;
 }
 
-/** Biriktirme tamponunun ust siniri; asilirsa eski veri atilir. */
+/** Upper bound of the buffer; older data is dropped when exceeded. */
 const MAX_BUFFER_SIZE = PACKET_SIZE * 64;
 
 export class PacketStreamParser {
@@ -38,7 +38,7 @@ export class PacketStreamParser {
     lostPackets: 0,
   };
 
-  /** Yeni gelen baytlari ekler ve tamamlanan gecerli paketleri dondurur. */
+  /** Appends incoming bytes and returns every complete, valid packet. */
   push(chunk: Uint8Array): TelemetryData[] {
     this.append(chunk);
     const packets: TelemetryData[] = [];
@@ -47,7 +47,7 @@ export class PacketStreamParser {
     while (this.buffer.length - offset >= PACKET_SIZE) {
       const headerIndex = this.findHeader(offset);
       if (headerIndex === -1) {
-        // Son bayt bir sonraki basligin ilk yarisi olabilir; onu tut.
+        // The last byte may be the first half of the next header; keep it.
         const keepFrom = this.buffer[this.buffer.length - 1] === PACKET_HEADER_0
           ? this.buffer.length - 1
           : this.buffer.length;
@@ -69,7 +69,7 @@ export class PacketStreamParser {
         packets.push(result.packet);
         offset += PACKET_SIZE;
       } else {
-        // Sahte baslik veya bozuk paket: bir bayt ilerleyip yeniden ara.
+        // False header or corrupt packet: advance one byte and search again.
         this.stats.crcErrors += 1;
         this.stats.discardedBytes += 1;
         offset += 1;
@@ -84,7 +84,7 @@ export class PacketStreamParser {
     return { ...this.stats };
   }
 
-  /** Tamponu ve istatistikleri sifirlar (ornegin yeniden baglanmada). */
+  /** Clears the buffer and statistics (e.g. on reconnect). */
   reset(): void {
     this.buffer = new Uint8Array(0);
     this.lastSequence = null;
@@ -117,7 +117,7 @@ export class PacketStreamParser {
     if (this.lastSequence !== null && sequence > this.lastSequence + 1) {
       this.stats.lostPackets += sequence - this.lastSequence - 1;
     }
-    // Daha kucuk bir sira numarasi cihazin yeniden basladigini gosterir.
+    // A smaller sequence number means the device restarted.
     this.lastSequence = sequence;
   }
 }

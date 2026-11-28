@@ -1,6 +1,6 @@
 /**
  * @file Emitter.ts
- * @brief Basit, tip guvenli olay yayinlayici (dinleyici ekle / cikar / yayinla).
+ * @brief Minimal type-safe event emitter (subscribe / unsubscribe / emit).
  */
 
 export type Unsubscribe = () => void;
@@ -8,7 +8,7 @@ export type Unsubscribe = () => void;
 export class Emitter<T> {
   private listeners = new Set<(value: T) => void>();
 
-  /** Dinleyici ekler; donen fonksiyon cagrilinca dinleyici cikarilir. */
+  /** Adds a listener; calling the returned function removes it. */
   subscribe(listener: (value: T) => void): Unsubscribe {
     this.listeners.add(listener);
     return () => {

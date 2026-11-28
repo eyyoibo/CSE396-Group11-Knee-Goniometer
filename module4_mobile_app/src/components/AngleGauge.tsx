@@ -1,11 +1,11 @@
 /**
  * @file AngleGauge.tsx
- * @brief Yarim daire analog aci kadrani (react-native-svg).
+ * @brief Semicircular analog angle gauge (react-native-svg).
  *
- * Renkli bolgeler, 10 derecelik cizgiler, 30 derecelik etiketler ve
- * aciyi gosteren bir ibre cizer. Aralik disindaki degerlerde ibre uca
- * dayanir, sayisal deger yine gercek degeri gosterir ve uyari rengi alir.
- * Aralik ve renk bolgeleri config/gauge.ts dosyasindan gelir.
+ * Draws colored zones, ticks every 10 degrees, labels every 30 degrees and
+ * a needle for the angle. For out-of-range values the needle rests at the
+ * end of the scale, while the readout still shows the real value in a
+ * warning color. The range and color zones come from config/gauge.ts.
  */
 
 import React from 'react';
@@ -23,13 +23,13 @@ import {
 import { arcPath, pointOnArc, tickValues, valueToSweep } from './gaugeGeometry';
 
 export interface AngleGaugeProps {
-  /** Gosterilecek aci (derece). */
+  /** Angle to display (degrees). */
   angle: number;
   minAngle?: number;
   maxAngle?: number;
-  /** Kadran genisligi (piksel). */
+  /** Gauge width (pixels). */
   size?: number;
-  /** Kadranin ustundeki baslik, ornegin "Sol Diz". */
+  /** Title above the gauge, e.g. "Left Knee". */
   label?: string;
   zones?: readonly GaugeZone[];
 }
@@ -42,7 +42,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
   minAngle = GAUGE_MIN_DEG,
   maxAngle = GAUGE_MAX_DEG,
   size = 240,
-  label = 'Diz Fleksiyon Acisi',
+  label = 'Knee Flexion Angle',
   zones = GAUGE_ZONES,
 }) => {
   const cx = size / 2;
@@ -63,11 +63,11 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
       style={[styles.container, { width: size }]}
       accessible
       accessibilityRole="image"
-      accessibilityLabel={`${label}: ${isValid ? angle.toFixed(1) : 'veri yok'} derece`}
+      accessibilityLabel={`${label}: ${isValid ? angle.toFixed(1) : 'no data'} degrees`}
     >
       <Text style={styles.label}>{label}</Text>
       <Svg width={size} height={svgHeight} viewBox={`0 0 ${size} ${svgHeight}`}>
-        {/* Renk bolgeleri */}
+        {/* Color zones */}
         {zones.map((zone) => (
           <Path
             key={`${zone.from}-${zone.to}`}
@@ -84,7 +84,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
           />
         ))}
 
-        {/* Olcek cizgileri ve etiketler */}
+        {/* Scale ticks and labels */}
         {tickValues(minAngle, maxAngle, GAUGE_MINOR_TICK_DEG).map((value) => {
           const sweep = valueToSweep(value, minAngle, maxAngle);
           const isMajor = (value - minAngle) % GAUGE_MAJOR_TICK_DEG === 0;
@@ -116,7 +116,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
           );
         })}
 
-        {/* Ibre */}
+        {/* Needle */}
         {isValid && (
           <Line
             testID="gauge-needle"
@@ -143,7 +143,7 @@ export const AngleGauge: React.FC<AngleGaugeProps> = ({
         {isValid ? `${angle.toFixed(1)}°` : '--.-°'}
       </Text>
       <Text style={styles.rangeText}>
-        {outOfRange ? 'Aralik disi' : `${minAngle}° - ${maxAngle}°`}
+        {outOfRange ? 'Out of range' : `${minAngle}° - ${maxAngle}°`}
       </Text>
     </View>
   );

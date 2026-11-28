@@ -1,6 +1,6 @@
 /**
  * @file LiveMetrics.test.ts
- * @brief Canli olcum ozeti (aralik, ROM, Hz, kayip) testleri.
+ * @brief Tests for the live measurement summary (range, ROM, Hz, loss).
  */
 
 import { TelemetryData } from '../../protocol/packet';
@@ -25,7 +25,7 @@ function packet(seq: number, left: number, right: number): TelemetryData {
 const NO_STATS = { validPackets: 0, crcErrors: 0, discardedBytes: 0, lostPackets: 0 };
 
 describe('extendRange / rangeOfMotion', () => {
-  it('ilk degerle aralik baslar, sonra genisler', () => {
+  it('starts the range with the first value, then widens it', () => {
     let range = extendRange(null, 10);
     expect(range).toEqual({ min: 10, max: 10 });
     range = extendRange(range, 95);
@@ -34,28 +34,28 @@ describe('extendRange / rangeOfMotion', () => {
     expect(rangeOfMotion(range)).toBe(98);
   });
 
-  it('gecersiz degeri yok sayar, bos aralikta ROM NaN olur', () => {
+  it('ignores invalid values; ROM is NaN for an empty range', () => {
     expect(extendRange(null, Number.NaN)).toBeNull();
     expect(rangeOfMotion(null)).toBeNaN();
   });
 });
 
 describe('lossPercent', () => {
-  it('kayip / (alinan + kayip) yuzdesini verir', () => {
+  it('returns lost / (received + lost) as a percentage', () => {
     expect(lossPercent({ validPackets: 0, lostPackets: 0 })).toBe(0);
     expect(lossPercent({ validPackets: 95, lostPackets: 5 })).toBeCloseTo(5);
   });
 });
 
 describe('LiveMetricsTracker', () => {
-  it('veri yokken acilar NaN, aralik bos ve hiz 0 olur', () => {
+  it('without data the angles are NaN, the range is empty and the rate is 0', () => {
     const snap = new LiveMetricsTracker().snapshot(0, NO_STATS);
     expect(snap.leftAngle).toBeNaN();
     expect(snap.leftRange).toBeNull();
     expect(snap.packetRateHz).toBe(0);
   });
 
-  it('son acilari ve iki bacagin araligini ayri tutar', () => {
+  it('keeps the latest angles and a separate range for each leg', () => {
     const tracker = new LiveMetricsTracker();
     tracker.addPacket(packet(0, 5, 3), 0);
     tracker.addPacket(packet(1, 90, 80), 20);
@@ -67,18 +67,18 @@ describe('LiveMetricsTracker', () => {
     expect(snap.rightRange).toEqual({ min: 3, max: 80 });
   });
 
-  it('son 1 saniyedeki paketlerden hizi hesaplar', () => {
+  it('computes the rate from packets in the last second', () => {
     const tracker = new LiveMetricsTracker(1000);
     for (let i = 0; i < 100; i += 1) {
       tracker.addPacket(packet(i, 0, 0), i * 20); // 50 Hz, 0..1980 ms
     }
     expect(tracker.snapshot(1980, NO_STATS).packetRateHz).toBe(50);
-    // Akis durunca hiz pencere boyunca duser ve 0 olur.
+    // When the stream stops, the rate falls across the window to 0.
     expect(tracker.snapshot(2480, NO_STATS).packetRateHz).toBe(25);
     expect(tracker.snapshot(3000, NO_STATS).packetRateHz).toBe(0);
   });
 
-  it('resetRange yalnizca araligi, reset her seyi sifirlar', () => {
+  it('resetRange clears only the range; reset clears everything', () => {
     const tracker = new LiveMetricsTracker();
     tracker.addPacket(packet(0, 10, 20), 0);
     tracker.resetRange();
@@ -93,7 +93,7 @@ describe('LiveMetricsTracker', () => {
     expect(snap.packetRateHz).toBe(0);
   });
 
-  it('kayip yuzdesini ve alinan paket sayisini ayristirici istatistiginden alir', () => {
+  it('takes the loss percentage and received count from the parser stats', () => {
     const snap = new LiveMetricsTracker().snapshot(0, { ...NO_STATS, validPackets: 98, lostPackets: 2 });
     expect(snap.lossPercent).toBeCloseTo(2);
     expect(snap.receivedPackets).toBe(98);

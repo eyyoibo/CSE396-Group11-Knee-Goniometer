@@ -1,18 +1,18 @@
 /**
  * @file packet.ts
- * @brief 28 baytlik telemetri paketinin cozumlenmesi ve olusturulmasi.
+ * @brief Decoding and encoding of the 28-byte telemetry packet.
  *
- * Alan duzeni (little-endian, packed):
+ * Field layout (little-endian, packed):
  *   [0-1]   header       0xAA 0x55
  *   [2-5]   seq          uint32
  *   [6-9]   timestampMs  uint32
  *   [10-13] leftCount    int32
  *   [14-17] rightCount   int32
- *   [18-21] leftAngle    float32 (derece)
- *   [22-25] rightAngle   float32 (derece)
- *   [26-27] crc16        uint16, ilk 26 bayt uzerinden
+ *   [18-21] leftAngle    float32 (degrees)
+ *   [22-25] rightAngle   float32 (degrees)
+ *   [26-27] crc16        uint16, over the first 26 bytes
  *
- * encodePacket, sahte veri kaynagi ve testler icin kullanilir.
+ * encodePacket is used by the mock data source and the tests.
  */
 
 import {
@@ -37,7 +37,7 @@ export type ParseResult =
   | { ok: true; packet: TelemetryData }
   | { ok: false; error: 'length' | 'header' | 'crc' };
 
-/** Paketi dogrular ve cozer. Hata varsa nedenini dondurur. */
+/** Validates and decodes a packet. On failure, returns the reason. */
 export function parsePacket(bytes: Uint8Array): ParseResult {
   if (bytes.length !== PACKET_SIZE) {
     return { ok: false, error: 'length' };
@@ -65,7 +65,7 @@ export function parsePacket(bytes: Uint8Array): ParseResult {
   };
 }
 
-/** Verilen alanlardan CRC'si hesaplanmis 28 baytlik paket olusturur. */
+/** Builds a 28-byte packet with a computed CRC from the given fields. */
 export function encodePacket(data: TelemetryData): Uint8Array {
   const bytes = new Uint8Array(PACKET_SIZE);
   const view = new DataView(bytes.buffer);

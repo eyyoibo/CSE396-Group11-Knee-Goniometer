@@ -1,15 +1,15 @@
 /**
  * @file TelemetryContext.tsx
- * @brief Telemetri istemcisini, canli olcum ozetini ve seans durumunu
- *        ekranlara dagitir.
+ * @brief Provides the telemetry client, the live measurement summary and
+ *        the session state to the screens.
  *
- * Uygulamada tek bir TelemetryClient vardir; tum ekranlar ona bu context
- * uzerinden erisir. 50 Hz paketler LiveMetricsTracker'da biriktirilir ve
- * ekran UI_REFRESH_MS araliklarla guncellenir (her pakette degil).
+ * The app has a single TelemetryClient; every screen reaches it through
+ * this context. 50 Hz packets are accumulated in LiveMetricsTracker and the
+ * screen is refreshed every UI_REFRESH_MS (not on every packet).
  *
- * Firmware komutlara cevap (ACK) gondermez. Bu yuzden akisin acik olup
- * olmadigi uygulama tarafinda tutulur: 'S' basariyla yazilinca acik,
- * 'P' yazilinca ya da baglanti kopunca kapali kabul edilir.
+ * The firmware does not acknowledge commands. The streaming state is
+ * therefore tracked on the app side: streaming once 'S' is written
+ * successfully, stopped once 'P' is written or the connection drops.
  */
 
 import React, {
@@ -34,15 +34,15 @@ export interface TelemetryContextValue {
   client: TelemetryClient;
   connectionState: ConnectionState;
   metrics: LiveMetrics;
-  /** 'S' gonderildi ve henuz 'P' / baglanti kopmasi olmadi. */
+  /** 'S' was sent and no 'P' or disconnect has happened since. */
   isStreaming: boolean;
-  /** Akisin acik kaldigi toplam sure (P ile durur, S ile devam eder). */
+  /** Total time spent streaming (stops on P, resumes on S). */
   sessionElapsedMs: number;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
-  /** Komutu yazar ve uygulama durumunu gunceller. Hata durumunda firlatir. */
+  /** Writes the command and updates app state. Throws on failure. */
   sendCommand: (command: Command) => Promise<void>;
-  /** Min/maks (ROM) araligini sifirlar. */
+  /** Resets the min/max (ROM) range. */
   resetRange: () => void;
 }
 
@@ -50,7 +50,7 @@ const TelemetryContext = createContext<TelemetryContextValue | null>(null);
 
 export interface TelemetryProviderProps {
   children: React.ReactNode;
-  /** Veri kaynagi; verilmezse sahte ESP32 kullanilir. */
+  /** Data source; defaults to the mock ESP32. */
   source?: DataSource;
   refreshMs?: number;
 }
@@ -80,7 +80,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
 
     const offState = client.onStateChange((state) => {
       if (state === 'CONNECTING') {
-        // Yeni baglanti = yeni seans.
+        // New connection = new session.
         tracker.reset();
         clock.reset();
       }
@@ -119,7 +119,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
           setIsStreaming(false);
           break;
         case 'Z':
-          // Sifir noktasi degisti; eski min/maks degerleri artik anlamsiz.
+          // The zero point moved, so the old min/max values are meaningless.
           trackerRef.current.resetRange();
           break;
         default:
@@ -163,11 +163,11 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   return <TelemetryContext.Provider value={value}>{children}</TelemetryContext.Provider>;
 };
 
-/** TelemetryProvider icindeki bilesenlerden telemetriye erisim. */
+/** Access to telemetry from components inside TelemetryProvider. */
 export function useTelemetry(): TelemetryContextValue {
   const value = useContext(TelemetryContext);
   if (value === null) {
-    throw new Error('useTelemetry, TelemetryProvider icinde kullanilmalidir.');
+    throw new Error('useTelemetry must be used inside a TelemetryProvider.');
   }
   return value;
 }

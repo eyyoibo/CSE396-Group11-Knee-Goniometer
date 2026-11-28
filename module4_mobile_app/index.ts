@@ -1,9 +1,9 @@
 /**
  * @file index.ts
- * @brief Expo giris noktasi: kok bileseni (src/App) kaydeder.
+ * @brief Expo entry point: registers the root component (src/App).
  *
- * registerRootComponent, uygulama Expo Go'da da yerel build'de de
- * calissa ortami dogru sekilde hazirlar.
+ * registerRootComponent sets up the environment correctly whether the app
+ * runs in Expo Go or in a local development build.
  */
 
 import { registerRootComponent } from 'expo';

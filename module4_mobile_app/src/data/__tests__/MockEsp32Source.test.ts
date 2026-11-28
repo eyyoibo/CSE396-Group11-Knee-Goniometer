@@ -1,16 +1,16 @@
 /**
  * @file MockEsp32Source.test.ts
- * @brief Sahte ESP32 + TelemetryClient uctan uca testleri.
+ * @brief End-to-end tests for the mock ESP32 + TelemetryClient.
  *
- * Jest'in sahte zamanlayicilari ile saat ileri sarilir; boylece 50 Hz akis,
- * Z/S/P komutlari ve paket kaybi kesin olarak dogrulanir.
+ * Jest fake timers advance the clock, so the 50 Hz stream, the Z/S/P
+ * commands and packet loss can be verified deterministically.
  */
 
 import { TelemetryData } from '../../protocol/packet';
 import { MockEsp32Options, MockEsp32Source } from '../MockEsp32Source';
 import { TelemetryClient } from '../TelemetryClient';
 
-/** Tekrarlanabilir sonuc icin basit tohumlu rastgele sayi ureteci. */
+/** Simple seeded random number generator for reproducible results. */
 function seededRandom(seed: number): () => number {
   let state = seed;
   return () => {
@@ -19,7 +19,7 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-/** Gurultusuz (0.5 -> gurultu 0) ve kayipsiz kurulum. */
+/** Noise-free (0.5 -> zero noise) and loss-free setup. */
 function setup(options: MockEsp32Options = {}) {
   const source = new MockEsp32Source({ connectDelayMs: 0, random: () => 0.5, ...options });
   const client = new TelemetryClient(source);
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('MockEsp32Source + TelemetryClient', () => {
-  it('baglanirken CONNECTING, sonra CONNECTED durumuna gecer', async () => {
+  it('goes to CONNECTING, then CONNECTED', async () => {
     const { client } = setup({ connectDelayMs: 300 });
     const states: string[] = [];
     client.onStateChange((s) => states.push(s));
@@ -52,14 +52,14 @@ describe('MockEsp32Source + TelemetryClient', () => {
     expect(states).toEqual(['CONNECTING', 'CONNECTED']);
   });
 
-  it('S komutu gelmeden veri gondermez (firmware IDLE durumu)', async () => {
+  it('sends nothing before the S command (firmware IDLE state)', async () => {
     const { client, packets } = setup();
     await client.connect();
     jest.advanceTimersByTime(1000);
     expect(packets).toHaveLength(0);
   });
 
-  it('S sonrasi saniyede 50 gecerli paket gonderir', async () => {
+  it('sends 50 valid packets per second after S', async () => {
     const { client, packets } = setup();
     await client.connect();
     await client.sendCommand('S');
@@ -72,7 +72,7 @@ describe('MockEsp32Source + TelemetryClient', () => {
     });
   });
 
-  it('P komutu akisi durdurur, S yeniden baslatir', async () => {
+  it('P stops the stream and S restarts it', async () => {
     const { client, packets } = setup();
     await client.connect();
     await client.sendCommand('S');
@@ -87,7 +87,7 @@ describe('MockEsp32Source + TelemetryClient', () => {
     expect(packets.length).toBeGreaterThan(countAfterPause);
   });
 
-  it('acilar hareket profilini izler (2. saniyede squat en derin noktada)', async () => {
+  it('angles follow the motion profile (deepest squat at 2 s)', async () => {
     const { client, packets } = setup();
     await client.connect();
     await client.sendCommand('S');
@@ -96,14 +96,14 @@ describe('MockEsp32Source + TelemetryClient', () => {
     const deepest = packets[packets.length - 1];
     expect(deepest.timestampMs).toBe(2000);
     expect(deepest.leftAngle).toBeCloseTo(100, 1);
-    // Sag bacak %95 genlikte ve 120 ms gecikmeli
+    // Right leg at 95% amplitude with a 120 ms lag
     expect(deepest.rightAngle).toBeGreaterThan(90);
     expect(deepest.rightAngle).toBeLessThan(95.5);
-    // Aci, sayim * 0.018 ile tutarli
+    // Angle matches count * 0.018
     expect(deepest.leftAngle).toBeCloseTo(deepest.leftCount * 0.018, 4);
   });
 
-  it('Z komutu mevcut konumu 0 derece referansi yapar', async () => {
+  it('Z sets the current position as the 0 degree reference', async () => {
     const { client, packets } = setup();
     await client.connect();
     await client.sendCommand('S');
@@ -117,21 +117,21 @@ describe('MockEsp32Source + TelemetryClient', () => {
     expect(Math.abs(afterZero.rightAngle)).toBeLessThan(1);
   });
 
-  it('kayip paketleri sira numarasindan tespit eder', async () => {
+  it('detects lost packets from the sequence number', async () => {
     const { client, packets } = setup({ packetLossRate: 0.1, random: seededRandom(42) });
     await client.connect();
     await client.sendCommand('S');
-    jest.advanceTimersByTime(10_000); // 500 paket
+    jest.advanceTimersByTime(10_000); // 500 packets
 
     const stats = client.getStats();
     expect(stats.lostPackets).toBeGreaterThan(20);
     expect(stats.lostPackets).toBeLessThan(80);
-    // Son paketten sonra kaybolanlar sayilamaz; gerisi tam tutmali.
+    // Losses after the last packet cannot be counted; the rest must add up.
     const lastSeq = packets[packets.length - 1].sequenceNumber;
     expect(stats.validPackets + stats.lostPackets).toBe(lastSeq + 1);
   });
 
-  it('bozuk paketleri CRC ile atar, akisa devam eder', async () => {
+  it('drops corrupt packets via CRC and keeps streaming', async () => {
     const { client, packets } = setup({ corruptionRate: 0.2, random: seededRandom(7) });
     await client.connect();
     await client.sendCommand('S');
@@ -140,20 +140,20 @@ describe('MockEsp32Source + TelemetryClient', () => {
     const stats = client.getStats();
     expect(stats.crcErrors).toBeGreaterThan(0);
     expect(packets.length).toBeGreaterThan(350);
-    // Gecen her paket artan sirada olmali
+    // Every delivered packet must be in increasing order
     packets.slice(1).forEach((p, i) => {
       expect(p.sequenceNumber).toBeGreaterThan(packets[i].sequenceNumber);
     });
   });
 
-  it('autoStart ile S beklemeden akisa baslar', async () => {
+  it('with autoStart it streams without waiting for S', async () => {
     const { client, packets } = setup({ autoStart: true });
     await client.connect();
     jest.advanceTimersByTime(100);
     expect(packets).toHaveLength(5);
   });
 
-  it('baglanti kesilince akis durur', async () => {
+  it('the stream stops on disconnect', async () => {
     const { client, packets } = setup({ autoStart: true });
     await client.connect();
     jest.advanceTimersByTime(100);
@@ -163,12 +163,12 @@ describe('MockEsp32Source + TelemetryClient', () => {
     expect(client.getState()).toBe('DISCONNECTED');
   });
 
-  it('bagli degilken komut gonderilirse hata verir', async () => {
+  it('throws when a command is sent while disconnected', async () => {
     const { client } = setup();
-    await expect(client.sendCommand('S')).rejects.toThrow('bagli degil');
+    await expect(client.sendCommand('S')).rejects.toThrow('not connected');
   });
 
-  it('dispose sonrasi paket yayinlamaz', async () => {
+  it('emits no packets after dispose', async () => {
     const { client, packets } = setup({ autoStart: true });
     await client.connect();
     client.dispose();

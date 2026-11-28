@@ -1,22 +1,22 @@
 /**
  * @file motion.ts
- * @brief Sahte ESP32 icin gercekci diz acisi hareket profili.
+ * @brief Realistic knee-angle motion profile for the mock ESP32.
  *
- * Squat benzeri bir hareket uretir: diz duz konumdan (0 derece) yaklasik
- * 100 dereceye buker ve geri doner. Sol ve sag bacak hafif faz ve genlik
- * farkiyla hareket eder; olcum gurultusu eklenir.
+ * Produces a squat-like movement: the knee bends from straight (0 degrees)
+ * to about 100 degrees and back. The left and right legs move with a small
+ * phase and amplitude difference, and measurement noise is added.
  */
 
 export interface MotionProfile {
-  /** Bir tam squat dongusunun suresi (ms). */
+  /** Duration of one full squat cycle (ms). */
   periodMs: number;
-  /** En derin noktadaki diz fleksiyon acisi (derece). */
+  /** Knee flexion angle at the deepest point (degrees). */
   maxFlexionDeg: number;
-  /** Sag bacagin sol bacaga gore gecikmesi (ms). */
+  /** Delay of the right leg relative to the left leg (ms). */
   rightLagMs: number;
-  /** Sag bacak genlik orani (1 = ayni). */
+  /** Right-leg amplitude ratio (1 = same as left). */
   rightAmplitudeRatio: number;
-  /** Olcum gurultusunun tepe degeri (derece). */
+  /** Peak measurement noise (degrees). */
   noiseDeg: number;
 }
 
@@ -28,12 +28,12 @@ export const DEFAULT_MOTION: MotionProfile = {
   noiseDeg: 0.3,
 };
 
-/** 0..1 arasi yumusak (kosinus) squat egrisi: 0 = duz, 1 = en derin. */
+/** Smooth (cosine) squat curve in 0..1: 0 = straight, 1 = deepest. */
 function squatPhase(timeMs: number, periodMs: number): number {
   return (1 - Math.cos((2 * Math.PI * timeMs) / periodMs)) / 2;
 }
 
-/** Verilen andaki gercek (gurultusuz + gurultulu) sol/sag diz acilari. */
+/** Left/right knee angles (true curve plus noise) at the given time. */
 export function simulateKneeAngles(
   timeMs: number,
   profile: MotionProfile = DEFAULT_MOTION,

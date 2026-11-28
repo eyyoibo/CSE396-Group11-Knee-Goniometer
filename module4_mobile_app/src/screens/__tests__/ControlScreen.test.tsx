@@ -1,9 +1,9 @@
 /**
  * @file ControlScreen.test.tsx
- * @brief Kontrol ekrani: baglanti, Z/S/P komutlari ve seans suresi.
+ * @brief Control screen: connection, Z/S/P commands and session timer.
  *
- * Dugmelere basilir; sahte ESP32'nin gercekten akisa baslayip durdugu,
- * Z ile sifirlandigi ve kronometrenin dogru saydigi kontrol edilir.
+ * Presses the buttons and checks that the mock ESP32 really starts and
+ * stops streaming, zeroes on Z, and that the stopwatch counts correctly.
  */
 
 import { fireEvent, screen } from '@testing-library/react-native';
@@ -30,7 +30,7 @@ async function press(text: string) {
 }
 
 function isDisabled(text: string): boolean {
-  // Dugme metninden en yakin erisilebilir (dokunulabilir) ataya cik.
+  // Walk up from the button label to the nearest pressable ancestor.
   let node = screen.getByText(text).parent;
   while (node && node.props.accessibilityRole !== 'button') {
     node = node.parent;
@@ -39,93 +39,93 @@ function isDisabled(text: string): boolean {
 }
 
 async function connectAndStart() {
-  await press('Baglan');
-  await press('[S] OLCUMU BASLAT');
+  await press('Connect');
+  await press('[S] START MEASUREMENT');
 }
 
 describe('ControlScreen', () => {
-  it('bagli degilken komut dugmeleri pasiftir', async () => {
+  it('command buttons are disabled while disconnected', async () => {
     await renderWithTelemetry(<ControlScreen />);
-    expect(screen.getByText('BAGLI DEGIL')).toBeTruthy();
-    expect(isDisabled('[Z] SIFIR KALIBRASYONU')).toBe(true);
-    expect(isDisabled('[S] OLCUMU BASLAT')).toBe(true);
-    expect(isDisabled('[P] OLCUMU DURAKLAT')).toBe(true);
+    expect(screen.getByText('NOT CONNECTED')).toBeTruthy();
+    expect(isDisabled('[Z] ZERO CALIBRATION')).toBe(true);
+    expect(isDisabled('[S] START MEASUREMENT')).toBe(true);
+    expect(isDisabled('[P] PAUSE MEASUREMENT')).toBe(true);
   });
 
-  it('Baglan sonrasi S aktif, P pasif olur', async () => {
+  it('after Connect, S is enabled and P is disabled', async () => {
     const { telemetry } = await renderWithTelemetry(<ControlScreen />);
-    await press('Baglan');
+    await press('Connect');
     expect(telemetry().connectionState).toBe('CONNECTED');
-    expect(screen.getByText('BEKLEMEDE')).toBeTruthy();
-    expect(screen.getByText('Baglantiyi Kes')).toBeTruthy();
-    expect(isDisabled('[S] OLCUMU BASLAT')).toBe(false);
-    expect(isDisabled('[P] OLCUMU DURAKLAT')).toBe(true);
+    expect(screen.getByText('IDLE')).toBeTruthy();
+    expect(screen.getByText('Disconnect')).toBeTruthy();
+    expect(isDisabled('[S] START MEASUREMENT')).toBe(false);
+    expect(isDisabled('[P] PAUSE MEASUREMENT')).toBe(true);
   });
 
-  it('S akisi baslatir ve sure sayar; P durdurur, S kaldigi yerden devam eder', async () => {
+  it('S starts streaming and the timer; P stops it; S resumes where it left off', async () => {
     const { telemetry, source } = await renderWithTelemetry(<ControlScreen />);
     await connectAndStart();
     expect(source.isStreaming()).toBe(true);
-    expect(screen.getByText('AKIS AKTIF (50 Hz)')).toBeTruthy();
+    expect(screen.getByText('STREAMING (50 Hz)')).toBeTruthy();
 
     await advance(3000);
     expect(screen.getByText('00:03')).toBeTruthy();
     expect(telemetry().metrics.receivedPackets).toBeGreaterThanOrEqual(149);
 
-    await press('[P] OLCUMU DURAKLAT');
+    await press('[P] PAUSE MEASUREMENT');
     expect(source.isStreaming()).toBe(false);
     await advance(5000);
     expect(screen.getByText('00:03')).toBeTruthy();
 
-    await press('[S] OLCUMU BASLAT');
+    await press('[S] START MEASUREMENT');
     await advance(2000);
     expect(screen.getByText('00:05')).toBeTruthy();
   });
 
-  it('Z onay ister; Iptal hicbir sey yapmaz, Sifirla aciyi sifirlar', async () => {
+  it('Z asks for confirmation; Cancel does nothing, Set Zero zeroes the angle', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert');
     const { telemetry } = await renderWithTelemetry(<ControlScreen />);
     await connectAndStart();
-    await advance(2000); // ~100° en derin nokta
+    await advance(2000); // ~100° deepest point
     expect(telemetry().metrics.leftAngle).toBeGreaterThan(90);
 
     const buttonsOf = (call: number) => alertSpy.mock.calls[call][2] as AlertButton[];
 
-    await press('[Z] SIFIR KALIBRASYONU');
+    await press('[Z] ZERO CALIBRATION');
     expect(alertSpy).toHaveBeenCalledTimes(1);
-    expect(buttonsOf(0).map((b) => b.text)).toEqual(['Iptal', 'Sifirla']);
+    expect(buttonsOf(0).map((b) => b.text)).toEqual(['Cancel', 'Set Zero']);
 
-    // Sifirla: o anki durus 0° olur, sonraki paketler 0 civarinda gelir.
-    await press('[Z] SIFIR KALIBRASYONU');
+    // Set Zero: the current posture becomes 0°, later packets arrive near 0.
+    await press('[Z] ZERO CALIBRATION');
     await actAsync(() => buttonsOf(1)[1].onPress?.());
     await advance(100);
     expect(Math.abs(telemetry().metrics.leftAngle)).toBeLessThan(1);
-    // Z eski min/maks araligini da temizler.
+    // Z also clears the old min/max range.
     expect(telemetry().metrics.leftRange!.max).toBeLessThan(1);
   });
 
-  it('Baglantiyi Kes akisi ve kronometreyi durdurur; yeni baglanti sureyi sifirlar', async () => {
+  it('Disconnect stops the stream and timer; a new connection resets the timer', async () => {
     const { source } = await renderWithTelemetry(<ControlScreen />);
     await connectAndStart();
     await advance(4000);
-    await press('Baglantiyi Kes');
+    await press('Disconnect');
     expect(source.getState()).toBe('DISCONNECTED');
-    expect(screen.getByText('BAGLI DEGIL')).toBeTruthy();
+    expect(screen.getByText('NOT CONNECTED')).toBeTruthy();
     expect(screen.getByText('00:04')).toBeTruthy();
 
-    await press('Baglan');
+    await press('Connect');
     await advance(100);
     expect(screen.getByText('00:00')).toBeTruthy();
   });
 
-  it('komut yazilamazsa kullaniciya hata gosterir', async () => {
+  it('shows an error when a command cannot be written', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert');
     const { source } = await renderWithTelemetry(<ControlScreen />);
-    await press('Baglan');
-    jest.spyOn(source, 'write').mockRejectedValueOnce(new Error('Soket kapali'));
+    await press('Connect');
+    jest.spyOn(source, 'write').mockRejectedValueOnce(new Error('Socket closed'));
 
-    await press('[S] OLCUMU BASLAT');
-    expect(alertSpy).toHaveBeenCalledWith('Komut gonderilemedi (S)', 'Soket kapali');
-    expect(screen.getByText('BEKLEMEDE')).toBeTruthy();
+    await press('[S] START MEASUREMENT');
+    expect(alertSpy).toHaveBeenCalledWith('Command failed (S)', 'Socket closed');
+    expect(screen.getByText('IDLE')).toBeTruthy();
   });
 });

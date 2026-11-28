@@ -1,14 +1,14 @@
 /**
  * @file ui.ts
- * @brief Arayuz guncelleme ayarlari.
+ * @brief UI refresh settings.
  *
- * Paketler 50 Hz gelir; her pakette ekrani yeniden cizmek gereksizdir ve
- * telefonu yorar. Gelen veri bir tamponda tutulur, ekran UI_REFRESH_MS
- * araliklarla guncellenir.
+ * Packets arrive at 50 Hz; redrawing the screen for every packet is
+ * unnecessary and drains the phone. Incoming data is buffered and the
+ * screen is refreshed every UI_REFRESH_MS.
  */
 
-/** Ekran guncelleme araligi (ms). 100 ms = saniyede 10 kare. */
+/** Screen refresh interval (ms). 100 ms = 10 frames per second. */
 export const UI_REFRESH_MS = 100;
 
-/** Veri hizinin (Hz) hesaplandigi kayan pencere (ms). */
+/** Sliding window used to compute the data rate (ms). */
 export const RATE_WINDOW_MS = 1000;

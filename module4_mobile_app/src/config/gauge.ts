@@ -1,17 +1,15 @@
 /**
  * @file gauge.ts
- * @brief Aci kadraninin araligi ve renk bolgeleri.
+ * @brief Angle gauge range and color zones.
  *
- * Aralik 0-150 derece (issue #20 ve kod iskeleti ile uyumlu).
- * ACIK KARAR: Renk bolgelerinin sinirlari ve klinik anlami ekip/danisman
- * karari bekliyor. Simdilik kod iskeletindeki tanim kullaniliyor;
- * SCREENS.md'deki 0-180 derecelik tanim farklidir.
+ * The range is 0-150 degrees (matches issue #20 and docs/SCREENS.md).
+ * The zone boundaries follow docs/SCREENS.md.
  */
 
 export const GAUGE_MIN_DEG = 0;
 export const GAUGE_MAX_DEG = 150;
 
-/** Kadrandaki kucuk ve buyuk cizgi araliklari (derece). */
+/** Minor and major tick spacing on the dial (degrees). */
 export const GAUGE_MINOR_TICK_DEG = 10;
 export const GAUGE_MAJOR_TICK_DEG = 30;
 

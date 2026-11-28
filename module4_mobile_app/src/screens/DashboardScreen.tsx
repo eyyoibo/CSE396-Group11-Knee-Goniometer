@@ -1,13 +1,12 @@
 /**
  * @file DashboardScreen.tsx
- * @brief Canli Aci Gostergeleri ekrani
+ * @brief Live angle dashboard screen
  *
- * Sol ve sag diz icin yan yana iki kadran, seans boyunca gorulen
- * min/maks/ROM degerleri ve veri akisinin durumu (Hz, paket kaybi).
- * Veriler TelemetryContext'ten gelir.
+ * Two gauges side by side for the left and right knee, the min/max/ROM
+ * values seen during the session and the stream health (Hz, packet loss).
+ * Data comes from TelemetryContext.
  *
- * Proje Ekibi: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin
- * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import React from 'react';
@@ -18,7 +17,7 @@ import { TX_FREQ_HZ } from '../config/protocol';
 import { useTelemetry } from '../state/TelemetryContext';
 import { AngleRange, rangeOfMotion } from '../telemetry/LiveMetrics';
 
-/** App icerik alani (16) + kart (8) yatay bosluklari ve kartlar arasi bosluk. */
+/** Horizontal padding of the app content (16) and cards (8), plus the gap between cards. */
 const HORIZONTAL_CHROME = 2 * 16 + 4 * 8 + 12;
 const MAX_GAUGE_SIZE = 220;
 
@@ -49,30 +48,30 @@ export const DashboardScreen: React.FC = () => {
       {!isStreaming && (
         <Text style={styles.hint}>
           {connectionState === 'CONNECTED'
-            ? 'Akis duraklatildi. Baslatmak icin Kontrol sekmesinde [S] kullanin.'
-            : 'Cihaz bagli degil. Kontrol sekmesinden baglanin.'}
+            ? 'Stream paused. Press [S] on the Control tab to start.'
+            : 'Device not connected. Connect from the Control tab.'}
         </Text>
       )}
 
-      {/* Iki kadran yan yana */}
+      {/* Two gauges side by side */}
       <View style={styles.gaugeRow}>
         <View style={styles.gaugeCard}>
-          <AngleGauge angle={metrics.leftAngle} label="Sol Diz" size={gaugeSize} />
+          <AngleGauge angle={metrics.leftAngle} label="Left Knee" size={gaugeSize} />
         </View>
         <View style={styles.gaugeCard}>
-          <AngleGauge angle={metrics.rightAngle} label="Sag Diz" size={gaugeSize} />
+          <AngleGauge angle={metrics.rightAngle} label="Right Knee" size={gaugeSize} />
         </View>
       </View>
 
-      {/* Hareket acikligi (ROM) */}
+      {/* Range of motion (ROM) */}
       <View style={styles.card}>
         <View style={styles.tableRow}>
-          <Text style={[styles.tableCell, styles.rowTitle]}>Hareket Acikligi</Text>
-          <Text style={[styles.tableCell, styles.columnTitle]}>Sol</Text>
-          <Text style={[styles.tableCell, styles.columnTitle]}>Sag</Text>
+          <Text style={[styles.tableCell, styles.rowTitle]}>Range of Motion</Text>
+          <Text style={[styles.tableCell, styles.columnTitle]}>Left</Text>
+          <Text style={[styles.tableCell, styles.columnTitle]}>Right</Text>
         </View>
         <RangeRow title="Min" left={rangeMin(leftRange)} right={rangeMin(rightRange)} />
-        <RangeRow title="Maks" left={rangeMax(leftRange)} right={rangeMax(rightRange)} />
+        <RangeRow title="Max" left={rangeMax(leftRange)} right={rangeMax(rightRange)} />
         <RangeRow title="ROM" left={rangeOfMotion(leftRange)} right={rangeOfMotion(rightRange)} />
 
         <TouchableOpacity
@@ -80,16 +79,16 @@ export const DashboardScreen: React.FC = () => {
           onPress={resetRange}
           accessibilityRole="button"
         >
-          <Text style={styles.resetText}>Araligi Sifirla</Text>
+          <Text style={styles.resetText}>Reset Range</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Akis durumu */}
+      {/* Stream health */}
       <View style={styles.footerInfo}>
         <Text style={styles.infoText}>
-          Veri Hizi: {metrics.packetRateHz.toFixed(0)} Hz (Hedef: {TX_FREQ_HZ} Hz)
+          Data Rate: {metrics.packetRateHz.toFixed(0)} Hz (Target: {TX_FREQ_HZ} Hz)
         </Text>
-        <Text style={styles.infoText}>Paket Kaybi: %{metrics.lossPercent.toFixed(1)}</Text>
+        <Text style={styles.infoText}>Packet Loss: {metrics.lossPercent.toFixed(1)}%</Text>
       </View>
     </ScrollView>
   );

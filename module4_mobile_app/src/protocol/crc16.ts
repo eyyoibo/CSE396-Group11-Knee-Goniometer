@@ -1,9 +1,9 @@
 /**
  * @file crc16.ts
- * @brief CRC-16/CCITT (CCITT-FALSE) hesaplamasi.
+ * @brief CRC-16/CCITT (CCITT-FALSE) checksum.
  *
- * Parametreler firmware ile aynidir: baslangic 0xFFFF, polinom 0x1021,
- * giris/cikis yansitma yok, son XOR yok. "123456789" icin sonuc 0x29B1.
+ * Parameters match the firmware: init 0xFFFF, polynomial 0x1021,
+ * no input/output reflection, no final XOR. Check value for "123456789" is 0x29B1.
  */
 
 import { CRC16_INIT, CRC16_POLY } from '../config/protocol';

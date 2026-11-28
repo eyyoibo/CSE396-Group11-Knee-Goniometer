@@ -1,10 +1,10 @@
 /**
  * @file DataSource.ts
- * @brief Uygulamanin ESP32 ile konustugu ortak arayuz.
+ * @brief Common interface the app uses to talk to the ESP32.
  *
- * Bir veri kaynagi yalnizca ham bayt tasir: gelen baytlari yayinlar ve
- * komut baytlarini gonderir. Paket ayristirma TelemetryClient'ta yapilir;
- * boylece sahte kaynak ile gercek Bluetooth kaynagi ayni yoldan gecer.
+ * A data source only carries raw bytes: it emits incoming bytes and writes
+ * command bytes. Packet parsing happens in TelemetryClient, so the mock
+ * source and the real Bluetooth source go through the same code path.
  */
 
 import { Unsubscribe } from '../utils/Emitter';
@@ -22,10 +22,10 @@ export interface DataSource {
 
   disconnect(): Promise<void>;
 
-  /** Ham baytlari cihaza yazar. Bagli degilse hata firlatir. */
+  /** Writes raw bytes to the device. Throws if not connected. */
   write(bytes: Uint8Array): Promise<void>;
 
-  /** Cihazdan gelen ham bayt parcalarini dinler. */
+  /** Listens for raw byte chunks coming from the device. */
   onData(listener: (chunk: Uint8Array) => void): Unsubscribe;
 
   onStateChange(listener: (state: ConnectionState) => void): Unsubscribe;

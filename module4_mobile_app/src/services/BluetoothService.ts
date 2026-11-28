@@ -1,9 +1,8 @@
 /**
  * @file BluetoothService.ts
- * @brief ESP32 Bluetooth Classic SPP ve BLE Baglanti Yonetimi Servisi
+ * @brief Bluetooth Classic SPP & BLE Service Management
  *
- * Proje Ekibi: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin
- * Akademik Danisman: Prof. Dr. Erkan Zergeroglu
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import { ConnectionState } from '../data/DataSource';
@@ -26,45 +25,45 @@ export class BluetoothService {
   }
 
   /**
-   * Yakindaki Bluetooth cihazlarini tara.
-   * TODO: react-native-bluetooth-classic scanDevices metodunu cagir
+   * Scans for nearby Bluetooth devices advertising SPP services.
+   * TODO: Call react-native-bluetooth-classic discovery
    */
   public async scanDevices(): Promise<any[]> {
-    // TODO: Bluetooth izinlerini kontrol et (ACCESS_FINE_LOCATION, BLUETOOTH_SCAN)
-    // TODO: Bulunan cihaz listesini filtrele (ESP32 iceren cihazlar oncelikli)
-    throw new Error('scanDevices() henuz uygulanmadi.');
+    // TODO: Request runtime permissions (BLUETOOTH_SCAN, ACCESS_FINE_LOCATION)
+    // TODO: Filter the device list (ESP32 devices first)
+    throw new Error('scanDevices() not yet implemented.');
   }
 
   /**
-   * Belirtilen ESP32 cihazina baglan.
-   * TODO: SPP / RFCOMM soketi ac
+   * Establishes an RFCOMM socket connection with the selected ESP32.
+   * TODO: Open the SPP / RFCOMM socket
    */
   public async connect(deviceAddress: string): Promise<boolean> {
-    // TODO: baglanti durumunu 'CONNECTING' yap
-    // TODO: soket baglantisini gerceklestir
-    // TODO: basarili olursa veri dinleyicisini baslat
-    throw new Error('connect() henuz uygulanmadi.');
+    // TODO: Set the connection state to 'CONNECTING'
+    // TODO: Open the socket connection
+    // TODO: On success, start the data listener
+    throw new Error('connect() not yet implemented.');
   }
 
   /**
-   * Baglantiyi sonlandir.
+   * Terminates the active Bluetooth session.
    */
   public async disconnect(): Promise<void> {
-    // TODO: acik soketi kapat ve dinleyiciyi durdur
-    throw new Error('disconnect() henuz uygulanmadi.');
+    // TODO: Close the socket and stop the listener
+    throw new Error('disconnect() not yet implemented.');
   }
 
   /**
-   * ESP32'ye tek baytlik ASCII kontrol komutu gonder ('Z', 'S', 'P').
+   * Transmits a single-byte ASCII command to the hardware ('Z', 'S', 'P').
    */
   public async sendCommand(command: 'Z' | 'S' | 'P'): Promise<void> {
-    // TODO: soket uzerinden `${command}\n` gonder
-    // TODO: iletim hatasinda kullaniciya geri bildirim sagla
-    throw new Error('sendCommand() henuz uygulanmadi.');
+    // TODO: Write the command bytes to the open socket
+    // TODO: Report transmission errors to the user
+    throw new Error('sendCommand() not yet implemented.');
   }
 
   /**
-   * Gelen bayt akisindan 28 baytlik telemetri paketini ayristir.
+   * Unpacks a 28-byte binary frame into a TelemetryData object.
    */
   public parsePacket(buffer: Uint8Array): TelemetryData | null {
     const result = decodePacket(buffer);
@@ -72,11 +71,11 @@ export class BluetoothService {
   }
 
   /**
-   * Gelen paketler icin dinleyici abone et.
+   * Subscribes a listener callback to validated telemetry frames.
    */
   public onDataReceived(callback: (data: TelemetryData) => void): () => void {
-    // TODO: event emitter uzerinden callback kaydet
-    // TODO: unsubscribe fonksiyonu dondur
+    // TODO: Register the callback on an event emitter
+    // TODO: Return an unsubscribe function
     return () => {};
   }
 }

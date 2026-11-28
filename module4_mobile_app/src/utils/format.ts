@@ -1,11 +1,11 @@
 /**
  * @file format.ts
- * @brief Ekranda gosterilen degerlerin bicimlendirilmesi.
+ * @brief Formatting of values shown on screen.
  */
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-/** Sureyi "dd:ss" ya da bir saati gecince "s:dd:ss" olarak yazar. */
+/** Formats a duration as "mm:ss", or "h:mm:ss" past one hour. */
 export function formatDuration(ms: number): string {
   const totalSeconds = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
   const hours = Math.floor(totalSeconds / 3600);

@@ -1,10 +1,10 @@
 /**
  * @file TelemetryClient.ts
- * @brief Veri kaynagi ile ekranlar arasindaki katman.
+ * @brief Layer between the data source and the screens.
  *
- * Kaynaktan gelen ham baytlari PacketStreamParser'dan gecirir ve cozulmus
- * paketleri yayinlar. Z/S/P komutlarini baytlara cevirip kaynaga yazar.
- * Kaynak sahte de olsa gercek Bluetooth da olsa ayni sekilde calisir.
+ * Runs the raw bytes from the source through PacketStreamParser and emits
+ * decoded packets. Encodes Z/S/P commands into bytes and writes them to
+ * the source. Works the same whether the source is the mock or real Bluetooth.
  */
 
 import { Command } from '../config/protocol';
@@ -60,7 +60,7 @@ export class TelemetryClient {
     return this.source.onStateChange(listener);
   }
 
-  /** Kaynak dinleyicisini birakir; istemci artik kullanilmayacaksa cagrilir. */
+  /** Releases the source listener; call when the client is no longer used. */
   dispose(): void {
     this.sourceSubscription();
     this.packetEmitter.clear();

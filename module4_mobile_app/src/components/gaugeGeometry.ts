@@ -1,10 +1,10 @@
 /**
  * @file gaugeGeometry.ts
- * @brief Yarim daire kadranin geometri hesaplari (saf fonksiyonlar).
+ * @brief Geometry for the semicircular gauge (pure functions).
  *
- * Kadran soldan (en kucuk deger) baslar, ustten gecerek saga (en buyuk
- * deger) uzanan 180 derecelik bir yaydir. "Sweep", soldan itibaren
- * saat yonunde donulen acidir (0..180). SVG'de y ekseni asagi dogrudur.
+ * The dial is a 180-degree arc that starts on the left (minimum value),
+ * passes over the top and ends on the right (maximum value). "Sweep" is
+ * the clockwise angle from the left (0..180). In SVG the y axis points down.
  */
 
 export const GAUGE_SWEEP_DEG = 180;
@@ -14,7 +14,7 @@ export interface Point {
   y: number;
 }
 
-/** Degeri [min, max] araligina sikistirip 0..180 sweep acisina cevirir. */
+/** Clamps the value to [min, max] and maps it to a 0..180 sweep angle. */
 export function valueToSweep(value: number, min: number, max: number): number {
   if (!Number.isFinite(value) || max <= min) {
     return 0;
@@ -23,7 +23,7 @@ export function valueToSweep(value: number, min: number, max: number): number {
   return ((clamped - min) / (max - min)) * GAUGE_SWEEP_DEG;
 }
 
-/** Merkez ve yaricapa gore, verilen sweep acisindaki yay noktasi. */
+/** Point on the arc at the given sweep angle, for a center and radius. */
 export function pointOnArc(cx: number, cy: number, radius: number, sweepDeg: number): Point {
   const rad = (sweepDeg * Math.PI) / 180;
   return {
@@ -32,7 +32,7 @@ export function pointOnArc(cx: number, cy: number, radius: number, sweepDeg: num
   };
 }
 
-/** Iki sweep acisi arasindaki yayin SVG path verisi. */
+/** SVG path data for the arc between two sweep angles. */
 export function arcPath(
   cx: number,
   cy: number,
@@ -47,7 +47,7 @@ export function arcPath(
   return `M ${fmt(start.x)} ${fmt(start.y)} A ${radius} ${radius} 0 ${largeArc} 1 ${fmt(end.x)} ${fmt(end.y)}`;
 }
 
-/** min..max arasinda step araliklarla deger listesi (uclar dahil). */
+/** Values from min to max in steps of `step` (both ends included). */
 export function tickValues(min: number, max: number, step: number): number[] {
   const values: number[] = [];
   for (let v = min; v <= max + 1e-9; v += step) {
