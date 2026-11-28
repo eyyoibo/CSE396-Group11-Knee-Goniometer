@@ -91,6 +91,15 @@ describe('PacketStreamParser', () => {
     expect(parser.getStats().lostPackets).toBe(0);
   });
 
+  it('resync drops partial data and the sequence reference but keeps the stats', () => {
+    const parser = new PacketStreamParser();
+    parser.push(concat(encodePacket(makeData(10)), encodePacket(makeData(11)).subarray(0, 12)));
+    parser.resync();
+    // After a reconnect the device sends seq 500: not counted as 488 lost packets.
+    expect(seqs(parser.push(encodePacket(makeData(500))))).toEqual([500]);
+    expect(parser.getStats()).toMatchObject({ validPackets: 2, lostPackets: 0 });
+  });
+
   it('reset clears the buffer and statistics', () => {
     const parser = new PacketStreamParser();
     parser.push(encodePacket(makeData(1)).subarray(0, 20));

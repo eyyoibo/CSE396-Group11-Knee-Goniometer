@@ -36,7 +36,9 @@ export const ControlScreen: React.FC = () => {
   const [busy, setBusy] = useState(false);
 
   const isConnected = connectionState === 'CONNECTED';
-  const isTransitioning = connectionState === 'CONNECTING' || connectionState === 'SCANNING';
+  const isTransitioning = connectionState === 'CONNECTING'
+    || connectionState === 'SCANNING'
+    || connectionState === 'RECONNECTING';
 
   /** Runs the action and shows any error to the user. */
   const run = async (title: string, action: () => Promise<void>) => {
@@ -62,9 +64,11 @@ export const ControlScreen: React.FC = () => {
 
   const connectionLabel = isConnected
     ? 'Disconnect'
-    : isTransitioning
-      ? 'Connecting...'
-      : 'Connect';
+    : connectionState === 'RECONNECTING'
+      ? 'Reconnecting...'
+      : isTransitioning
+        ? 'Connecting...'
+        : 'Connect';
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>

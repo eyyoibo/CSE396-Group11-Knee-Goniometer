@@ -84,7 +84,17 @@ export class PacketStreamParser {
     return { ...this.stats };
   }
 
-  /** Clears the buffer and statistics (e.g. on reconnect). */
+  /**
+   * Drops buffered bytes and the sequence reference but keeps the statistics.
+   * Used after a connection drop: the next packet starts a fresh sequence,
+   * so packets missed while offline are not counted as lost.
+   */
+  resync(): void {
+    this.buffer = new Uint8Array(0);
+    this.lastSequence = null;
+  }
+
+  /** Clears the buffer and statistics (e.g. on a new connection). */
   reset(): void {
     this.buffer = new Uint8Array(0);
     this.lastSequence = null;

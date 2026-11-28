@@ -9,7 +9,16 @@
 
 import { Unsubscribe } from '../utils/Emitter';
 
-export type ConnectionState = 'DISCONNECTED' | 'SCANNING' | 'CONNECTING' | 'CONNECTED';
+/**
+ * RECONNECTING: the link dropped unexpectedly and the source is retrying on
+ * its own. Unlike CONNECTING, it continues the current session.
+ */
+export type ConnectionState =
+  | 'DISCONNECTED'
+  | 'SCANNING'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'RECONNECTING';
 
 export type DataSourceKind = 'mock' | 'bluetooth';
 

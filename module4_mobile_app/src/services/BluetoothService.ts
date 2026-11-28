@@ -1,81 +1,285 @@
 /**
  * @file BluetoothService.ts
- * @brief Bluetooth Classic SPP & BLE Service Management
+ * @brief Bluetooth Classic SPP data source and device discovery for the ESP32.
+ *
+ * BluetoothSppSource implements the same DataSource interface as the mock
+ * ESP32, so the parser, the screens and the tests run unchanged on top of
+ * real hardware. It opens an RFCOMM socket in "binary" mode, forwards the
+ * raw bytes, writes the Z/S/P command bytes and reconnects automatically if
+ * the link drops unexpectedly.
+ *
+ * Requires the native module, i.e. a development build (npx expo run:android).
+ * In Expo Go the library loads but isBluetoothSupported() returns false.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
-import { ConnectionState } from '../data/DataSource';
-import { parsePacket as decodePacket, TelemetryData } from '../protocol/packet';
+import { NativeModules } from 'react-native';
+import RNBluetoothClassic, {
+  BluetoothDevice,
+  BluetoothEventSubscription,
+  BluetoothNativeDevice,
+} from 'react-native-bluetooth-classic';
 
-export type { ConnectionState, TelemetryData };
+import {
+  RECONNECT_DELAY_MS,
+  RECONNECT_MAX_ATTEMPTS,
+  SPP_CONNECTION_OPTIONS,
+} from '../config/bluetooth';
+import { DEVICE_NAME } from '../config/protocol';
+import { ConnectionState, DataSource } from '../data/DataSource';
+import { base64ToBytes, bytesToBase64 } from '../utils/base64';
+import { Emitter } from '../utils/Emitter';
 
-export class BluetoothService {
-  private static instance: BluetoothService;
+/* ============================ Device discovery ============================ */
+
+export interface BluetoothDeviceInfo {
+  name: string;
+  address: string;
+  /** Already paired in the phone's Bluetooth settings. */
+  bonded: boolean;
+  /** Signal strength in dBm; only known for devices found by discovery. */
+  rssi: number | null;
+}
+
+/** True when the native Bluetooth module is present (development build). */
+export function isBluetoothSupported(): boolean {
+  return Boolean(NativeModules.RNBluetoothClassic);
+}
+
+export async function isBluetoothEnabled(): Promise<boolean> {
+  return RNBluetoothClassic.isBluetoothEnabled();
+}
+
+/** Asks the user to turn Bluetooth on (Android system dialog). */
+export async function requestBluetoothEnabled(): Promise<boolean> {
+  return RNBluetoothClassic.requestBluetoothEnabled();
+}
+
+function readRssi(device: BluetoothNativeDevice): number | null {
+  const extra = device.extra as unknown;
+  const raw = extra instanceof Map
+    ? extra.get('rssi')
+    : (extra as Record<string, unknown> | undefined)?.rssi;
+  // Android reports Short.MIN_VALUE when the RSSI is unknown.
+  return typeof raw === 'number' && raw > -32768 ? raw : null;
+}
+
+function toInfo(device: BluetoothNativeDevice, bonded: boolean): BluetoothDeviceInfo {
+  return {
+    name: device.name || device.address,
+    address: device.address,
+    bonded,
+    rssi: readRssi(device),
+  };
+}
+
+/** Sorts the goniometer first, then by signal strength, then by name. */
+export function sortDevices(devices: BluetoothDeviceInfo[]): BluetoothDeviceInfo[] {
+  const isTarget = (d: BluetoothDeviceInfo) => (d.name === DEVICE_NAME ? 0 : 1);
+  return [...devices].sort((a, b) => isTarget(a) - isTarget(b)
+    || (b.rssi ?? -999) - (a.rssi ?? -999)
+    || a.name.localeCompare(b.name));
+}
+
+/** Devices already paired with the phone. */
+export async function listBondedDevices(): Promise<BluetoothDeviceInfo[]> {
+  const devices = await RNBluetoothClassic.getBondedDevices();
+  return sortDevices(devices.map((d) => toInfo(d, true)));
+}
+
+/**
+ * Runs a discovery scan (about 12 s on Android) and returns the devices found,
+ * merged with the paired ones. Paired entries take the scan's RSSI if seen.
+ */
+export async function discoverDevices(): Promise<BluetoothDeviceInfo[]> {
+  const [bonded, found] = await Promise.all([
+    RNBluetoothClassic.getBondedDevices(),
+    RNBluetoothClassic.startDiscovery(),
+  ]);
+  const byAddress = new Map<string, BluetoothDeviceInfo>();
+  bonded.forEach((d) => byAddress.set(d.address, toInfo(d, true)));
+  found.forEach((d) => {
+    const scanned = toInfo(d, Boolean(d.bonded));
+    const known = byAddress.get(d.address);
+    byAddress.set(d.address, known ? { ...known, rssi: scanned.rssi } : scanned);
+  });
+  return sortDevices([...byAddress.values()]);
+}
+
+export async function cancelDiscovery(): Promise<void> {
+  await RNBluetoothClassic.cancelDiscovery();
+}
+
+/* ============================== Data source =============================== */
+
+export interface BluetoothSppOptions {
+  reconnectAttempts?: number;
+  reconnectDelayMs?: number;
+}
+
+export class BluetoothSppSource implements DataSource {
+  readonly kind = 'bluetooth' as const;
+
   private state: ConnectionState = 'DISCONNECTED';
-  private targetDeviceAddress: string | null = null;
 
-  private constructor() {}
+  private targetAddress: string | null = null;
 
-  public static getInstance(): BluetoothService {
-    if (!BluetoothService.instance) {
-      BluetoothService.instance = new BluetoothService();
+  private device: BluetoothDevice | null = null;
+
+  private readSubscription: BluetoothEventSubscription | null = null;
+
+  private disconnectSubscription: BluetoothEventSubscription | null = null;
+
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Set by disconnect(); stops automatic reconnects. */
+  private closedByUser = false;
+
+  private readonly reconnectAttempts: number;
+
+  private readonly reconnectDelayMs: number;
+
+  private readonly dataEmitter = new Emitter<Uint8Array>();
+
+  private readonly stateEmitter = new Emitter<ConnectionState>();
+
+  constructor(options: BluetoothSppOptions = {}) {
+    this.reconnectAttempts = options.reconnectAttempts ?? RECONNECT_MAX_ATTEMPTS;
+    this.reconnectDelayMs = options.reconnectDelayMs ?? RECONNECT_DELAY_MS;
+  }
+
+  /** Chooses the device that connect() will open. */
+  setTargetDevice(address: string | null): void {
+    this.targetAddress = address;
+  }
+
+  getTargetDevice(): string | null {
+    return this.targetAddress;
+  }
+
+  getState(): ConnectionState {
+    return this.state;
+  }
+
+  async connect(): Promise<void> {
+    if (this.state === 'CONNECTED' || this.state === 'CONNECTING') {
+      return;
     }
-    return BluetoothService.instance;
+    if (this.targetAddress === null) {
+      throw new Error('No Bluetooth device selected.');
+    }
+    this.cancelReconnect();
+    this.closedByUser = false;
+    this.setState('CONNECTING');
+    try {
+      await this.openSocket(this.targetAddress);
+      this.setState('CONNECTED');
+    } catch (error) {
+      this.setState('DISCONNECTED');
+      throw error;
+    }
   }
 
-  /**
-   * Scans for nearby Bluetooth devices advertising SPP services.
-   * TODO: Call react-native-bluetooth-classic discovery
-   */
-  public async scanDevices(): Promise<any[]> {
-    // TODO: Request runtime permissions (BLUETOOTH_SCAN, ACCESS_FINE_LOCATION)
-    // TODO: Filter the device list (ESP32 devices first)
-    throw new Error('scanDevices() not yet implemented.');
+  async disconnect(): Promise<void> {
+    this.closedByUser = true;
+    this.cancelReconnect();
+    const { device } = this;
+    this.releaseSocket();
+    if (device !== null) {
+      await device.disconnect().catch(() => false);
+    }
+    this.setState('DISCONNECTED');
   }
 
-  /**
-   * Establishes an RFCOMM socket connection with the selected ESP32.
-   * TODO: Open the SPP / RFCOMM socket
-   */
-  public async connect(deviceAddress: string): Promise<boolean> {
-    // TODO: Set the connection state to 'CONNECTING'
-    // TODO: Open the socket connection
-    // TODO: On success, start the data listener
-    throw new Error('connect() not yet implemented.');
+  async write(bytes: Uint8Array): Promise<void> {
+    if (this.state !== 'CONNECTED' || this.device === null) {
+      throw new Error('Device is not connected.');
+    }
+    await this.device.write(bytesToBase64(bytes), 'base64');
   }
 
-  /**
-   * Terminates the active Bluetooth session.
-   */
-  public async disconnect(): Promise<void> {
-    // TODO: Close the socket and stop the listener
-    throw new Error('disconnect() not yet implemented.');
+  onData(listener: (chunk: Uint8Array) => void) {
+    return this.dataEmitter.subscribe(listener);
   }
 
-  /**
-   * Transmits a single-byte ASCII command to the hardware ('Z', 'S', 'P').
-   */
-  public async sendCommand(command: 'Z' | 'S' | 'P'): Promise<void> {
-    // TODO: Write the command bytes to the open socket
-    // TODO: Report transmission errors to the user
-    throw new Error('sendCommand() not yet implemented.');
+  onStateChange(listener: (state: ConnectionState) => void) {
+    return this.stateEmitter.subscribe(listener);
   }
 
-  /**
-   * Unpacks a 28-byte binary frame into a TelemetryData object.
-   */
-  public parsePacket(buffer: Uint8Array): TelemetryData | null {
-    const result = decodePacket(buffer);
-    return result.ok ? result.packet : null;
+  private async openSocket(address: string): Promise<void> {
+    const device = await RNBluetoothClassic.connectToDevice(address, SPP_CONNECTION_OPTIONS);
+    if (this.closedByUser) {
+      // disconnect() was called while the socket was opening.
+      await device.disconnect().catch(() => false);
+      throw new Error('Connection cancelled.');
+    }
+    this.device = device;
+    this.readSubscription = device.onDataReceived((event) => {
+      this.dataEmitter.emit(base64ToBytes(event.data));
+    });
+    if (this.disconnectSubscription === null) {
+      this.disconnectSubscription = RNBluetoothClassic.onDeviceDisconnected((event) => {
+        if (event.device?.address === this.targetAddress) {
+          this.handleConnectionLost();
+        }
+      });
+    }
   }
 
-  /**
-   * Subscribes a listener callback to validated telemetry frames.
-   */
-  public onDataReceived(callback: (data: TelemetryData) => void): () => void {
-    // TODO: Register the callback on an event emitter
-    // TODO: Return an unsubscribe function
-    return () => {};
+  private releaseSocket(): void {
+    this.readSubscription?.remove();
+    this.readSubscription = null;
+    this.disconnectSubscription?.remove();
+    this.disconnectSubscription = null;
+    this.device = null;
+  }
+
+  private handleConnectionLost(): void {
+    if (this.closedByUser || this.state !== 'CONNECTED') {
+      return;
+    }
+    this.readSubscription?.remove();
+    this.readSubscription = null;
+    this.device = null;
+    this.scheduleReconnect(1);
+  }
+
+  private scheduleReconnect(attempt: number): void {
+    if (attempt > this.reconnectAttempts || this.targetAddress === null) {
+      this.releaseSocket();
+      this.setState('DISCONNECTED');
+      return;
+    }
+    this.setState('RECONNECTING');
+    const address = this.targetAddress;
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      try {
+        await this.openSocket(address);
+        if (!this.closedByUser) {
+          this.setState('CONNECTED');
+        }
+      } catch {
+        if (!this.closedByUser) {
+          this.scheduleReconnect(attempt + 1);
+        }
+      }
+    }, this.reconnectDelayMs);
+  }
+
+  private cancelReconnect(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private setState(state: ConnectionState): void {
+    if (this.state === state) {
+      return;
+    }
+    this.state = state;
+    this.stateEmitter.emit(state);
   }
 }

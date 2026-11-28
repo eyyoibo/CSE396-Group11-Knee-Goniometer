@@ -19,12 +19,20 @@ export class TelemetryClient {
 
   private readonly packetEmitter = new Emitter<TelemetryData>();
 
-  private readonly sourceSubscription: Unsubscribe;
+  private readonly sourceSubscriptions: Unsubscribe[];
 
   constructor(private readonly source: DataSource) {
-    this.sourceSubscription = source.onData((chunk) => {
-      this.parser.push(chunk).forEach((packet) => this.packetEmitter.emit(packet));
-    });
+    this.sourceSubscriptions = [
+      source.onData((chunk) => {
+        this.parser.push(chunk).forEach((packet) => this.packetEmitter.emit(packet));
+      }),
+      source.onStateChange((state) => {
+        // Bytes from before the drop are stale and the sequence restarts.
+        if (state === 'RECONNECTING') {
+          this.parser.resync();
+        }
+      }),
+    ];
   }
 
   get sourceKind() {
@@ -60,9 +68,9 @@ export class TelemetryClient {
     return this.source.onStateChange(listener);
   }
 
-  /** Releases the source listener; call when the client is no longer used. */
+  /** Releases the source listeners; call when the client is no longer used. */
   dispose(): void {
-    this.sourceSubscription();
+    this.sourceSubscriptions.forEach((unsubscribe) => unsubscribe());
     this.packetEmitter.clear();
   }
 }

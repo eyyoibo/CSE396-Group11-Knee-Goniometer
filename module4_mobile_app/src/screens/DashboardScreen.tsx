@@ -49,7 +49,9 @@ export const DashboardScreen: React.FC = () => {
         <Text style={styles.hint}>
           {connectionState === 'CONNECTED'
             ? 'Stream paused. Press [S] on the Control tab to start.'
-            : 'Device not connected. Connect from the Control tab.'}
+            : connectionState === 'RECONNECTING'
+              ? 'Connection lost. Reconnecting...'
+              : 'Device not connected. Connect from the Control tab.'}
         </Text>
       )}
 

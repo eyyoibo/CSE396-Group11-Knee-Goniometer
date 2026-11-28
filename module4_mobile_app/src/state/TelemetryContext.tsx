@@ -65,8 +65,17 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const clockRef = useRef(new SessionClock());
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => client.getState());
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [isStreaming, setIsStreamingState] = useState(false);
   const [sessionElapsedMs, setSessionElapsedMs] = useState(0);
+  /** Mirrors isStreaming for event callbacks, which would otherwise see a stale value. */
+  const streamingRef = useRef(false);
+  /** The stream was running when the link dropped; restart it after reconnecting. */
+  const resumeAfterReconnectRef = useRef(false);
+
+  const setIsStreaming = useCallback((value: boolean) => {
+    streamingRef.current = value;
+    setIsStreamingState(value);
+  }, []);
 
   const refresh = useCallback(() => {
     const now = Date.now();
@@ -84,7 +93,27 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         tracker.reset();
         clock.reset();
       }
+      if (state === 'RECONNECTING') {
+        // Keep the session; remember whether to restart the stream afterwards.
+        resumeAfterReconnectRef.current = streamingRef.current;
+        clock.pause(Date.now());
+        setIsStreaming(false);
+      }
+      if (state === 'CONNECTED' && resumeAfterReconnectRef.current) {
+        // The ESP32 starts idle on a new socket, so send 'S' again.
+        resumeAfterReconnectRef.current = false;
+        client
+          .sendCommand('S')
+          .then(() => {
+            clock.start(Date.now());
+            setIsStreaming(true);
+          })
+          .catch(() => {
+            // The user can press [S] manually; the state shows IDLE.
+          });
+      }
       if (state === 'DISCONNECTED') {
+        resumeAfterReconnectRef.current = false;
         clock.pause(Date.now());
         setIsStreaming(false);
       }
@@ -99,7 +128,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       offPacket();
       client.disconnect().catch(() => {});
     };
-  }, [client, refresh, refreshMs]);
+  }, [client, refresh, refreshMs, setIsStreaming]);
 
   const connect = useCallback(() => client.connect(), [client]);
 
@@ -127,7 +156,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       }
       refresh();
     },
-    [client, refresh],
+    [client, refresh, setIsStreaming],
   );
 
   const resetRange = useCallback(() => {

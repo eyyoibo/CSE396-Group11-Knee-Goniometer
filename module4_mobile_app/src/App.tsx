@@ -20,6 +20,7 @@ const STATE_LABELS: Record<ConnectionState, string> = {
   SCANNING: 'Scanning',
   CONNECTING: 'Connecting',
   CONNECTED: 'Connected',
+  RECONNECTING: 'Reconnecting',
 };
 
 export default function App() {
