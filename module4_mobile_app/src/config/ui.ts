@@ -12,3 +12,9 @@ export const UI_REFRESH_MS = 100;
 
 /** Sliding window used to compute the data rate (ms). */
 export const RATE_WINDOW_MS = 1000;
+
+/**
+ * How long the Zero (Z) button must be held before the command is sent (ms).
+ * Prevents accidental re-zeroing (docs/SCREENS.md).
+ */
+export const HOLD_TO_ZERO_MS = 1000;

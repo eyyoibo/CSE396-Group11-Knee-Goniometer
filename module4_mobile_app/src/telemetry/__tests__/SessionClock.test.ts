@@ -42,15 +42,16 @@ describe('SessionClock', () => {
 });
 
 describe('formatDuration', () => {
-  it('formats minutes:seconds and hours:minutes:seconds', () => {
-    expect(formatDuration(0)).toBe('00:00');
-    expect(formatDuration(3999)).toBe('00:03');
-    expect(formatDuration(65_000)).toBe('01:05');
-    expect(formatDuration(3_725_000)).toBe('1:02:05');
+  it('formats as HH:MM:SS', () => {
+    expect(formatDuration(0)).toBe('00:00:00');
+    expect(formatDuration(3999)).toBe('00:00:03');
+    expect(formatDuration(65_000)).toBe('00:01:05');
+    expect(formatDuration(3_725_000)).toBe('01:02:05');
+    expect(formatDuration(100 * 3600 * 1000)).toBe('100:00:00');
   });
 
-  it('formats invalid and negative values as 00:00', () => {
-    expect(formatDuration(-10)).toBe('00:00');
-    expect(formatDuration(Number.NaN)).toBe('00:00');
+  it('formats invalid and negative values as 00:00:00', () => {
+    expect(formatDuration(-10)).toBe('00:00:00');
+    expect(formatDuration(Number.NaN)).toBe('00:00:00');
   });
 });

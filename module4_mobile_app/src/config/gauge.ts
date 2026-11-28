@@ -20,7 +20,10 @@ export interface GaugeZone {
 }
 
 export const GAUGE_ZONES: readonly GaugeZone[] = [
+  /** Red: hyperextension / terminal extension. */
   { from: 0, to: 30, color: '#C62828' },
+  /** Green: normal functional range of motion. */
   { from: 30, to: 120, color: '#2E7D32' },
-  { from: 120, to: 150, color: '#F9A825' },
+  /** Blue: deep flexion. */
+  { from: 120, to: 150, color: '#1E88E5' },
 ];

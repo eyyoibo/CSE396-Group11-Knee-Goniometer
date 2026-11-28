@@ -55,5 +55,8 @@ export type Command = 'Z' | 'S' | 'P';
  */
 export const COMMAND_TERMINATOR = '';
 
-/** OPEN DECISION: Bluetooth name advertised by the ESP32. */
-export const DEVICE_NAME = 'KNEE_GONIO';
+/**
+ * Bluetooth name advertised by the ESP32 SPP server
+ * (docs/SCREENS.md and module1_hardware_encoder/README.md).
+ */
+export const DEVICE_NAME = 'ESP32_GONIOMETER';

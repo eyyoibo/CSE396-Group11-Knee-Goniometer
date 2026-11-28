@@ -3,7 +3,7 @@
  * @brief Connection, remote Z/S/P commands and session timer screen
  *
  * - Connect / Disconnect
- * - [Z] Zero calibration: asks for confirmation to prevent accidental presses.
+ * - [Z] Zero calibration: must be held for 1 second to prevent accidental presses.
  * - [S] Start streaming, [P] pause streaming.
  * - Session timer: runs while streaming, stops on P, resumes on S.
  *
@@ -13,7 +13,9 @@
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { HoldButton } from '../components/HoldButton';
 import { Command, TX_FREQ_HZ } from '../config/protocol';
+import { HOLD_TO_ZERO_MS } from '../config/ui';
 import { useTelemetry } from '../state/TelemetryContext';
 import { formatDuration } from '../utils/format';
 
@@ -58,17 +60,6 @@ export const ControlScreen: React.FC = () => {
     }
   };
 
-  const handleZeroCalibration = () => {
-    Alert.alert(
-      'Zero Calibration (Z)',
-      'Are the participant\'s legs fully extended? The current encoder position will be set as the 0 degree reference.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Set Zero', onPress: () => send('Z') },
-      ],
-    );
-  };
-
   const connectionLabel = isConnected
     ? 'Disconnect'
     : isTransitioning
@@ -109,15 +100,18 @@ export const ControlScreen: React.FC = () => {
       </View>
 
       {/* Commands */}
-      <TouchableOpacity
+      <HoldButton
         style={[styles.btn, styles.zeroBtn, (!isConnected || busy) && styles.disabledBtn]}
-        onPress={handleZeroCalibration}
+        onHoldComplete={() => send('Z')}
+        holdMs={HOLD_TO_ZERO_MS}
         disabled={!isConnected || busy}
-        accessibilityRole="button"
+        accessibilityLabel="Zero calibration"
       >
         <Text style={styles.btnText}>[Z] ZERO CALIBRATION</Text>
-        <Text style={styles.btnSub}>Set the current posture as 0°</Text>
-      </TouchableOpacity>
+        <Text style={styles.btnSub}>
+          Hold {HOLD_TO_ZERO_MS / 1000} s with legs fully extended to set 0°
+        </Text>
+      </HoldButton>
 
       <TouchableOpacity
         style={[styles.btn, styles.startBtn, (!isConnected || isStreaming || busy) && styles.disabledBtn]}

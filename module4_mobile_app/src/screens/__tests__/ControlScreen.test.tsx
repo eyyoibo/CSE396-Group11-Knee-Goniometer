@@ -8,7 +8,7 @@
 
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Alert, AlertButton } from 'react-native';
+import { Alert } from 'react-native';
 
 import { actAsync, advance, renderWithTelemetry } from '../../testing/renderWithTelemetry';
 import { ControlScreen } from '../ControlScreen';
@@ -36,6 +36,18 @@ function isDisabled(text: string): boolean {
     node = node.parent;
   }
   return Boolean(node?.props.accessibilityState?.disabled);
+}
+
+/** Presses the Zero button, holds it for `ms`, then releases it. */
+async function holdZero(ms: number) {
+  const label = screen.getByText('[Z] ZERO CALIBRATION');
+  await actAsync(() => {
+    fireEvent(label, 'pressIn');
+  });
+  await advance(ms);
+  await actAsync(() => {
+    fireEvent(label, 'pressOut');
+  });
 }
 
 async function connectAndStart() {
@@ -69,39 +81,64 @@ describe('ControlScreen', () => {
     expect(screen.getByText('STREAMING (50 Hz)')).toBeTruthy();
 
     await advance(3000);
-    expect(screen.getByText('00:03')).toBeTruthy();
+    expect(screen.getByText('00:00:03')).toBeTruthy();
     expect(telemetry().metrics.receivedPackets).toBeGreaterThanOrEqual(149);
 
     await press('[P] PAUSE MEASUREMENT');
     expect(source.isStreaming()).toBe(false);
     await advance(5000);
-    expect(screen.getByText('00:03')).toBeTruthy();
+    expect(screen.getByText('00:00:03')).toBeTruthy();
 
     await press('[S] START MEASUREMENT');
     await advance(2000);
-    expect(screen.getByText('00:05')).toBeTruthy();
+    expect(screen.getByText('00:00:05')).toBeTruthy();
   });
 
-  it('Z asks for confirmation; Cancel does nothing, Set Zero zeroes the angle', async () => {
-    const alertSpy = jest.spyOn(Alert, 'alert');
+  it('Z is not sent when released before 1 second', async () => {
+    const { telemetry, source } = await renderWithTelemetry(<ControlScreen />);
+    const writeSpy = jest.spyOn(source, 'write');
+    await connectAndStart();
+    writeSpy.mockClear();
+
+    await holdZero(900);
+    await advance(500);
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(telemetry().metrics.leftRange!.max).toBeGreaterThan(1);
+  });
+
+  it('holding Z for 1 second zeroes the angle and clears the range', async () => {
     const { telemetry } = await renderWithTelemetry(<ControlScreen />);
     await connectAndStart();
-    await advance(2000); // ~100° deepest point
-    expect(telemetry().metrics.leftAngle).toBeGreaterThan(90);
+    await advance(1000);
+    expect(telemetry().metrics.leftAngle).toBeGreaterThan(40);
 
-    const buttonsOf = (call: number) => alertSpy.mock.calls[call][2] as AlertButton[];
-
-    await press('[Z] ZERO CALIBRATION');
-    expect(alertSpy).toHaveBeenCalledTimes(1);
-    expect(buttonsOf(0).map((b) => b.text)).toEqual(['Cancel', 'Set Zero']);
-
-    // Set Zero: the current posture becomes 0°, later packets arrive near 0.
-    await press('[Z] ZERO CALIBRATION');
-    await actAsync(() => buttonsOf(1)[1].onPress?.());
+    // The hold ends at 2 s, the deepest (~100°, nearly still) point of the squat.
+    // That posture becomes 0°, so the next packets arrive near 0.
+    await holdZero(1000);
     await advance(100);
     expect(Math.abs(telemetry().metrics.leftAngle)).toBeLessThan(1);
     // Z also clears the old min/max range.
     expect(telemetry().metrics.leftRange!.max).toBeLessThan(1);
+  });
+
+  it('Z cannot be triggered while disconnected', async () => {
+    const { source } = await renderWithTelemetry(<ControlScreen />);
+    const writeSpy = jest.spyOn(source, 'write');
+    expect(isDisabled('[Z] ZERO CALIBRATION')).toBe(true);
+    await holdZero(1500);
+    expect(writeSpy).not.toHaveBeenCalled();
+  });
+
+  it('screen-reader users can trigger Z through the longpress action', async () => {
+    const { source } = await renderWithTelemetry(<ControlScreen />);
+    await press('Connect');
+    const writeSpy = jest.spyOn(source, 'write');
+    await actAsync(() => {
+      fireEvent(screen.getByLabelText('Zero calibration'), 'accessibilityAction', {
+        nativeEvent: { actionName: 'longpress' },
+      });
+    });
+    expect(writeSpy).toHaveBeenCalledWith(Uint8Array.of(0x5a));
   });
 
   it('Disconnect stops the stream and timer; a new connection resets the timer', async () => {
@@ -111,11 +148,11 @@ describe('ControlScreen', () => {
     await press('Disconnect');
     expect(source.getState()).toBe('DISCONNECTED');
     expect(screen.getByText('NOT CONNECTED')).toBeTruthy();
-    expect(screen.getByText('00:04')).toBeTruthy();
+    expect(screen.getByText('00:00:04')).toBeTruthy();
 
     await press('Connect');
     await advance(100);
-    expect(screen.getByText('00:00')).toBeTruthy();
+    expect(screen.getByText('00:00:00')).toBeTruthy();
   });
 
   it('shows an error when a command cannot be written', async () => {
