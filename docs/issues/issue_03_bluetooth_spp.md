@@ -15,9 +15,9 @@ Implement a Bluetooth Classic Serial Port Profile (SPP / RFCOMM) server on the E
 - [ ] Implement ASCII command handler:
   - `'Z'`: Reset cumulative encoder offset to zero (re-calibration baseline).
   - `'S'`: Start/resume telemetry streaming (`STATE_STREAMING`).
-  - `'P'`: Pause telemetry streaming (`STATE_PAUSED`).
+  - `'P'`: Pause telemetry streaming (returns to `STATE_IDLE`).
 
 ## 📋 Subtasks
 - [ ] Implement `bluetooth_spp_init()` and `send_telemetry_packet()` in `module1_hardware_encoder/src/main.c`.
-- [ ] Implement CRC-16-CCITT calculation function over the first 26 payload bytes.
+- [ ] Implement `compute_crc16()` (CRC-16/CCITT-FALSE) over the first 26 payload bytes in `module1_hardware_encoder/src/packet_core.c`.
 - [ ] Implement auto-reconnect listening loop upon client Bluetooth disconnection.

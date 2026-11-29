@@ -35,6 +35,10 @@ extern "C" {
 /** Exact packet payload size */
 #define PACKET_SIZE             28
 
+/** Physiologically valid knee flexion range (issue_04 acceptance criteria) */
+#define ANGLE_MIN_DEG            0.0f
+#define ANGLE_MAX_DEG            180.0f
+
 /* ===================== Command Definitions ===================== */
 
 /**
@@ -72,13 +76,9 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(telemetry_packet_t) == PACKET_SIZE, "telemetry_packet_t must be exactly 28 bytes");
 
-/* ===================== Function Prototypes ===================== */
-
-uint16_t compute_crc16(const uint8_t *data, uint16_t length);
-void build_telemetry_packet(telemetry_packet_t *pkt, uint32_t seq,
-                            int32_t left_count, int32_t right_count,
-                            float left_angle, float right_angle);
-float counts_to_degrees(int32_t counts, int32_t offset);
+/* This header only defines data layout (struct/enum/#define). The actual
+ * logic functions (CRC-16, angle conversion, packet builder) live in
+ * packet_core.h / packet_core.c. */
 
 #ifdef __cplusplus
 }

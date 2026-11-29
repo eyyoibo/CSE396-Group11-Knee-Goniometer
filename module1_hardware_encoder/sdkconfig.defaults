@@ -1,0 +1,10 @@
+# ESP-IDF Kconfig defaults for the goniometer firmware.
+# These are real Kconfig options (not compiler -D flags) and are the
+# correct way to turn on Bluetooth Classic + SPP for this project.
+# PlatformIO automatically merges this file into the generated sdkconfig.
+
+CONFIG_BT_ENABLED=y
+CONFIG_BT_CLASSIC_ENABLED=y
+CONFIG_BT_SPP_ENABLED=y
+CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y
+CONFIG_BT_SSP_ENABLED=n

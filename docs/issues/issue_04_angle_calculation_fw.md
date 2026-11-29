@@ -15,5 +15,5 @@ Convert raw hardware pulse counts ($N(t)$) into calibrated physiological knee fl
 - [ ] Validate on calibrated goniometer bench at 0°, 30°, 60°, 90°, and 120° reference positions with mean absolute error $\le 2^\circ$.
 
 ## 📋 Subtasks
-- [ ] Implement `calculate_angle_from_counts()` in `module1_hardware_encoder/src/main.c`.
+- [ ] Implement `calculate_angle_from_counts()` in `module1_hardware_encoder/src/packet_core.c`.
 - [ ] Record bench test calibration data and document final resolution constant in header.
