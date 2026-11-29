@@ -6,7 +6,7 @@
  * disconnect. Each session is stored as a CSV file; the export button hands
  * that file to the Android share sheet (e-mail, Drive, etc.).
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import * as Sharing from 'expo-sharing';

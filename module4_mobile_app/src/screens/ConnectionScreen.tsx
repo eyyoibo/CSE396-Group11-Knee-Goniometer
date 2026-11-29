@@ -8,7 +8,7 @@
  * - Paired devices plus a discovery scan (with RSSI); the goniometer is listed first
  * - Tapping a device selects it and connects
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
