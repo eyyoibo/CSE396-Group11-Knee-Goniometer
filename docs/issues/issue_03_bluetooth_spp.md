@@ -2,7 +2,7 @@
 title: "[M1] Bluetooth Classic SPP Telemetry Layer and Z/S/P State Machine"
 labels: ["module-1", "software", "priority-high"]
 milestone: "M1-Hardware Prototype"
-assignees: ["Ibrahim Halil Dogan", "Cem Baygin"]
+assignees: ["Ibrahim Halil Dogan", "Mert Canoglu"]
 ---
 
 ## 📌 Task Description

@@ -10,8 +10,8 @@ This module encapsulates the embedded systems layer responsible for high-precisi
 |---|---|
 | **ESP32-DevKitC** | Dual-core 240 MHz microcontroller with native Bluetooth Classic support |
 | **Incremental Encoders (x2)** | 5000 PPR, differential line driver output ($A, \bar{A}, B, \bar{B}$), left and right knees |
-| **AM26C32 Line Receivers (x2)** | Quad differential line receiver ICs — convert differential signals to single-ended 3.3V logic |
-| **Power Regulation** | Single-cell Li-ion battery with protection circuit and 3.3V/5V LDO regulators |
+| **AM26LV32 Line Receiver (x1)** | 3.3 V quad differential line receiver (SOIC-16 on a DIP adapter); all four receivers used, two per encoder |
+| **Power Chain** | 18650 Li-ion cell → 2 A fuse → TP4056 charger/protection → switch → MT3608 boost (5.0 V); ESP32 on-board regulator supplies 3.3 V; optional 0.5 A PTC on the encoder 5 V line |
 | **Passives** | $120\,\Omega$ differential termination resistors (only needed for cable runs > 1.5 m), 100 nF decoupling capacitors |
 
 ## Wiring Architecture
@@ -25,7 +25,7 @@ Encoders (Differential Output)
     A+/A-, B+/B-
         │
         ▼
-AM26C32 Differential Receiver
+AM26LV32 Differential Receiver
     Single-ended 3.3V TTL output (A, B)
         │
         ▼
@@ -33,8 +33,8 @@ ESP32 GPIO Pins
     Dedicated PCNT hardware counter input channels
 ```
 
-* **Left Encoder:** AM26C32 #1 $\rightarrow$ ESP32 PCNT Unit 0 (GPIO 34, GPIO 35)
-* **Right Encoder:** AM26C32 #2 $\rightarrow$ ESP32 PCNT Unit 1 (GPIO 32, GPIO 33)
+* **Left Encoder:** AM26LV32 receivers 1–2 (pins 3, 5) $\rightarrow$ ESP32 PCNT Unit 0 (GPIO 18, GPIO 19)
+* **Right Encoder:** AM26LV32 receivers 3–4 (pins 11, 13) $\rightarrow$ ESP32 PCNT Unit 1 (GPIO 22, GPIO 23)
 
 ## Angular Resolution Calculation
 
@@ -42,14 +42,21 @@ With 5000 Pulses Per Revolution (PPR) and 4x quadrature edge decoding:
 
 $$\text{Counts Per Revolution} = 5000 \times 4 = 20{,}000\text{ counts/rev}$$
 $$\text{Angular Step} = \frac{360^\circ}{20{,}000} = 0.018^\circ/\text{count}$$
-$$\theta(t) = \text{clamp}\left(\left(N(t) - N_{offset}\right) \times 0.018^\circ,\; 0^\circ,\; 180^\circ\right)$$
+$$\theta(t) = d \cdot \left(N(t) - N_{offset}\right) \times 0.018^\circ \times r$$
+
+* $d = \pm 1$ — counting direction of each encoder (`LEFT_ENCODER_DIRECTION`,
+  `RIGHT_ENCODER_DIRECTION` in `include/config.h`). The two encoders are
+  mounted as mirror images, so one of them normally needs $d = -1$ to make
+  flexion positive.
+* $r$ — knee angle per encoder shaft angle (`KNEE_ANGLE_PER_ENCODER_ANGLE`):
+  $1.0$ for a single-axis hinge brace, $2.0$ for a geared two-joint brace with
+  the encoder on one joint (each count is then $0.036^\circ$ of knee angle).
 
 This level of resolution provides sub-tenth degree precision, exceeding typical clinical requirements.
-The transmitted angle is clamped to the physiologically valid $[0^\circ, 180^\circ]$ range
-(`ANGLE_MIN_DEG` / `ANGLE_MAX_DEG` in `include/telemetry_packet.h`), so hyperextension
-or a mis-zeroed offset reports a saturated bound rather than a negative angle. The raw
-`left_count` / `right_count` fields are **not** clamped, so the host can always recover
-the true unbounded position.
+The transmitted angle is **not** clamped by default, so hyperextension and zero drift
+remain visible when the encoder is used as the reference for the camera. Clamping to
+$[0^\circ, 180^\circ]$ can be switched on with `ANGLE_CLAMP_ENABLE` in `include/config.h`.
+The raw `left_count` / `right_count` fields are never clamped.
 
 ## Firmware Architecture
 
@@ -86,8 +93,8 @@ the true unbounded position.
 | `timestamp_ms` | uint32 | 4 B | Milliseconds since ESP32 boot |
 | `left_count` | int32 | 4 B | Left knee raw quadrature count (unclamped) |
 | `right_count` | int32 | 4 B | Right knee raw quadrature count (unclamped) |
-| `left_angle` | float32 | 4 B | Left knee angle in degrees (clamped 0-180) |
-| `right_angle` | float32 | 4 B | Right knee angle in degrees (clamped 0-180) |
+| `left_angle` | float32 | 4 B | Left knee angle in degrees (unclamped by default) |
+| `right_angle` | float32 | 4 B | Right knee angle in degrees (unclamped by default) |
 | `crc16` | uint16 | 2 B | CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`) over bytes 0-25 |
 
 All multi-byte fields are little-endian. The layout is defined once in

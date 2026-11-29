@@ -5,7 +5,7 @@ Listens to the Bluetooth SPP serial port in a dedicated QThread worker,
 extracts 28-byte binary telemetry frames from the continuous byte stream,
 validates CRC-16/CCITT checksums, and emits verified frames to the UI thread.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
 import struct

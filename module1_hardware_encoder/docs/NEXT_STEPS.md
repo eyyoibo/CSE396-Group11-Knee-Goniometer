@@ -12,7 +12,7 @@ bu plan dosyası ise ekip içi çalışma kolaylığı için Türkçe.
   şekilde tasarlandı ama **gerçek kart üzerinde hiç test edilmedi**.
 - `include/config.h`: Tüm GPIO pin numaraları ve ayarlar burada toplandı.
   Breadboard bağlantısı `docs/WIRING.md` ile **aynı pinleri** kullanıyor
-  (Sol encoder: GPIO 34/35, Sağ encoder: GPIO 32/33). Gerçek bağlantıda pin
+  (Sol encoder: GPIO 18/19, Sağ encoder: GPIO 22/23; tek AM26LV32). Gerçek bağlantıda pin
   değişirse **sadece bu dosyayı** güncellemek yeterli.
 - `src/CMakeLists.txt` ve `sdkconfig.defaults` eklendi: bunlar olmadan
   `pio run` muhtemelen derleme hatası veya Bluetooth'un gerçekten açılmaması
@@ -41,15 +41,19 @@ bu plan dosyası ise ekip içi çalışma kolaylığı için Türkçe.
 4. Encoder'ı elle yavaşça 1 tam tur çevir, loglarda/serial'de
    `pcnt_get_counts()` çıkışının yaklaşık **20000** artması gerekiyor
    (issue_01 kabul kriteri). Uymuyorsa:
-   - **İlk bakılacak yer AM26C32 pin numaraları.** Bu entegrenin pin sırası
+   - **İlk bakılacak yer AM26LV32 pin numaraları.** Bu entegrenin pin sırası
      sezgisel değil: pin 4 ve pin 12 **enable**, pin 5 ise bir **çıkış**tır.
      Doğru tablo [WIRING.md §2](WIRING.md)'de — eski bir çıktı/not
      kullanmayın.
    - A/B kanalları karışmış olabilir -> `include/config.h`'daki pin
      numaralarını kontrol et.
-   - Yön tersse A ve B pinlerini `config.h`'da birbiriyle değiştirmek
-     yeterli, kod tarafında başka bir şey değiştirmeye gerek yok.
-5. Multimetre/osiloskopla AM26C32 çıkışının (pin 3 ve pin 5) 3.3V TTL
+   - Diz bükülünce açı eksiye gidiyorsa `config.h`'daki o tarafın
+     `LEFT_ENCODER_DIRECTION` / `RIGHT_ENCODER_DIRECTION` değerini ters
+     çevir. İki enkoder ayna simetrik takıldığı için birinin ters sayması
+     normaldir; kod tarafında başka bir şey değiştirmeye gerek yok.
+   - Dişli iki eklemli dizlik seçildiyse `KNEE_ANGLE_PER_ENCODER_ANGLE`
+     değerini `2.0f` yap.
+5. Multimetre/osiloskopla AM26LV32 çıkışlarının (pin 3, 5, 11, 13) 3.3V
    seviyesinde olduğunu doğrula, `docs/WIRING.md`'yi gerçek bağlantıya göre
    güncelle (varsa fark).
 

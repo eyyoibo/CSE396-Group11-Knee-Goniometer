@@ -29,6 +29,7 @@ knee-goniometer-pose-estimation/
   - Mert Canoğlu
   - Cem Baygın
   - Cansu Bulut
+  - Mertalp Ovalı
 * **CRITICAL INVARIANT:** Never add yourself, automated agents, or AI tool names as an author, co-author, contributor, or copyright holder anywhere in commits, docstrings, or repository files. All contributions are credited strictly to the human project team.
 
 ---
