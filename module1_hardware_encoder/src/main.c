@@ -7,12 +7,12 @@
  *
  * STATUS (see docs/issues/issue_01..04): this is a draft/skeleton written
  * against the pin map in docs/WIRING.md. The breadboard wiring (encoders ->
- * AM26C32 -> ESP32 GPIO) is assumed to be done exactly as documented there.
+ * AM26LV32 -> ESP32 GPIO) is assumed to be done exactly as documented there.
  * Everything below still needs to be validated on the real bench per the
  * acceptance criteria in the issues - look for "TODO(bench)" comments for
  * the parts that can only be confirmed with real hardware in hand.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 #include <stdio.h>
@@ -50,41 +50,26 @@ static const char *TAG = "GONIOMETER_FW";
 /* ----------------------------------------------------------------
  * Global State
  * ---------------------------------------------------------------- */
-static device_state_t g_device_state = STATE_IDLE;
+/* Shared between the Bluetooth callback task and the FreeRTOS tasks
+ * below, hence volatile. The two zero offsets are always read and written
+ * together under s_offset_lock so a 'Z' can never be seen half-applied. */
+static volatile device_state_t g_device_state = STATE_IDLE;
 static uint32_t g_seq_num = 0;
 static int32_t g_left_offset = 0;
 static int32_t g_right_offset = 0;
+static portMUX_TYPE s_offset_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* PCNT unit handles for the left/right encoders (new pulse_cnt.h driver) */
 static pcnt_unit_handle_t s_pcnt_unit_left = NULL;
 static pcnt_unit_handle_t s_pcnt_unit_right = NULL;
 
-/* The ESP32 classic PCNT hardware register is only 16-bit. We arm watch
- * points at +/-PCNT_HIGH_LIMIT/LOW_LIMIT and, every time the register hits
- * one of them, add that limit into a 32-bit software accumulator from an
- * ISR callback. Final count = accumulator + current raw register value. */
-static volatile int32_t s_left_accum = 0;
-static volatile int32_t s_right_accum = 0;
-
 /* Bluetooth SPP connection state */
-static uint32_t s_spp_handle = 0;
-static bool s_client_connected = false;
-
-/* ----------------------------------------------------------------
- * pcnt_on_reach
- * ----------------------------------------------------------------
- * ISR callback fired when a PCNT unit's counter hits a registered
- * watch point (our configured high/low limits). Accumulates the
- * reached value into the 32-bit software counter passed as user_ctx.
- * ---------------------------------------------------------------- */
-static bool IRAM_ATTR pcnt_on_reach(pcnt_unit_handle_t unit,
-                                     const pcnt_watch_event_data_t *edata,
-                                     void *user_ctx)
-{
-    volatile int32_t *accum = (volatile int32_t *)user_ctx;
-    *accum += edata->watch_point_value;
-    return false; /* no high-priority task to wake from this ISR */
-}
+static volatile uint32_t s_spp_handle = 0;
+static volatile bool s_client_connected = false;
+/* True while the SPP link reports congestion (ESP_SPP_CONG_EVT). Packets
+ * produced meanwhile are skipped; the host detects the gap via seq_num. */
+static volatile bool s_spp_congested = false;
+static volatile uint32_t s_dropped_packets = 0;
 
 /* ----------------------------------------------------------------
  * pcnt_setup_unit
@@ -97,12 +82,18 @@ static bool IRAM_ATTR pcnt_on_reach(pcnt_unit_handle_t unit,
  * - Channel B edge: count up/down depending on level of A (direction)
  * This combination yields 4 counts per physical encoder line pulse.
  * ---------------------------------------------------------------- */
-static void pcnt_setup_unit(pcnt_unit_handle_t *unit_out, int gpio_a, int gpio_b,
-                             volatile int32_t *accum)
+static void pcnt_setup_unit(pcnt_unit_handle_t *unit_out, int gpio_a, int gpio_b)
 {
+    /* accum_count: the 16-bit hardware register overflows at the limits
+     * below; with this flag the driver accumulates every overflow itself
+     * (atomically, inside its ISR), so pcnt_unit_get_count() returns the
+     * full 32-bit position. A manual "accumulator + raw register" read
+     * would race with the overflow ISR and could jump by a whole limit
+     * (e.g. 1000 counts = 18 deg) for one sample. */
     pcnt_unit_config_t unit_config = {
         .high_limit = PCNT_HIGH_LIMIT,
         .low_limit = PCNT_LOW_LIMIT,
+        .flags.accum_count = 1,
     };
     pcnt_unit_handle_t unit = NULL;
     ESP_ERROR_CHECK(pcnt_new_unit(&unit_config, &unit));
@@ -140,13 +131,10 @@ static void pcnt_setup_unit(pcnt_unit_handle_t *unit_out, int gpio_a, int gpio_b
     ESP_ERROR_CHECK(pcnt_channel_set_level_action(chan_b,
         PCNT_CHANNEL_LEVEL_ACTION_KEEP, PCNT_CHANNEL_LEVEL_ACTION_INVERSE));
 
+    /* Watch points at both limits are required for accum_count to see
+     * every overflow/underflow. No user callback is needed. */
     ESP_ERROR_CHECK(pcnt_unit_add_watch_point(unit, PCNT_HIGH_LIMIT));
     ESP_ERROR_CHECK(pcnt_unit_add_watch_point(unit, PCNT_LOW_LIMIT));
-
-    pcnt_event_callbacks_t cbs = {
-        .on_reach = pcnt_on_reach,
-    };
-    ESP_ERROR_CHECK(pcnt_unit_register_event_callbacks(unit, &cbs, (void *)accum));
 
     ESP_ERROR_CHECK(pcnt_unit_enable(unit));
     ESP_ERROR_CHECK(pcnt_unit_clear_count(unit));
@@ -168,24 +156,50 @@ static void pcnt_setup_unit(pcnt_unit_handle_t *unit_out, int gpio_a, int gpio_b
 static void pcnt_init_encoders(void)
 {
     ESP_LOGI(TAG, "Initializing PCNT hardware counters for dual encoders...");
-    pcnt_setup_unit(&s_pcnt_unit_left, GPIO_LEFT_ENCODER_A, GPIO_LEFT_ENCODER_B, &s_left_accum);
-    pcnt_setup_unit(&s_pcnt_unit_right, GPIO_RIGHT_ENCODER_A, GPIO_RIGHT_ENCODER_B, &s_right_accum);
+    pcnt_setup_unit(&s_pcnt_unit_left, GPIO_LEFT_ENCODER_A, GPIO_LEFT_ENCODER_B);
+    pcnt_setup_unit(&s_pcnt_unit_right, GPIO_RIGHT_ENCODER_A, GPIO_RIGHT_ENCODER_B);
 }
 
 /* ----------------------------------------------------------------
  * pcnt_get_counts
  * ----------------------------------------------------------------
- * Atomically-enough retrieves the cumulative 32-bit count for each
- * encoder (16-bit hardware register + software overflow accumulator).
+ * Retrieves the cumulative 32-bit count of each encoder. With
+ * accum_count enabled the driver already includes every overflow.
  * ---------------------------------------------------------------- */
 static void pcnt_get_counts(int32_t *left, int32_t *right)
 {
-    int raw_left = 0;
-    int raw_right = 0;
-    pcnt_unit_get_count(s_pcnt_unit_left, &raw_left);
-    pcnt_unit_get_count(s_pcnt_unit_right, &raw_right);
-    *left = s_left_accum + raw_left;
-    *right = s_right_accum + raw_right;
+    int count_left = 0;
+    int count_right = 0;
+    pcnt_unit_get_count(s_pcnt_unit_left, &count_left);
+    pcnt_unit_get_count(s_pcnt_unit_right, &count_right);
+    *left = (int32_t)count_left;
+    *right = (int32_t)count_right;
+}
+
+/* ----------------------------------------------------------------
+ * counts_to_angles
+ * ----------------------------------------------------------------
+ * Applies the zero offsets, mounting direction and brace ratio from
+ * config.h to a pair of raw counts.
+ * ---------------------------------------------------------------- */
+static void counts_to_angles(int32_t left_count, int32_t right_count,
+                             float *left_angle, float *right_angle)
+{
+    int32_t left_offset;
+    int32_t right_offset;
+    taskENTER_CRITICAL(&s_offset_lock);
+    left_offset = g_left_offset;
+    right_offset = g_right_offset;
+    taskEXIT_CRITICAL(&s_offset_lock);
+
+    *left_angle = calculate_angle_from_counts(left_count, left_offset,
+                                              LEFT_ENCODER_DIRECTION,
+                                              KNEE_ANGLE_PER_ENCODER_ANGLE,
+                                              ANGLE_CLAMP_ENABLE != 0);
+    *right_angle = calculate_angle_from_counts(right_count, right_offset,
+                                               RIGHT_ENCODER_DIRECTION,
+                                               KNEE_ANGLE_PER_ENCODER_ANGLE,
+                                               ANGLE_CLAMP_ENABLE != 0);
 }
 
 /* NOTE: CRC-16, angle conversion and packet building used to be defined
@@ -199,7 +213,7 @@ static void pcnt_get_counts(int32_t *left, int32_t *right)
  * Bit-bangs a synthetic quadrature signal on two SPARE GPIOs
  * (GPIO_SELFTEST_A / GPIO_SELFTEST_B, see config.h) that you jumper
  * directly into one encoder's input pins INSTEAD of the real
- * AM26C32 output, while the real encoder wiring is unplugged/being
+ * AM26LV32 output, while the real encoder wiring is unplugged/being
  * soldered. This proves PCNT + angle calc + serial/Bluetooth output
  * all work correctly, with nothing more than 2 jumper wires -
  * see docs/BREADBOARD_ASSEMBLY.md section 2 for the exact wiring.
@@ -235,14 +249,24 @@ static void self_test_signal_task(void *arg)
  * send_telemetry_packet
  * ----------------------------------------------------------------
  * Writes a packet over the active SPP connection, if any client
- * is currently connected.
+ * is currently connected. While the link is congested the packet is
+ * dropped instead of queued: stale angles are useless for live
+ * comparison, and the host sees the gap through seq_num.
  * ---------------------------------------------------------------- */
 static void send_telemetry_packet(const telemetry_packet_t *pkt)
 {
     if (!s_client_connected) {
         return;
     }
-    esp_spp_write(s_spp_handle, PACKET_SIZE, (uint8_t *)pkt);
+    if (s_spp_congested) {
+        s_dropped_packets++;
+        return;
+    }
+    esp_err_t err = esp_spp_write(s_spp_handle, PACKET_SIZE, (uint8_t *)pkt);
+    if (err != ESP_OK) {
+        s_dropped_packets++;
+        ESP_LOGW(TAG, "esp_spp_write failed: %s", esp_err_to_name(err));
+    }
 }
 
 /* ----------------------------------------------------------------
@@ -255,7 +279,15 @@ static void handle_command(uint8_t cmd)
     switch (cmd) {
         case CMD_ZERO:
             ESP_LOGI(TAG, "Command [Z]: Calibrating current positions as zero offset");
-            pcnt_get_counts(&g_left_offset, &g_right_offset);
+            {
+                int32_t left = 0;
+                int32_t right = 0;
+                pcnt_get_counts(&left, &right);
+                taskENTER_CRITICAL(&s_offset_lock);
+                g_left_offset = left;
+                g_right_offset = right;
+                taskEXIT_CRITICAL(&s_offset_lock);
+            }
             break;
         case CMD_START:
             ESP_LOGI(TAG, "Command [S]: Starting 50 Hz telemetry stream");
@@ -288,13 +320,24 @@ static void spp_event_handler(esp_spp_cb_event_t event, esp_spp_cb_param_t *para
         case ESP_SPP_SRV_OPEN_EVT:
             ESP_LOGI(TAG, "Client connected (handle=%" PRIu32 ")", (uint32_t)param->srv_open.handle);
             s_spp_handle = param->srv_open.handle;
+            s_spp_congested = false;
             s_client_connected = true;
             g_device_state = STATE_IDLE;
             break;
         case ESP_SPP_CLOSE_EVT:
             ESP_LOGI(TAG, "Client disconnected");
             s_client_connected = false;
+            s_spp_congested = false;
             g_device_state = STATE_IDLE;
+            break;
+        case ESP_SPP_CONG_EVT:
+            s_spp_congested = param->cong.cong;
+            if (param->cong.cong) {
+                ESP_LOGW(TAG, "SPP link congested, dropping packets until it clears");
+            }
+            break;
+        case ESP_SPP_WRITE_EVT:
+            s_spp_congested = param->write.cong;
             break;
         case ESP_SPP_DATA_IND_EVT:
             for (int i = 0; i < param->data_ind.len; i++) {
@@ -321,11 +364,27 @@ static void bluetooth_spp_init(void)
 {
     ESP_LOGI(TAG, "Initializing Bluetooth Classic SPP...");
 
-    ESP_ERROR_CHECK(nvs_flash_init());
+    /* Bluetooth stores pairing data in NVS. A fresh board or an NVS
+     * partition written by an older IDF version reports one of these two
+     * errors; erasing and retrying is the standard ESP-IDF pattern. */
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        nvs_err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(nvs_err);
+
+    /* BLE is not used; give its memory back before starting the controller. */
+    ESP_ERROR_CHECK(esp_bt_controller_mem_release(ESP_BT_MODE_BLE));
 
     esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_bt_controller_init(&bt_cfg));
     ESP_ERROR_CHECK(esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT));
+
+#if BT_LIMIT_TX_POWER
+    /* ~0 dBm is plenty for a 2-3 m link and lowers current spikes. */
+    ESP_ERROR_CHECK(esp_bredr_tx_power_set(ESP_PWR_LVL_N0, ESP_PWR_LVL_N0));
+#endif
 
     ESP_ERROR_CHECK(esp_bluedroid_init());
     ESP_ERROR_CHECK(esp_bluedroid_enable());
@@ -334,7 +393,13 @@ static void bluetooth_spp_init(void)
     ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
 
     ESP_ERROR_CHECK(esp_spp_register_callback(spp_event_handler));
-    ESP_ERROR_CHECK(esp_spp_init(ESP_SPP_MODE_CB));
+    /* esp_spp_init() is deprecated in ESP-IDF 5.x */
+    esp_spp_cfg_t spp_cfg = {
+        .mode = ESP_SPP_MODE_CB,
+        .enable_l2cap_ertm = true,
+        .tx_buffer_size = 0, /* only used in VFS mode */
+    };
+    ESP_ERROR_CHECK(esp_spp_enhanced_init(&spp_cfg));
 }
 
 /* ----------------------------------------------------------------
@@ -362,8 +427,9 @@ static void telemetry_task(void *arg)
         int32_t right_count = 0;
         pcnt_get_counts(&left_count, &right_count);
 
-        float left_angle = calculate_angle_from_counts(left_count, g_left_offset);
-        float right_angle = calculate_angle_from_counts(right_count, g_right_offset);
+        float left_angle = 0.0f;
+        float right_angle = 0.0f;
+        counts_to_angles(left_count, right_count, &left_angle, &right_angle);
         uint32_t timestamp_ms = (uint32_t)(esp_timer_get_time() / 1000);
 
         telemetry_packet_t pkt;
@@ -396,11 +462,14 @@ static void debug_print_task(void *arg)
         int32_t right_count = 0;
         pcnt_get_counts(&left_count, &right_count);
 
-        float left_angle = calculate_angle_from_counts(left_count, g_left_offset);
-        float right_angle = calculate_angle_from_counts(right_count, g_right_offset);
+        float left_angle = 0.0f;
+        float right_angle = 0.0f;
+        counts_to_angles(left_count, right_count, &left_angle, &right_angle);
 
-        ESP_LOGI(TAG, "LEFT  count=%6ld angle=%6.2f deg | RIGHT count=%6ld angle=%6.2f deg",
-                 (long)left_count, left_angle, (long)right_count, right_angle);
+        ESP_LOGI(TAG, "LEFT  count=%6ld angle=%7.2f deg | RIGHT count=%6ld angle=%7.2f deg"
+                      " | dropped=%" PRIu32,
+                 (long)left_count, left_angle, (long)right_count, right_angle,
+                 (uint32_t)s_dropped_packets);
     }
 }
 

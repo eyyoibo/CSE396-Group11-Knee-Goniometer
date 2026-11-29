@@ -5,7 +5,7 @@ Manages monocular RGB video capture via OpenCV VideoCapture,
 acquiring 1080p @ 30 FPS video frames in the sagittal plane
 with microsecond monotonic timestamps.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
 import time
