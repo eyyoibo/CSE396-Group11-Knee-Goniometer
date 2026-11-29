@@ -5,7 +5,7 @@ Calculates knee flexion-extension angles from 2D joint coordinates
 using vector dot products, applies digital Butterworth low-pass filtering,
 and performs linear temporal interpolation onto hardware timestamps.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 from typing import Tuple

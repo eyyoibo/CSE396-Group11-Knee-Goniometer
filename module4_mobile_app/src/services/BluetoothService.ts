@@ -11,7 +11,7 @@
  * Requires the native module, i.e. a development build (npx expo run:android).
  * In Expo Go the library loads but isBluetoothSupported() returns false.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import { NativeModules } from 'react-native';

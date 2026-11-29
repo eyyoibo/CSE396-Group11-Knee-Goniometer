@@ -2,7 +2,7 @@
 title: "[M2] Synchronized Multi-Column CSV Data Logging Subsystem"
 labels: ["module-2", "software", "priority-medium"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Cansu Bulut", "Ibrahim Halil Dogan"]
 ---
 
 ## 📌 Task Description

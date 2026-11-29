@@ -65,7 +65,7 @@ Create a project board titled **"Knee Goniometer & Pose Estimation — Engineeri
 
 ## 4. Sprint Cadence (2-Week Iterations)
 
-* **Team Members:** İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut, Mertalp Ovalı
+* **Team Members:** İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut
 * **Sprint Planning:** Alternate Mondays (30 minutes). Select issues from Backlog into To Do.
 * **Review & Retrospective:** Alternate Fridays (30 minutes). Demo progress and verify closed issues.
-* **Target Velocity:** ~20-25 story points per sprint across the 5 engineers.
+* **Target Velocity:** ~20-25 story points per sprint across the 4 engineers.

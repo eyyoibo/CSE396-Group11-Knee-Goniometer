@@ -5,7 +5,7 @@
  * Defines the packed 28-byte binary telemetry frame, command codes,
  * and hardware encoder resolution conversion parameters.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 #ifndef TELEMETRY_PACKET_H
@@ -35,8 +35,7 @@ extern "C" {
 /** Exact packet payload size */
 #define PACKET_SIZE             28
 
-/** Physiological knee flexion range, used only when ANGLE_CLAMP_ENABLE
- *  is set in config.h (issue_04: "configurable clamping"). */
+/** Physiologically valid knee flexion range (issue_04 acceptance criteria) */
 #define ANGLE_MIN_DEG            0.0f
 #define ANGLE_MAX_DEG            180.0f
 

@@ -2,7 +2,7 @@
 title: "[M3] Vector Angle Calculation and Butterworth Low-Pass Filter"
 labels: ["module-3", "software", "priority-high"]
 milestone: "M3-Camera Pipeline"
-assignees: ["Cansu Bulut", "Cem Baygin"]
+assignees: ["Mert Canoglu", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description

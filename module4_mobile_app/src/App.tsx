@@ -2,7 +2,7 @@
  * @file App.tsx
  * @brief Mobile Application Entry Point - Dual-Encoder Knee Goniometer
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import React, { useState } from 'react';

@@ -2,7 +2,7 @@
 title: "[Shared] Synthetic Telemetry Data Generator for Hardware-Free Testing"
 labels: ["testing", "software", "priority-high"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cansu Bulut", "Ibrahim Halil Dogan"]
+assignees: ["Cansu Bulut", "Mert Canoglu"]
 ---
 
 ## 📌 Task Description

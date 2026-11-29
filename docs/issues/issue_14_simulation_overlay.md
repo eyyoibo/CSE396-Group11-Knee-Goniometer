@@ -2,7 +2,7 @@
 title: "[M3] 2D Skeletal Simulation Overlay and Live Telemetry Heads-Up Display"
 labels: ["module-3", "software", "priority-medium"]
 milestone: "M3-Camera Pipeline"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Cem Baygin", "Mert Canoglu"]
 ---
 
 ## 📌 Task Description

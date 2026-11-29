@@ -2,7 +2,7 @@
 title: "[M2] PyQt6 Desktop Dashboard Architecture and Layout Skeleton"
 labels: ["module-2", "software", "priority-high"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Cem Baygin", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description

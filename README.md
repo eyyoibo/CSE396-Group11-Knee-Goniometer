@@ -23,26 +23,12 @@ This repository hosts a multi-modal biomechanical joint kinematics measurement p
 
 ## 👥 Project Team (Group 11)
 
-Advisor: Prof. Dr. Erkan Zergeroğlu
-
 | Name | Role / Assigned Focus |
 |:---|:---|
-| **İbrahim Halil Doğan** | Sensor Hardware & Power Interface, Embedded Firmware (ESP32 PCNT, Bluetooth SPP), Integration, CI/CD & Testing, Mobile App |
-| **Mert Canoğlu** | Sensor Hardware & Power Interface (encoders, AM26LV32 receiver, battery & power chain), Embedded Firmware & Kinematic Transform |
-| **Cem Baygın** | Optical Kinematics & Vector Processing, Desktop GUI Dashboard & Real-Time Plotter (PyQt6), Mobile App |
-| **Cansu Bulut** | Computer Vision Landmark Detection (MediaPipe), Optical Kinematics & Vector Processing, Integration, CI/CD & Testing |
-| **Mertalp Ovalı** | Computer Vision Landmark Detection (MediaPipe), Desktop GUI Dashboard & Real-Time Plotter (PyQt6) |
-
-Assignments follow the six modules of the submitted project proposal. Their
-mapping onto the folders of this repository:
-
-| Repository folder | Proposal module(s) | Owners |
-|:---|:---|:---|
-| `module1_hardware_encoder/` | 1. Sensor Hardware & Power Interface · 2. Embedded Firmware & Kinematic Transform | İbrahim Halil Doğan, Mert Canoğlu |
-| `module2_interface_rmse/` | 5. GUI Dashboard & Real-Time Plotter | Cem Baygın, Mertalp Ovalı |
-| `module3_mediapipe_simulation/` | 3. Computer Vision Landmark Detection · 4. Optical Kinematics & Vector Processing | Mertalp Ovalı, Cansu Bulut, Cem Baygın |
-| `shared/`, `tests/`, CI | 6. Integration, CI/CD & Testing | İbrahim Halil Doğan, Cansu Bulut |
-| `module4_mobile_app/` | Extension beyond the proposal | İbrahim Halil Doğan, Cem Baygın |
+| **İbrahim Halil Doğan** | Embedded Firmware (ESP32 PCNT), Bluetooth SPP Protocol, Mobile Architecture |
+| **Mert Canoğlu** | Computer Vision Pipeline (MediaPipe Pose), Vector Kinematics & Filtering |
+| **Cem Baygın** | Benchtop Rig Calibration, Desktop GUI Architecture (PyQt6) & Statistics |
+| **Cansu Bulut** | Real-Time Discrepancy Analytics (RMSE/MAE/Bland-Altman), Automated Testing & CI |
 
 ---
 
@@ -59,7 +45,7 @@ mapping onto the folders of this repository:
 ```mermaid
 flowchart TD
     subgraph M1["MODULE 1: Hardware & Encoder Signal Processing"]
-        E1["Left Knee Encoder (5000 PPR)"] -->|Diff Signal| DR["Differential Line Receiver (AM26LV32)"]
+        E1["Left Knee Encoder (5000 PPR)"] -->|Diff Signal| DR["Differential Line Receiver (AM26C32)"]
         E2["Right Knee Encoder (5000 PPR)"] -->|Diff Signal| DR
         DR -->|3.3V Logic| ESP["ESP32 Microcontroller (PCNT 4x Hardware Counter)"]
         ESP -->|Angle Math & Framing| BT["Bluetooth Classic SPP Stream (50 Hz)"]
@@ -106,7 +92,7 @@ CSE396-Group11-Knee-Goniometer/
 │   ├── include/               # config.h (pin map), telemetry_packet.h, packet_core.h
 │   ├── src/                   # main.c (PCNT/SPP/FreeRTOS), packet_core.c, CMakeLists.txt
 │   └── docs/
-│       ├── WIRING.md          # AM26LV32 pinout & ESP32 GPIO assignments
+│       ├── WIRING.md          # AM26C32 pinout & ESP32 GPIO assignments
 │       ├── BREADBOARD_ASSEMBLY.md # Step-by-step breadboard build order
 │       └── NEXT_STEPS.md      # Bench bring-up checklist & git workflow
 │
@@ -271,4 +257,4 @@ cd module4_mobile_app && npm install && npx expo start
 
 ## 📄 License
 This project is open-source software licensed under the [MIT License](LICENSE).
-Copyright (c) 2024-2026 İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut, Mertalp Ovalı.
+Copyright (c) 2024-2026 İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut.

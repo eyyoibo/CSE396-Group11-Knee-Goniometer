@@ -2,7 +2,7 @@
 title: "[M2] Real-Time Multi-Curve Visualization with PyQtGraph"
 labels: ["module-2", "software", "priority-medium"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Mert Canoglu", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description

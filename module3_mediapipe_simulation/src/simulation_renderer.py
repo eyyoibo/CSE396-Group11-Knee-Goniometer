@@ -4,7 +4,7 @@ Simulation Renderer Module — 2D Kinematic Skeleton & HUD Overlay
 Renders real-time 2D schematic bone segments, joint highlights,
 angular flexion arcs, and transparent HUD panels onto video frames.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 from typing import Dict, Tuple

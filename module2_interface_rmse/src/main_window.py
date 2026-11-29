@@ -5,7 +5,7 @@ PyQt6-based main application window for real-time knee goniometer telemetry
 acquisition, live angular waveform plotting, sliding-window discrepancy analytics,
 and synchronized session recording.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 import sys

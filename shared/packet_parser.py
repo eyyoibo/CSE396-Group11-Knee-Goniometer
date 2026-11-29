@@ -9,10 +9,9 @@ Frame Specification:
     RightCount(4B) + LeftAngle(4B) + RightAngle(4B) + CRC16(2B)
     = 28 Bytes Total
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
-import math
 import struct
 from dataclasses import dataclass
 from typing import Optional
@@ -20,10 +19,6 @@ from typing import Optional
 PACKET_HEADER = bytes([0xAA, 0x55])
 PACKET_SIZE = 28
 STRUCT_FORMAT = "<2sIIiiffH"
-
-# Angles beyond one full revolution cannot come from a knee; anything larger
-# indicates a corrupted frame that slipped past the CRC or a firmware bug.
-ANGLE_SANITY_LIMIT_DEG = 360.0
 
 
 @dataclass
@@ -100,19 +95,8 @@ class PacketParser:
         return crc
 
     def validate_packet(self, raw_data: bytes) -> bool:
-        """
-        Returns True if raw data satisfies packet formatting and sanity bounds.
-
-        The firmware no longer clamps angles to [0, 180] by default
-        (ANGLE_CLAMP_ENABLE in module1_hardware_encoder/include/config.h),
-        so small negative angles from hyperextension or zero drift are
-        valid data. Only non-finite values or angles beyond one full encoder
-        revolution (physically impossible for a knee) are rejected.
-        """
+        """Returns True if raw data satisfies packet formatting and bounds."""
         pkt = self.parse(raw_data)
         if pkt is None:
             return False
-        return all(
-            math.isfinite(angle) and abs(angle) <= ANGLE_SANITY_LIMIT_DEG
-            for angle in (pkt.left_angle, pkt.right_angle)
-        )
+        return 0.0 <= pkt.left_angle <= 180.0 and 0.0 <= pkt.right_angle <= 180.0

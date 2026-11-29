@@ -4,7 +4,7 @@
  *
  * See packet_core.h for why this file must stay free of ESP-IDF includes.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 #include "packet_core.h"
@@ -25,17 +25,13 @@ uint16_t compute_crc16(const uint8_t *data, uint16_t length)
     return crc;
 }
 
-float calculate_angle_from_counts(int32_t counts, int32_t offset, int32_t direction,
-                                  float knee_per_encoder, bool clamp)
+float calculate_angle_from_counts(int32_t counts, int32_t offset)
 {
-    float angle = (float)(direction * (counts - offset)) * (float)DEG_PER_COUNT
-                  * knee_per_encoder;
-    if (clamp) {
-        if (angle < ANGLE_MIN_DEG) {
-            angle = ANGLE_MIN_DEG;
-        } else if (angle > ANGLE_MAX_DEG) {
-            angle = ANGLE_MAX_DEG;
-        }
+    float angle = (float)(counts - offset) * (float)DEG_PER_COUNT;
+    if (angle < ANGLE_MIN_DEG) {
+        angle = ANGLE_MIN_DEG;
+    } else if (angle > ANGLE_MAX_DEG) {
+        angle = ANGLE_MAX_DEG;
     }
     return angle;
 }
