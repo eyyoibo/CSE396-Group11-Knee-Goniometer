@@ -2,26 +2,60 @@
   "name": "knee-goniometer-mobile",
   "version": "1.0.0",
   "description": "Dual-Encoder Wireless Knee Goniometer Mobile Monitoring and Control Companion App",
-  "main": "index.js",
+  "main": "index.ts",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web",
-    "lint": "eslint src/ --ext .ts,.tsx"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src index.ts",
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "verify": "npm run typecheck && npm run lint && npm test"
   },
   "dependencies": {
-    "expo": "~51.0.0",
-    "expo-status-bar": "~1.12.1",
-    "react": "18.2.0",
-    "react-native": "0.74.1",
-    "react-native-svg": "15.2.0",
-    "react-native-bluetooth-classic": "^1.60.0-rc.32"
+    "expo": "~58.1.0",
+    "expo-constants": "~58.0.16",
+    "expo-file-system": "~58.0.15",
+    "expo-sharing": "~58.0.24",
+    "expo-splash-screen": "~58.0.15",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-bluetooth-classic": "1.73.0-rc.17",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.20.0",
-    "@types/react": "~18.2.45",
-    "typescript": "~5.3.3"
+    "@testing-library/react-native": "^14.1.0",
+    "@types/jest": "30.0.0",
+    "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
+    "jest": "~30.5.2",
+    "jest-expo": "~58.0.16",
+    "typescript": "~6.0.3"
   },
-  "private": true
+  "private": true,
+  "jest": {
+    "preset": "jest-expo",
+    "collectCoverageFrom": [
+      "src/**/*.{ts,tsx}",
+      "!src/**/__tests__/**",
+      "!src/testing/**"
+    ],
+    "coverageReporters": [
+      "text",
+      "text-summary",
+      "html"
+    ],
+    "coverageThreshold": {
+      "global": {
+        "statements": 85,
+        "branches": 75,
+        "functions": 80,
+        "lines": 85
+      }
+    }
+  }
 }

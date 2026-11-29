@@ -1,69 +1,100 @@
 /**
  * @file App.tsx
- * @brief Mobile Application Entry Point — Dual-Encoder Knee Goniometer
+ * @brief Mobile Application Entry Point - Dual-Encoder Knee Goniometer
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, SafeAreaView } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
+import { ConnectionState } from './data/DataSource';
+import { ConnectionScreen } from './screens/ConnectionScreen';
+import { ControlScreen } from './screens/ControlScreen';
+import { DashboardScreen } from './screens/DashboardScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
+
+const STATE_LABELS: Record<ConnectionState, string> = {
+  DISCONNECTED: 'Disconnected',
+  SCANNING: 'Scanning',
+  CONNECTING: 'Connecting',
+  CONNECTED: 'Connected',
+  RECONNECTING: 'Reconnecting',
+};
+
+type Tab = 'connect' | 'dashboard' | 'control' | 'history' | 'settings';
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'connect', label: 'Connect' },
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'control', label: 'Control' },
+  { key: 'history', label: 'History' },
+  { key: 'settings', label: 'Settings' },
+];
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'control' | 'history'>('dashboard');
-  const [isConnected, setIsConnected] = useState<boolean>(false);
+  return (
+    <SafeAreaProvider>
+      <TelemetryProvider>
+        <AppShell />
+      </TelemetryProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function AppShell() {
+  const [activeTab, setActiveTab] = useState<Tab>('connect');
+  const { client, connectionState } = useTelemetry();
+
+  const badgeStyle = connectionState === 'CONNECTED'
+    ? styles.connected
+    : connectionState === 'DISCONNECTED'
+      ? styles.disconnected
+      : styles.pending;
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="light" />
 
-      {/* Header Bar */}
+      {/* Header and connection status */}
       <View style={styles.header}>
         <Text style={styles.title}>Knee Goniometer</Text>
-        <View style={[styles.statusBadge, isConnected ? styles.connected : styles.disconnected]}>
-          <Text style={styles.statusText}>{isConnected ? 'CONNECTED' : 'DISCONNECTED'}</Text>
+        <View style={styles.headerRight}>
+          {client.sourceKind === 'mock' && (
+            <Text style={styles.simulationTag}>SIMULATION</Text>
+          )}
+          <View style={[styles.statusBadge, badgeStyle]}>
+            <Text style={styles.statusText}>{STATE_LABELS[connectionState]}</Text>
+          </View>
         </View>
       </View>
 
-      {/* Main Content Area */}
+      {/* Screen content */}
       <View style={styles.content}>
-        {activeTab === 'dashboard' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[DashboardScreen: Live Angular Gauge & Telemetry Curves]</Text>
-          </View>
-        )}
-        {activeTab === 'control' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[ControlScreen: Z/S/P Calibration & Recording Dispatcher]</Text>
-          </View>
-        )}
-        {activeTab === 'history' && (
-          <View style={styles.placeholderContainer}>
-            <Text style={styles.placeholderText}>[HistoryScreen: Cached Session Records & CSV Export]</Text>
-          </View>
-        )}
+        {activeTab === 'connect' && <ConnectionScreen />}
+        {activeTab === 'dashboard' && <DashboardScreen />}
+        {activeTab === 'control' && <ControlScreen />}
+        {activeTab === 'history' && <HistoryScreen />}
+        {activeTab === 'settings' && <SettingsScreen />}
       </View>
 
-      {/* Bottom Navigation Bar */}
+      {/* Bottom tab bar */}
       <View style={styles.tabBar}>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'dashboard' && styles.activeTab]}
-          onPress={() => setActiveTab('dashboard')}
-        >
-          <Text style={styles.tabText}>Dashboard</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'control' && styles.activeTab]}
-          onPress={() => setActiveTab('control')}
-        >
-          <Text style={styles.tabText}>Control</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tabButton, activeTab === 'history' && styles.activeTab]}
-          onPress={() => setActiveTab('history')}
-        >
-          <Text style={styles.tabText}>History</Text>
-        </TouchableOpacity>
+        {TABS.map((tab) => (
+          <TouchableOpacity
+            key={tab.key}
+            style={[styles.tabButton, activeTab === tab.key && styles.activeTab]}
+            onPress={() => setActiveTab(tab.key)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === tab.key }}
+          >
+            <Text style={styles.tabText} numberOfLines={1} adjustsFontSizeToFit>{tab.label}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
     </SafeAreaView>
   );
@@ -99,24 +130,28 @@ const styles = StyleSheet.create({
   disconnected: {
     backgroundColor: '#C62828',
   },
+  pending: {
+    backgroundColor: '#F57C00',
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  simulationTag: {
+    color: '#FFB74D',
+    fontSize: 10,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+    marginRight: 8,
+  },
   statusText: {
     color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
   },
   content: {
     flex: 1,
     padding: 16,
-  },
-  placeholderContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  placeholderText: {
-    color: '#888888',
-    textAlign: 'center',
-    fontSize: 14,
   },
   tabBar: {
     flexDirection: 'row',
@@ -136,6 +171,7 @@ const styles = StyleSheet.create({
   },
   tabText: {
     color: '#E0E0E0',
-    fontSize: 13,
+    fontSize: 12,
+    paddingHorizontal: 2,
   },
 });
