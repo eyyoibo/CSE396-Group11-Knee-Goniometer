@@ -62,14 +62,19 @@ $$\text{MAE} = \frac{1}{N}\sum_{i=1}^{N} |\theta_{camera}(t_i) - \theta_{encoder
 ## Installation & Launch
 
 ```bash
-pip install -r requirements.txt
+pip install -r module2_interface_rmse/requirements.txt
 python -m module2_interface_rmse.src.main_window
 ```
 
+> The launch command is a scaffold entry point — the PyQt6 window is not
+> assembled yet (see the checklist below).
+
 ## TODO Checklist
 
-- [ ] Complete PyQt6 dark-theme UI layout in `main_window.py`
-- [ ] Connect `QThread` signal `new_packet_received` to PyQtGraph curves
-- [ ] Implement circular buffer for 5-second sliding window in `analysis_engine.py`
-- [ ] Implement Matplotlib Bland-Altman plot export in `analysis_engine.py`
-- [ ] Implement robust CSV file flushing in `csv_logger.py`
+- [x] Implement sliding-window RMSE / MAE in `analysis_engine.py`
+- [x] Implement Bland-Altman bias / SD / limits of agreement in `analysis_engine.py`
+- [x] Implement buffered CSV writing and session lifecycle in `csv_logger.py`
+- [ ] Exclude occluded / `NaN` camera samples from the sliding RMSE and MAE windows — `compute_bland_altman()` already masks them, but `compute_sliding_rmse()` and `compute_sliding_mae()` do not, so a single `NaN` currently poisons the whole window (#13)
+- [ ] Complete PyQt6 dark-theme UI layout in `main_window.py` (#10)
+- [ ] Connect `QThread` signal `new_packet_received` to PyQtGraph curves (#11, #12)
+- [ ] Implement Matplotlib Bland-Altman plot export in `analysis_engine.py` (#14)

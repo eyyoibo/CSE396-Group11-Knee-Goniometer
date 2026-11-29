@@ -103,20 +103,21 @@ class SyntheticDataGenerator:
         """
         Pack telemetry values into 28-byte binary packet matching firmware format.
 
-        Structure:
+        Structure (must match telemetry_packet.h and packet_parser.py exactly):
             [0:2]   Header (0xAA 0x55)
-            [2:4]   uint16 sequence number
-            [4:8]   uint32 timestamp (ms)
-            [8:12]  int32 left encoder count
-            [12:16] int32 right encoder count
-            [16:20] float32 left angle (deg)
-            [20:24] float32 right angle (deg)
-            [24:26] uint16 reserved / status flags
-            [26:28] uint16 CRC-16-CCITT
+            [2:6]   uint32 sequence number
+            [6:10]  uint32 timestamp (ms)
+            [10:14] int32 left encoder count
+            [14:18] int32 right encoder count
+            [18:22] float32 left angle (deg)
+            [22:26] float32 right angle (deg)
+            [26:28] uint16 CRC-16/CCITT-FALSE over bytes [0:26]
 
         TODO:
-            - Pack fields into binary buffer using struct.pack('<2sHIiiffHH')
-            - Compute CRC16 checksum over bytes [0:26]
+            - Pack fields into binary buffer using struct.pack('<2sIIiiffH'),
+              the same format string as shared/packet_parser.py
+            - Compute CRC16 checksum over bytes [0:26] by reusing
+              PacketParser.compute_crc16() rather than reimplementing it
             - Return complete 28-byte frame
         """
         raise NotImplementedError("SyntheticDataGenerator.build_packet() is a scaffold.")
