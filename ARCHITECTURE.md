@@ -31,7 +31,7 @@ The system captures knee flexion-extension kinematics using two independent moda
 ```mermaid
 sequenceDiagram
     participant Enc as Rotary Encoders (Left/Right)
-    participant Diff as AM26C32 Line Receiver
+    participant Diff as AM26LV32 Line Receiver
     participant ESP as ESP32 PCNT & CPU
     participant Host as Desktop GUI (M2) / Mobile (M4)
 
@@ -43,8 +43,8 @@ sequenceDiagram
     Host->>ESP: Remote Commands ('Z' Zero, 'S' Start, 'P' Pause)
 ```
 
-1. **Sensors:** Two optical/magnetic incremental rotary encoders (5000 PPR) are coupled to polycentric knee braces on the lateral sides of the knee joints.
-2. **Noise Immunity:** The differential outputs ($A, \bar{A}, B, \bar{B}$) pass through an AM26C32 differential line receiver with $120\,\Omega$ termination resistors to reject common-mode electromagnetic noise.
+1. **Sensors:** Two incremental rotary encoders (5000 PPR), one per knee, are mounted at the hinge of a knee brace on the lateral side of each knee joint (single-axis hinge or geared two-joint brace; to be decided).
+2. **Noise Immunity:** The differential outputs ($A, \bar{A}, B, \bar{B}$) pass through a single AM26LV32 3.3 V differential line receiver (one receiver per channel, four in total) to reject common-mode electromagnetic noise; $120\,\Omega$ termination is only needed for cables longer than about 1.5 m.
 3. **Hardware Pulse Counting:** An ESP32 microcontroller uses its dedicated hardware Pulse Counter (PCNT) peripheral in 4x edge-counting mode. This achieves $5000 \times 4 = 20{,}000$ counts per revolution ($\approx 0.018^\circ$ step resolution) without CPU cycle overhead.
 4. **Firmware State Machine:** Operates on FreeRTOS with a 20 ms ($50\text{ Hz}$) hardware timer task. It reads the cumulative pulse counter, converts counts to calibrated angles, computes CRC-16, and transmits the binary payload.
 
