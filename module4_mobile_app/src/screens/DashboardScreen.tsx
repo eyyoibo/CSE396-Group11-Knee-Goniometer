@@ -6,7 +6,7 @@
  * values seen during the session and the stream health (Hz, packet loss).
  * Data comes from TelemetryContext.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import React from 'react';

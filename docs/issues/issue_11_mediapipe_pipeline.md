@@ -2,7 +2,7 @@
 title: "[M3] OpenCV 1080p Video Stream and MediaPipe Pose Extraction"
 labels: ["module-3", "software", "priority-high"]
 milestone: "M3-Camera Pipeline"
-assignees: ["Mert Canoglu", "Cansu Bulut"]
+assignees: ["Mertalp Ovali", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description

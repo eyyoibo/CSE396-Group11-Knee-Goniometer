@@ -2,7 +2,7 @@
 title: "[M2] Bland-Altman Method Comparison and 95% Limits of Agreement"
 labels: ["module-2", "software", "priority-medium"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Cansu Bulut"]
+assignees: ["Cansu Bulut", "Ibrahim Halil Dogan"]
 ---
 
 ## 📌 Task Description

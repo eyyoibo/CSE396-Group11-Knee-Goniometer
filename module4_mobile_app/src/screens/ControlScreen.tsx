@@ -7,7 +7,7 @@
  * - [S] Start streaming, [P] pause streaming.
  * - Session timer: runs while streaming, stops on P, resumes on S.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import React, { useState } from 'react';

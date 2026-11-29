@@ -8,6 +8,7 @@ This is an engineering kinematics project that builds a wearable wireless knee g
 - Mert Canoğlu
 - Cem Baygın
 - Cansu Bulut
+- Mertalp Ovalı
 
 ## Code Style Preferences
 - **Language Policy:** All code, comments, docstrings, and documentation MUST be in English.
