@@ -7,7 +7,7 @@ between rotary encoder angular telemetry and optical pose estimation series.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
-from typing import Tuple, Dict, Any
+from typing import Dict
 import numpy as np
 
 
@@ -28,15 +28,15 @@ class AnalysisEngine:
         """
         Calculates Root Mean Square Error (RMSE) across the trailing window:
             RMSE = sqrt( (1/n) * sum((theta_cam_i - theta_enc_i)^2) )
-
-        TODO:
-        - Extract trailing window_size valid samples from arrays
-        - Compute element-wise squared differences
-        - Return square root of mean squared error
         """
         if len(encoder_values) == 0 or len(camera_values) == 0:
             return 0.0
-        diff = camera_values[-self.window_size:] - encoder_values[-self.window_size:]
+        encoder_window = encoder_values[-self.window_size:]
+        camera_window = camera_values[-self.window_size:]
+        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
+        if not np.any(valid_mask):
+            return 0.0
+        diff = camera_window[valid_mask] - encoder_window[valid_mask]
         return float(np.sqrt(np.mean(diff ** 2)))
 
     def compute_sliding_mae(self, encoder_values: np.ndarray,
@@ -44,15 +44,15 @@ class AnalysisEngine:
         """
         Calculates Mean Absolute Error (MAE) across the trailing window:
             MAE = (1/n) * sum(|theta_cam_i - theta_enc_i|)
-
-        TODO:
-        - Extract trailing window_size valid samples from arrays
-        - Compute element-wise absolute differences
-        - Return mean of absolute error
         """
         if len(encoder_values) == 0 or len(camera_values) == 0:
             return 0.0
-        diff = np.abs(camera_values[-self.window_size:] - encoder_values[-self.window_size:])
+        encoder_window = encoder_values[-self.window_size:]
+        camera_window = camera_values[-self.window_size:]
+        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
+        if not np.any(valid_mask):
+            return 0.0
+        diff = np.abs(camera_window[valid_mask] - encoder_window[valid_mask])
         return float(np.mean(diff))
 
     def compute_bland_altman(self, encoder_series: np.ndarray,
@@ -63,12 +63,6 @@ class AnalysisEngine:
         - Standard deviation of differences (SD)
         - Upper 95% limit of agreement (d_bar + 1.96 * SD)
         - Lower 95% limit of agreement (d_bar - 1.96 * SD)
-
-        TODO:
-        - Filter out any NaN entries from camera occlusions
-        - Compute pairwise differences D = camera_series - encoder_series
-        - Compute mean bias and standard deviation
-        - Return dictionary containing: bias, sd, upper_loa, lower_loa
         """
         valid_mask = ~np.isnan(camera_series) & ~np.isnan(encoder_series)
         enc_valid = encoder_series[valid_mask]
