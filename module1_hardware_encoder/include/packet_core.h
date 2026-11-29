@@ -3,12 +3,13 @@
  * @brief Knee Goniometer - Packet/Angle Math (CRC-16, angle conversion,
  * packet framing), kept separate from main.c for readability.
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 #ifndef PACKET_CORE_H
 #define PACKET_CORE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "telemetry_packet.h"
 
@@ -24,10 +25,21 @@ uint16_t compute_crc16(const uint8_t *data, uint16_t length);
 
 /**
  * @brief Converts a raw quadrature count (relative to a zero offset)
- * into a knee flexion angle in degrees, clamped to
- * [ANGLE_MIN_DEG, ANGLE_MAX_DEG].
+ * into a knee flexion angle in degrees.
+ *
+ *   angle = direction * (counts - offset) * DEG_PER_COUNT * knee_per_encoder
+ *
+ * @param counts           Cumulative quadrature count of the encoder.
+ * @param offset           Count latched by the 'Z' (zero) command.
+ * @param direction        +1 or -1, so that flexion is positive on both
+ *                         mirror-mounted knees.
+ * @param knee_per_encoder Knee angle per encoder shaft angle: 1.0 for a
+ *                         single-axis hinge, 2.0 for a geared two-joint brace.
+ * @param clamp            If true, limit the result to
+ *                         [ANGLE_MIN_DEG, ANGLE_MAX_DEG].
  */
-float calculate_angle_from_counts(int32_t counts, int32_t offset);
+float calculate_angle_from_counts(int32_t counts, int32_t offset, int32_t direction,
+                                  float knee_per_encoder, bool clamp);
 
 /**
  * @brief Fills every field of a 28-byte telemetry_packet_t (header,
