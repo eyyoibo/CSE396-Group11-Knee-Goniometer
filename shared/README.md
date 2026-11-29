@@ -15,21 +15,14 @@ High-throughput binary packet parser for unpacking and verifying the 28-byte har
 
 ### `synthetic_data_generator.py`
 
-> **Status: scaffold, not yet functional.** Every method currently raises
-> `NotImplementedError`; the CLI parses its arguments and exits. Completing it
-> is tracked in [issue #21](https://github.com/eyyoibo/CSE396-Group11-Knee-Goniometer/issues/21).
+Hardware-in-the-loop simulator so Module 2 (Desktop GUI) and Module 3
+(Temporal Alignment) can be developed without physical ESP32 or encoder
+hardware. It generates cyclical knee flexion kinematics with configurable
+Gaussian noise and streams valid 28-byte binary packets over serial or TCP.
 
-Intended as a hardware-in-the-loop simulator so Module 2 (Desktop GUI) and
-Module 3 (Temporal Alignment) can be developed without physical ESP32 or
-encoder hardware. Planned behaviour:
-- Generate realistic cyclical knee flexion kinematics (simulated squat motion)
-- Add configurable Gaussian noise
-- Transmit valid 28-byte binary packets via virtual COM ports or local TCP
-  sockets (`127.0.0.1:9000`) at 50 Hz
-
-When implementing `build_packet()`, use the same struct format as
-`packet_parser.py` (`<2sIIiiffH`) and reuse `PacketParser.compute_crc16()`
-so the two never drift apart.
+`build_packet()` uses the same struct format as `packet_parser.py`
+(`<2sIIiiffH`) and reuses `PacketParser.compute_crc16()` so the two never
+drift apart.
 
 ---
 
@@ -53,8 +46,7 @@ All multi-byte fields are little-endian.
 
 ## 3. Usage Examples
 
-These are the target invocations once issue #21 is complete — they do not
-stream data yet:
+The generator streams packets until interrupted with Ctrl+C:
 
 ```bash
 # Synthetic 50 Hz squat generator over local TCP socket
