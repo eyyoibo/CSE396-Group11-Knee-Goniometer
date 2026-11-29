@@ -4,9 +4,13 @@ Simulation Renderer Module — 2D Kinematic Skeleton & HUD Overlay
 Renders real-time 2D schematic bone segments, joint highlights,
 angular flexion arcs, and transparent HUD panels onto video frames.
 
+This rendering is a 2D geometric visualization of measured kinematic angles,
+not an anatomical 3D simulation or clinical diagnostic model.
+
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import math
 from typing import Dict, Tuple
 import cv2
 import numpy as np
@@ -42,9 +46,21 @@ class SimulationRenderer:
         Draws line segments connecting Hip -> Knee and Knee -> Ankle.
         """
         if "hip" in landmarks and "knee" in landmarks:
-            cv2.line(frame, landmarks["hip"], landmarks["knee"], self.COLOR_BONE, self.bone_thickness)
+            cv2.line(
+                frame,
+                landmarks["hip"],
+                landmarks["knee"],
+                self.COLOR_BONE,
+                self.bone_thickness,
+            )
         if "knee" in landmarks and "ankle" in landmarks:
-            cv2.line(frame, landmarks["knee"], landmarks["ankle"], self.COLOR_BONE, self.bone_thickness)
+            cv2.line(
+                frame,
+                landmarks["knee"],
+                landmarks["ankle"],
+                self.COLOR_BONE,
+                self.bone_thickness,
+            )
 
         for pt in landmarks.values():
             cv2.circle(frame, pt, self.joint_radius, self.COLOR_JOINT, -1)
@@ -54,20 +70,60 @@ class SimulationRenderer:
     def draw_angle_arc(
         self,
         frame: np.ndarray,
+        hip_point: Tuple[int, int],
         knee_point: Tuple[int, int],
+        ankle_point: Tuple[int, int],
         angle: float,
     ) -> np.ndarray:
         """
-        Draws an angular arc centered at the knee joint indicating flexion.
+        Draws a knee-centered arc oriented between the hip and ankle segments.
+
+        The sweep represents measured flexion; the radius scales with shank length.
         """
-        cv2.putText(
+        points = (hip_point, knee_point, ankle_point)
+        if not all(
+            math.isfinite(coordinate)
+            for point in points
+            for coordinate in point
+        ):
+            return frame
+
+        sweep_angle = float(angle)
+        if not math.isfinite(sweep_angle) or sweep_angle <= 0:
+            return frame
+
+        hip_dx = hip_point[0] - knee_point[0]
+        hip_dy = hip_point[1] - knee_point[1]
+        ankle_dx = ankle_point[0] - knee_point[0]
+        ankle_dy = ankle_point[1] - knee_point[1]
+        shank_length = math.hypot(ankle_dx, ankle_dy)
+        if math.hypot(hip_dx, hip_dy) == 0 or shank_length == 0:
+            return frame
+
+        hip_direction = math.degrees(math.atan2(hip_dy, hip_dx))
+        ankle_direction = math.degrees(math.atan2(ankle_dy, ankle_dx))
+        direction_difference = (
+            ankle_direction - hip_direction + 180
+        ) % 360 - 180
+        sweep_angle = min(sweep_angle, 180)
+
+        if direction_difference >= 0:
+            start_angle = hip_direction
+            end_angle = hip_direction + sweep_angle
+        else:
+            start_angle = hip_direction - sweep_angle
+            end_angle = hip_direction
+
+        radius = max(1, round(shank_length * 0.25))
+        cv2.ellipse(
             frame,
-            f"{angle:.1f} deg",
-            (knee_point[0] + 15, knee_point[1] - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
+            knee_point,
+            (radius, radius),
+            0,
+            start_angle,
+            end_angle,
             self.COLOR_ARC,
-            2,
+            self.bone_thickness,
         )
         return frame
 
