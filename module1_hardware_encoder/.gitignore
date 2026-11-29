@@ -1,0 +1,3 @@
+# PlatformIO build output
+.pio/
+*.o

@@ -88,9 +88,13 @@ knee-goniometer-pose-estimation/
 ├── module1_hardware_encoder/  # MODULE 1: ESP32 Firmware & Signal Hardware
 │   ├── README.md              # Hardware specs, 4x PCNT decoding, Z/S/P protocol
 │   ├── platformio.ini         # PlatformIO ESP-IDF build configuration
-│   ├── include/               # C telemetry struct and configuration headers
-│   ├── src/                   # Firmware state machine & driver stubs
-│   └── docs/WIRING.md         # AM26C32 differential receiver wiring diagrams
+│   ├── sdkconfig.defaults     # ESP-IDF Kconfig defaults (Bluetooth Classic + SPP)
+│   ├── include/               # config.h (pin map), telemetry_packet.h, packet_core.h
+│   ├── src/                   # main.c (PCNT/SPP/FreeRTOS), packet_core.c, CMakeLists.txt
+│   └── docs/
+│       ├── WIRING.md          # AM26C32 pinout & ESP32 GPIO assignments
+│       ├── BREADBOARD_ASSEMBLY.md # Step-by-step breadboard build order
+│       └── NEXT_STEPS.md      # Bench bring-up checklist & git workflow
 │
 ├── module2_interface_rmse/    # MODULE 2: Desktop GUI & Statistical Discrepancy Engine
 │   ├── README.md              # PyQt6 GUI architecture, MAE/RMSE/Bland-Altman math
