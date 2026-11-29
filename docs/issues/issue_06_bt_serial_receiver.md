@@ -2,7 +2,7 @@
 title: "[M2] Bluetooth Serial Receiver QThread and Packet Demuxer"
 labels: ["module-2", "software", "priority-high"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Ibrahim Halil Dogan", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description

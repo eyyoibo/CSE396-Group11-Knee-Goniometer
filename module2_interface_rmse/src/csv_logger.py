@@ -4,7 +4,7 @@ CSV Data Logger Module — Synchronized Session Disk Exporter
 Handles timestamped CSV session creation, buffered row writing,
 and safe file closure for synchronized dual-modal kinematics records.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 import csv

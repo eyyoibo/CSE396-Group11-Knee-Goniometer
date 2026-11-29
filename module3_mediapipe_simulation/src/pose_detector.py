@@ -4,7 +4,7 @@ Pose Detector Module — Google MediaPipe Pose Wrapper
 Wraps Google MediaPipe Pose (BlazePose) to extract lower-extremity
 anatomical landmarks (hip, knee, ankle) and evaluate visibility thresholds.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 from dataclasses import dataclass

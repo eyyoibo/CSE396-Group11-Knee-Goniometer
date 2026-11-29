@@ -1,6 +1,6 @@
 # Experimental Validation & Motion Capture Protocol
 
-**Project Team (Group 11):** İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut, Mertalp Ovalı  
+**Project Team (Group 11):** İbrahim Halil Doğan, Mert Canoğlu, Cem Baygın, Cansu Bulut  
 **Department of Computer Engineering**
 
 ---

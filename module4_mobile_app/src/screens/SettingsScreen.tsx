@@ -7,7 +7,7 @@
  * - Saved sessions: count, disk usage, delete all
  * - About: version, protocol and project details
  *
- * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
  */
 
 import Constants from 'expo-constants';

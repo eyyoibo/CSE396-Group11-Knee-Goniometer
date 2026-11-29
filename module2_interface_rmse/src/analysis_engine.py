@@ -4,7 +4,7 @@ Statistical Discrepancy Engine — RMSE, MAE & Bland-Altman Analytics
 Computes sliding-window and cumulative statistical discrepancy metrics
 between rotary encoder angular telemetry and optical pose estimation series.
 
-Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut
 """
 
 from typing import Tuple, Dict, Any

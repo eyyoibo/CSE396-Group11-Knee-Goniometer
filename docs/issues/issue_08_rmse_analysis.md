@@ -2,7 +2,7 @@
 title: "[M2] Sliding-Window (5s) RMSE, MAE, and Peak Discrepancy Engine"
 labels: ["module-2", "software", "priority-high"]
 milestone: "M2-Desktop MVP"
-assignees: ["Cem Baygin", "Mertalp Ovali"]
+assignees: ["Cem Baygin", "Cansu Bulut"]
 ---
 
 ## 📌 Task Description
