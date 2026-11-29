@@ -78,9 +78,10 @@ pip install -r requirements.txt
 
 ## TODO Checklist
 
-- [ ] Implement OpenCV camera thread in `camera_capture.py`
-- [ ] Implement MediaPipe Pose inference wrapper in `pose_detector.py`
-- [ ] Implement vector angle calculation and zero-clamping in `angle_calculator.py`
-- [ ] Implement Butterworth filter in `angle_calculator.py`
-- [ ] Implement linear interpolation in `angle_calculator.py`
-- [ ] Implement 2D schematic skeleton and HUD overlay in `simulation_renderer.py`
+- [x] Implement vector angle calculation and zero-clamping in `angle_calculator.py`
+- [x] Implement Butterworth filter in `angle_calculator.py`
+- [x] Implement linear interpolation in `angle_calculator.py`
+- [x] Implement 2D schematic skeleton and HUD overlay in `simulation_renderer.py`
+- [ ] Implement OpenCV camera thread in `camera_capture.py` (see remaining `TODO` in file)
+- [ ] Implement MediaPipe Pose inference wrapper in `pose_detector.py` (see remaining `TODO`s in file)
+- [ ] Validate angular accuracy against known reference angle templates (requires a camera)

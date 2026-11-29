@@ -78,7 +78,7 @@ flowchart TD
 ## 📁 Repository Directory Structure
 
 ```text
-knee-goniometer-pose-estimation/
+CSE396-Group11-Knee-Goniometer/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/        # Standardized issue templates (bug, feature, task)
 │   ├── workflows/             # GitHub Actions CI workflow (flake8, pytest)
@@ -114,8 +114,7 @@ knee-goniometer-pose-estimation/
 │
 ├── shared/                    # Shared Cross-Module Utilities
 │   ├── packet_parser.py       # Binary 28-byte packet unpacker and CRC-16 validator
-│   ├── synthetic_data_generator.py # Hardware-free test stream generator (serial/TCP)
-│   └── sample_session.csv     # Canonical multi-modal CSV output format
+│   └── synthetic_data_generator.py # Hardware-free test stream generator (scaffold, see #21)
 │
 ├── tests/                     # Automated Test Suite (pytest)
 │   ├── test_packet_parser.py  # Binary framing & CRC test cases
@@ -124,19 +123,23 @@ knee-goniometer-pose-estimation/
 │
 ├── docs/                      # Technical Documentation & Protocols
 │   ├── experiment_protocol.md # 15-participant experimental & ethical protocol
-│   ├── issues/                # 16 complete pre-written Markdown issue files
-│   └── legacy_v1_code/        # Archived initial prototype reference files
+│   └── issues/                # 16 pre-written Markdown issue files
 │
 ├── scripts/
-│   └── create_github_issues.py# CLI tool to synchronize issues with GitHub API
+│   ├── create_github_issues.py# CLI tool to push docs/issues/ to the GitHub API
+│   └── update_remote_issues.py# CLI tool to sync edits back to existing issues
 │
 ├── ARCHITECTURE.md            # Comprehensive system architecture & data contract
 ├── CONTRIBUTING.md            # Git branching, commit conventions, and PR workflow
 ├── PROJECT_BOARD.md           # GitHub Projects Kanban board setup & sprint guide
 ├── AGENTS.md                  # Autonomous agent & contributor operational guide
 ├── LICENSE                    # MIT License
-└── requirements.txt           # Unified root dependency specifications
+├── pyproject.toml             # Pytest configuration (testpaths, pythonpath)
+└── requirements.txt           # Shared root dependencies (vision, numpy, test tooling)
 ```
+
+> Module-specific Python dependencies live in each module's own
+> `requirements.txt` — the root file only covers what is shared.
 
 ---
 
@@ -193,7 +196,7 @@ $$\theta_{camera} = 180^\circ - \alpha$$
 
 ---
 
-## 🚀 Quickstart & Hardware-Free Testing
+## 🚀 Quickstart
 
 ### 1. Clone & Set Up Python Environment
 ```bash
@@ -219,11 +222,25 @@ pip install -r module3_mediapipe_simulation/requirements.txt
 pytest tests/ -v
 ```
 
-### 3. Test Desktop GUI with Synthetic Telemetry Stream
-You can test the entire pipeline without physical ESP32 hardware:
+### 3. Current Implementation Status
+
+| Component | Status |
+|:---|:---|
+| `shared/packet_parser.py` | Implemented and unit-tested |
+| `module2_interface_rmse/src/analysis_engine.py` | RMSE / MAE / Bland-Altman implemented; NaN-masking for occluded frames still open (#13) |
+| `module3_mediapipe_simulation/src/angle_calculator.py` | Vector angle, Butterworth filter and interpolation implemented |
+| `module3_mediapipe_simulation/src/simulation_renderer.py` | Implemented |
+| `module1_hardware_encoder/` | Firmware written; awaiting bench validation (#6–#9) |
+| `module4_mobile_app/` | Implemented, runs in simulation mode without hardware |
+| `module2_interface_rmse/src/main_window.py` | Scaffold — PyQt6 layout pending (#10) |
+| `shared/synthetic_data_generator.py` | Scaffold — raises `NotImplementedError` (#21) |
+
+Hardware-free end-to-end testing of the desktop GUI depends on #21 and #10.
+Until those land, the mobile app (Module 4) is the only subsystem that can be
+exercised without an ESP32, via its built-in mock data source:
+
 ```bash
-# Terminal 1: Launch synthetic 50 Hz squat generator
-python shared/synthetic_data_generator.py --tcp 127.0.0.1:9000 --hz 50 --noise 0.3
+cd module4_mobile_app && npm install && npx expo start
 ```
 
 ---

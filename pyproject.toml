@@ -7,3 +7,9 @@ testpaths = [
 pythonpath = [
     ".",
 ]
+# Registered so the conventions documented in tests/README.md do not raise
+# PytestUnknownMarkWarning. Skip them with e.g. -m "not hardware".
+markers = [
+    "hardware: requires the physical ESP32 / encoder rig to be connected",
+    "camera: requires an optical camera or video capture device",
+]
