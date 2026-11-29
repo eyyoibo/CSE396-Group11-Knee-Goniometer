@@ -67,7 +67,7 @@ class TestAngleCalculator:
             camera_angles,
             np.array([0.5, 1.5]),
         )
-        np.testing.assert_allclose(interpolated, [5.0, 15.0], atol=0.1)
+        assert interpolated == pytest.approx([5.0, 15.0], abs=0.1)
 
         outside_range = self.calculator.interpolate_to_encoder_timestamps(
             camera_timestamps,
