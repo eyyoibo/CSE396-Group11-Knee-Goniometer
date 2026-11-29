@@ -4,105 +4,122 @@ Unit Tests for Telemetry PacketParser
 Tests binary packet parsing, CRC16 verification, frame alignment, and error rejection.
 """
 
-import pytest
 import struct
+
+import pytest
+
+from shared.packet_parser import PacketParser, TelemetryPacket
+
+
+def _build_packet(
+    sequence_number: int = 1,
+    timestamp_ms: int = 1000,
+    left_count: int = 0,
+    right_count: int = 0,
+    left_angle: float = 0.0,
+    right_angle: float = 0.0,
+    header: bytes = b"\xAA\x55",
+) -> bytes:
+    """Build a packet using the wire format and a valid CRC."""
+    body = struct.pack(
+        "<2sIIiiff",
+        header,
+        sequence_number,
+        timestamp_ms,
+        left_count,
+        right_count,
+        left_angle,
+        right_angle,
+    )
+    crc = PacketParser().compute_crc16(body)
+    return body + struct.pack("<H", crc)
 
 
 class TestPacketParser:
     """Test suite for PacketParser class."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Initialize parser instance before each test."""
-        # TODO: parser = PacketParser()
-        pass
+        self.parser = PacketParser()
 
-    def test_valid_packet_parsing(self):
-        """
-        Verify that a well-formed 28-byte packet is parsed into correct telemetry fields.
+    def test_valid_packet_parsing(self) -> None:
+        """Verify that every field in a well-formed packet is parsed correctly."""
+        raw_data = _build_packet(
+            sequence_number=42,
+            timestamp_ms=123456,
+            left_count=-120,
+            right_count=345,
+            left_angle=12.5,
+            right_angle=98.75,
+        )
 
-        TODO:
-            - Pack known values into 28-byte buffer
-            - Call parser.parse(buffer)
-            - Assert each extracted field matches expected values
-        """
-        pass
+        packet = self.parser.parse(raw_data)
 
-    def test_invalid_header_rejected(self):
-        """
-        Verify that a packet with corrupt/invalid magic header bytes is rejected.
+        assert isinstance(packet, TelemetryPacket)
+        assert packet.sequence_number == 42
+        assert packet.timestamp_ms == 123456
+        assert packet.left_count == -120
+        assert packet.right_count == 345
+        assert packet.left_angle == pytest.approx(12.5)
+        assert packet.right_angle == pytest.approx(98.75)
 
-        TODO:
-            - Create packet with header bytes 0xBB 0xCC instead of 0xAA 0x55
-            - Assert parse() returns None
-        """
-        pass
+    def test_invalid_header_rejected(self) -> None:
+        """Reject packets with an invalid magic header."""
+        raw_data = _build_packet(header=b"\xBB\xCC")
 
-    def test_invalid_crc_rejected(self):
-        """
-        Verify that a packet with invalid CRC16 checksum is discarded.
+        assert self.parser.parse(raw_data) is None
 
-        TODO:
-            - Create valid 28-byte packet, flip a bit in payload or CRC field
-            - Assert parse() returns None and records checksum error
-        """
-        pass
+    def test_invalid_crc_rejected(self) -> None:
+        """Reject packets whose payload no longer matches the original CRC."""
+        raw_data = bytearray(_build_packet())
+        raw_data[10] ^= 0x01
 
-    def test_short_packet_rejected(self):
-        """
-        Verify that packets shorter than 28 bytes are safely rejected without exception.
+        assert self.parser.parse(bytes(raw_data)) is None
 
-        TODO:
-            - Pass truncated buffer (e.g. 20 bytes) to parse()
-            - Assert parse() returns None
-        """
-        pass
+    def test_short_packet_rejected(self) -> None:
+        """Reject packets that are shorter or longer than the specified frame size."""
+        raw_data = _build_packet()
 
-    def test_find_packet_start_in_buffer(self):
-        """
-        Verify that the frame synchronizer correctly locates magic header 0xAA 0x55 in a noisy buffer.
+        assert self.parser.parse(raw_data[:27]) is None
+        assert self.parser.parse(raw_data + b"\x00") is None
 
-        TODO:
-            - Construct byte stream with random junk bytes followed by 0xAA 0x55
-            - Call find_packet_start()
-            - Assert index correctly identifies the start of the frame
-        """
-        pass
+    def test_find_packet_start_in_buffer(self) -> None:
+        """Locate a packet after leading noise and return -1 when no header exists."""
+        raw_data = _build_packet()
+        leading_noise = b"\x00\x01\x02"
 
-    def test_angle_values_in_range(self):
-        """
-        Verify that parsed angle values fall within physiological bounds (0° - 180°).
+        assert self.parser.find_packet_start(leading_noise + raw_data) == len(leading_noise)
+        assert self.parser.find_packet_start(b"\x00\x01\x02\x03") == -1
 
-        TODO:
-            - Test frames encoded with 0°, 90°, and 180°
-            - Check that floating-point conversions remain accurate within +/- 0.05 deg
-        """
-        pass
+    def test_angle_values_in_range(self) -> None:
+        """Accept angles from 0 to 180 degrees and reject impossible angles."""
+        for angle in (0.0, 90.0, 180.0):
+            raw_data = _build_packet(left_angle=angle, right_angle=angle)
+            packet = self.parser.parse(raw_data)
 
+            assert isinstance(packet, TelemetryPacket)
+            assert packet.left_angle == pytest.approx(angle)
+            assert packet.right_angle == pytest.approx(angle)
+            assert self.parser.validate_packet(raw_data)
 
-def _build_frame(left_angle: float, right_angle: float) -> bytes:
-    """Builds a valid 28-byte frame with a correct CRC, like the firmware does."""
-    from shared.packet_parser import PacketParser
+        impossible_angle = _build_packet(left_angle=400.0, right_angle=10.0)
+        assert not self.parser.validate_packet(impossible_angle)
 
-    body = struct.pack("<2sIIiiff", bytes([0xAA, 0x55]), 1, 1000, 0, 0,
-                       left_angle, right_angle)
-    crc = PacketParser().compute_crc16(body)
-    return body + struct.pack("<H", crc)
+    def test_compute_crc16_check_value(self) -> None:
+        """Verify the standard CRC-16/CCITT-FALSE check value."""
+        assert self.parser.compute_crc16(b"123456789") == 0x29B1
 
 
 class TestAngleSanityBounds:
     """validate_packet() accepts unclamped angles but rejects impossible ones."""
 
     def test_negative_hyperextension_angle_is_valid(self) -> None:
-        from shared.packet_parser import PacketParser
-
-        assert PacketParser().validate_packet(_build_frame(-2.5, 45.0))
+        assert PacketParser().validate_packet(_build_packet(left_angle=-2.5, right_angle=45.0))
 
     def test_angle_beyond_one_revolution_is_rejected(self) -> None:
-        from shared.packet_parser import PacketParser
-
-        assert not PacketParser().validate_packet(_build_frame(400.0, 10.0))
+        assert not PacketParser().validate_packet(_build_packet(left_angle=400.0, right_angle=10.0))
 
     def test_nan_angle_is_rejected(self) -> None:
-        from shared.packet_parser import PacketParser
-
-        assert not PacketParser().validate_packet(_build_frame(float("nan"), 10.0))
+        assert not PacketParser().validate_packet(
+            _build_packet(left_angle=float("nan"), right_angle=10.0)
+        )
