@@ -29,8 +29,8 @@ class CameraCapture:
     def __init__(
         self,
         camera_id: Union[int, str] = 0,
-        width: int = 1920,
-        height: int = 1080,
+        width: int = 1280,
+        height: int = 720,
         fps: int = 30,
         use_mjpg: bool = True,
     ) -> None:
@@ -47,8 +47,8 @@ class CameraCapture:
     def start(self) -> bool:
         """
         Opens the stream. For a live camera, requests resolution and frame
-        rate, MJPG compression (most USB webcams only reach 1080p @ 30 FPS in
-        MJPG mode) and a 1-frame buffer (lowest latency). The values the
+        rate, MJPG compression (many USB webcams only reach their full
+        resolution at 30 FPS in MJPG mode) and a 1-frame buffer (lowest latency). The values the
         driver actually accepted are read back into width/height/fps.
 
         Returns:

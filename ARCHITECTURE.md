@@ -54,7 +54,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    CAM["1080p @ 30 FPS Camera"] --> CAP["OpenCV Frame Capture"]
+    CAM["720p @ 30 FPS Camera"] --> CAP["OpenCV Frame Capture"]
     CAP --> RGB["BGR to RGB Conversion"]
     RGB --> MP["MediaPipe Pose (BlazePose)"]
     MP --> LM["Landmarks: Hip(23/24), Knee(25/26), Ankle(27/28)"]
@@ -64,7 +64,7 @@ flowchart LR
     SYNC --> OUT["Time-Aligned Optical Angle Output"]
 ```
 
-1. **Camera Geometry:** A monocular RGB camera captures 1080p @ 30 FPS sagittal video placed perpendicular to the motion plane at knee level (distance: $2.5 - 3.0\text{ m}$).
+1. **Camera Geometry:** A monocular RGB camera captures 720p (1280x720) @ 30 FPS sagittal video placed perpendicular to the motion plane at knee level (distance: $2.5 - 3.0\text{ m}$).
 2. **Landmark Detection:** Google MediaPipe Pose extracts 2D normalized coordinates for the camera-facing limb:
    - Hip ($P_{hip}$): Index 23 (Left) or 24 (Right)
    - Knee ($P_{knee}$): Index 25 (Left) or 26 (Right)

@@ -12,7 +12,7 @@
 
 This repository hosts a multi-modal biomechanical joint kinematics measurement platform that performs real-time cross-validation between:
 1. **A Wearable Dual-Encoder Wireless Goniometer:** An untethered, battery-powered ESP32 system reading two 5000 PPR incremental rotary encoders via hardware pulse counters (PCNT) and streaming telemetry at $50\text{ Hz}$ over Bluetooth Serial (SPP).
-2. **A Markerless Optical Pose Estimation Pipeline:** A monocular 1080p @ 30 FPS RGB camera tracking lower-limb landmarks using Google MediaPipe Pose (BlazePose) and calculating knee flexion/extension angles via 2D vector kinematics.
+2. **A Markerless Optical Pose Estimation Pipeline:** A monocular 720p (1280x720) @ 30 FPS RGB camera tracking lower-limb landmarks using Google MediaPipe Pose (BlazePose) and calculating knee flexion/extension angles via 2D vector kinematics.
 3. **A Real-Time Desktop Dashboard & Analytics Engine:** Synchronizes both data streams, computes sliding-window RMSE/MAE metrics, visualizes 2D schematic kinematics, plots live angle curves, and logs standardized CSV data.
 4. **A Companion Mobile Application:** Provides remote wireless monitoring, calibration controls, and field assessment capabilities.
 
@@ -66,7 +66,7 @@ flowchart TD
     end
 
     subgraph M3["MODULE 3: Simulation & MediaPipe Pose Estimation"]
-        CAM["1080p @ 30 FPS RGB Camera"] --> OCV["OpenCV Video Capture"]
+        CAM["720p @ 30 FPS RGB Camera"] --> OCV["OpenCV Video Capture"]
         OCV --> MP["MediaPipe Pose Landmark Detector"]
         MP --> ANG["2D Vector Angle Calculator & Butterworth Filter"]
         ANG --> SIM["2D Schematic Leg Kinematic Overlay"]

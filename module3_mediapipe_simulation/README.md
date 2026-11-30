@@ -2,7 +2,7 @@
 
 ## Overview
 
-This module implements the markerless optical motion capture pipeline. Utilizing a monocular RGB camera (1080p @ 30 FPS) positioned in the sagittal plane, it tracks lower-extremity body landmarks using Google MediaPipe Pose (BlazePose). Flexion-extension knee angles are computed through 2D vector kinematics, filtered with a low-pass Butterworth filter to suppress optical jitter, and time-aligned with the 50 Hz hardware encoder telemetry via linear timestamp interpolation.
+This module implements the markerless optical motion capture pipeline. Utilizing a monocular RGB camera (720p, 1280x720 @ 30 FPS) positioned in the sagittal plane, it tracks lower-extremity body landmarks using Google MediaPipe Pose (BlazePose). Flexion-extension knee angles are computed through 2D vector kinematics, filtered with a low-pass Butterworth filter to suppress optical jitter, and time-aligned with the 50 Hz hardware encoder telemetry via linear timestamp interpolation.
 
 Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and live HUD on the video stream.
 
@@ -80,7 +80,7 @@ python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv trial0
 python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv
 ```
 
-Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, keeps processing above 25 FPS on a laptop CPU), `--visibility 0.6`, `--cutoff 6.0`, `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
+Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 6.0`, `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid`. Invalid frames leave the angle columns empty.
 

@@ -31,7 +31,7 @@
 ## 3. Hardware & Camera Setup Geometry
 
 ```text
-               [Stationary Monocular RGB Camera (1080p @ 30 FPS)]
+               [Stationary Monocular RGB Camera (720p @ 30 FPS)]
                                       |
                                       | 2.5 - 3.0 meters orthogonal distance
                                       v
