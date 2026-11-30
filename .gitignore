@@ -98,3 +98,7 @@ desktop.ini
 secrets.yaml
 secrets.json
 *.pem
+
+# MediaPipe model files (download with scripts/download_pose_model.py)
+module3_mediapipe_simulation/models/
+*.task
