@@ -24,16 +24,16 @@ afterEach(() => {
 });
 
 describe('requestBluetoothPermissions', () => {
-  it('asks for CONNECT, SCAN and location on Android 12+', async () => {
+  it('asks only for CONNECT and SCAN on Android 12+, never for location', async () => {
     setPlatform('android', 34);
     const request = jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
       [P.BLUETOOTH_CONNECT]: GRANTED,
       [P.BLUETOOTH_SCAN]: GRANTED,
-      [P.ACCESS_FINE_LOCATION]: DENIED,
     } as never);
 
     await expect(requestBluetoothPermissions()).resolves.toEqual({ canConnect: true, canScan: true });
-    expect(request).toHaveBeenCalledWith([P.BLUETOOTH_CONNECT, P.BLUETOOTH_SCAN, P.ACCESS_FINE_LOCATION]);
+    expect(request).toHaveBeenCalledWith([P.BLUETOOTH_CONNECT, P.BLUETOOTH_SCAN]);
+    expect(request.mock.calls[0][0]).not.toContain(P.ACCESS_FINE_LOCATION);
   });
 
   it('cannot connect on Android 12+ when CONNECT is denied', async () => {
@@ -41,7 +41,6 @@ describe('requestBluetoothPermissions', () => {
     jest.spyOn(PermissionsAndroid, 'requestMultiple').mockResolvedValue({
       [P.BLUETOOTH_CONNECT]: DENIED,
       [P.BLUETOOTH_SCAN]: DENIED,
-      [P.ACCESS_FINE_LOCATION]: DENIED,
     } as never);
     await expect(requestBluetoothPermissions()).resolves.toEqual({ canConnect: false, canScan: false });
   });
