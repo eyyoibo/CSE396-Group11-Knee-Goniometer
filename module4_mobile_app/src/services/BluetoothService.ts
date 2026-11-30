@@ -125,6 +125,13 @@ export class BluetoothSppSource implements DataSource {
 
   private targetAddress: string | null = null;
 
+  /**
+   * Address of the open (or reconnecting) socket. Kept apart from
+   * targetAddress so that choosing or forgetting a device while connected
+   * does not hide a link loss or redirect the automatic reconnect.
+   */
+  private connectedAddress: string | null = null;
+
   private device: BluetoothDevice | null = null;
 
   private readSubscription: BluetoothEventSubscription | null = null;
@@ -149,7 +156,7 @@ export class BluetoothSppSource implements DataSource {
     this.reconnectDelayMs = options.reconnectDelayMs ?? RECONNECT_DELAY_MS;
   }
 
-  /** Chooses the device that connect() will open. */
+  /** Chooses the device that the next connect() opens; an open connection is not affected. */
   setTargetDevice(address: string | null): void {
     this.targetAddress = address;
   }
@@ -215,12 +222,19 @@ export class BluetoothSppSource implements DataSource {
       throw new Error('Connection cancelled.');
     }
     this.device = device;
+    this.connectedAddress = address;
     this.readSubscription = device.onDataReceived((event) => {
-      this.dataEmitter.emit(base64ToBytes(event.data));
+      // Nothing may escape into the native event callback: in a release build
+      // an uncaught error there closes the app.
+      try {
+        this.dataEmitter.emit(base64ToBytes(event.data));
+      } catch {
+        // Drop the chunk; the packet parser resynchronizes on the next header.
+      }
     });
     if (this.disconnectSubscription === null) {
       this.disconnectSubscription = RNBluetoothClassic.onDeviceDisconnected((event) => {
-        if (event.device?.address === this.targetAddress) {
+        if (event.device?.address === this.connectedAddress) {
           this.handleConnectionLost();
         }
       });
@@ -233,6 +247,7 @@ export class BluetoothSppSource implements DataSource {
     this.disconnectSubscription?.remove();
     this.disconnectSubscription = null;
     this.device = null;
+    this.connectedAddress = null;
   }
 
   private handleConnectionLost(): void {
@@ -246,13 +261,14 @@ export class BluetoothSppSource implements DataSource {
   }
 
   private scheduleReconnect(attempt: number): void {
-    if (attempt > this.reconnectAttempts || this.targetAddress === null) {
+    // Reconnect to the device that dropped, not to whatever is selected now.
+    const address = this.connectedAddress;
+    if (attempt > this.reconnectAttempts || address === null) {
       this.releaseSocket();
       this.setState('DISCONNECTED');
       return;
     }
     this.setState('RECONNECTING');
-    const address = this.targetAddress;
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
       try {

@@ -51,6 +51,10 @@ function fakeDevice(address = ADDRESS) {
       const encoded = bytesToBase64(bytes).replace(/(.{76})/g, '$1\n');
       listener?.({ data: encoded });
     },
+    /** Delivers a raw event payload as-is (e.g. invalid base64). */
+    receiveRaw(data: string) {
+      listener?.({ data });
+    },
     get hasListener() {
       return listener !== null;
     },
@@ -205,6 +209,63 @@ describe('BluetoothSppSource', () => {
     const { source } = connectedSource();
     await source.connect();
     dropLink('00:11:22:33:44:55');
+    expect(source.getState()).toBe('CONNECTED');
+  });
+
+  it('still detects a link loss after the selected device is forgotten', async () => {
+    const { source, states } = connectedSource();
+    await source.connect();
+    // Settings > Forget Device while connected clears the target.
+    source.setTargetDevice(null);
+
+    lib.connectToDevice.mockResolvedValue(fakeDevice());
+    dropLink(ADDRESS);
+    expect(source.getState()).toBe('RECONNECTING');
+
+    await jest.advanceTimersByTimeAsync(1000);
+    // The reconnect goes back to the device that dropped.
+    expect(lib.connectToDevice).toHaveBeenLastCalledWith(ADDRESS, expect.anything());
+    expect(states).toEqual(['CONNECTING', 'CONNECTED', 'RECONNECTING', 'CONNECTED']);
+  });
+
+  it('reconnects to the dropped device, not to a newly selected one', async () => {
+    const { source } = connectedSource();
+    await source.connect();
+    source.setTargetDevice('00:11:22:33:44:55');
+
+    dropLink('00:11:22:33:44:55');
+    expect(source.getState()).toBe('CONNECTED');
+
+    dropLink(ADDRESS);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(lib.connectToDevice).toHaveBeenLastCalledWith(ADDRESS, expect.anything());
+
+    // The new choice applies to the next manual connect.
+    await source.disconnect();
+    await source.connect();
+    expect(lib.connectToDevice).toHaveBeenLastCalledWith('00:11:22:33:44:55', expect.anything());
+  });
+
+  it('drops an invalid data chunk without throwing into the native callback', async () => {
+    const { source, device } = connectedSource();
+    await source.connect();
+    const chunks: Uint8Array[] = [];
+    source.onData((c) => chunks.push(c));
+
+    expect(() => device.receiveRaw('@@ not base64 @@')).not.toThrow();
+    expect(chunks).toHaveLength(0);
+
+    device.receive(Uint8Array.of(7, 8, 9));
+    expect(Array.from(chunks[0])).toEqual([7, 8, 9]);
+  });
+
+  it('does not let a failing data listener throw into the native callback', async () => {
+    const { source, device } = connectedSource();
+    await source.connect();
+    source.onData(() => {
+      throw new Error('listener bug');
+    });
+    expect(() => device.receive(Uint8Array.of(1))).not.toThrow();
     expect(source.getState()).toBe('CONNECTED');
   });
 });
