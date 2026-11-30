@@ -108,7 +108,7 @@ Configures app preferences, units, connection timeouts, and storage management.
 ### Implementation
 - **Connection:** the auto-connect switch and the last used device, with "Forget Device" (which also turns auto-connect off). The last data source and device are restored on every launch; auto-connect additionally connects to that device.
 - **Display:** Degrees / Radians for numeric read-outs (Dashboard, History). Gauge scales, charts and CSV files always use degrees.
-- **Storage:** number of saved sessions and their size, with "Delete All Sessions" behind a confirmation.
+- **Storage:** number of saved sessions and their size, with "Delete All Sessions" behind a confirmation. Deleting removes the whole sessions folder, so no session file stays on the phone.
 - **About:** app version, device name, link type, packet format, encoder resolution, project, university and advisor.
 - **Connection timeouts** are not user settings. Reconnect uses fixed values (5 attempts, 2 s apart) in `src/config/bluetooth.ts`.
 - Settings are stored as `settings.json` in the app's document folder. A missing or corrupt file falls back to the defaults.
