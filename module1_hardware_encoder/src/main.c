@@ -389,7 +389,7 @@ static void bluetooth_spp_init(void)
     ESP_ERROR_CHECK(esp_bluedroid_init());
     ESP_ERROR_CHECK(esp_bluedroid_enable());
 
-    ESP_ERROR_CHECK(esp_bt_dev_set_device_name(BT_DEVICE_NAME));
+    ESP_ERROR_CHECK(esp_bt_gap_set_device_name(BT_DEVICE_NAME));
     ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
 
     ESP_ERROR_CHECK(esp_spp_register_callback(spp_event_handler));
