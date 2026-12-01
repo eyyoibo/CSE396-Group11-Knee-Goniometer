@@ -98,3 +98,6 @@ desktop.ini
 secrets.yaml
 secrets.json
 *.pem
+
+# Session recordings written by the Module 2 app
+recordings/

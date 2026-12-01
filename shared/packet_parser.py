@@ -15,7 +15,7 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 import math
 import struct
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 PACKET_HEADER = bytes([0xAA, 0x55])
 PACKET_SIZE = 28
@@ -116,3 +116,63 @@ class PacketParser:
             math.isfinite(angle) and abs(angle) <= ANGLE_SANITY_LIMIT_DEG
             for angle in (pkt.left_angle, pkt.right_angle)
         )
+
+
+class PacketStreamDecoder:
+    """
+    Extracts telemetry packets from a continuous byte stream.
+
+    Serial / Bluetooth SPP reads return arbitrary chunks: a packet can be
+    split across reads, several packets can arrive at once, and after a
+    connection starts or a byte is lost the stream may begin mid-packet.
+    ``feed()`` buffers the bytes, searches for the 0xAA 0x55 header,
+    validates each 28-byte candidate with the CRC and, when a candidate is
+    corrupt, drops a single byte and searches again (resynchronisation).
+
+    Counters (cumulative): ``packets``, ``crc_errors`` (28-byte candidates
+    with a header but a bad CRC) and ``bytes_discarded`` (bytes skipped
+    while searching for a valid packet).
+    """
+
+    def __init__(self, parser: Optional[PacketParser] = None) -> None:
+        self._parser = parser or PacketParser()
+        self._buffer = bytearray()
+        self.packets = 0
+        self.crc_errors = 0
+        self.bytes_discarded = 0
+
+    def reset(self) -> None:
+        """Clears the buffer and all counters."""
+        self._buffer.clear()
+        self.packets = self.crc_errors = self.bytes_discarded = 0
+
+    def feed(self, data: bytes) -> List[TelemetryPacket]:
+        """
+        Adds received bytes and returns every complete, valid packet found.
+        """
+        buf = self._buffer
+        buf.extend(data)
+        out: List[TelemetryPacket] = []
+        while True:
+            idx = buf.find(PACKET_HEADER)
+            if idx < 0:
+                # Keep a trailing 0xAA: it may be the first half of a header.
+                keep = 1 if buf[-1:] == PACKET_HEADER[:1] else 0
+                self.bytes_discarded += len(buf) - keep
+                del buf[:len(buf) - keep]
+                break
+            if idx > 0:
+                self.bytes_discarded += idx
+                del buf[:idx]
+            if len(buf) < PACKET_SIZE:
+                break
+            pkt = self._parser.parse(bytes(buf[:PACKET_SIZE]))
+            if pkt is None:
+                self.crc_errors += 1
+                self.bytes_discarded += 1
+                del buf[:1]
+                continue
+            del buf[:PACKET_SIZE]
+            self.packets += 1
+            out.append(pkt)
+        return out

@@ -79,6 +79,11 @@ class CSVLogger:
             if self._row_count % 50 == 0 and self._file:
                 self._file.flush()
 
+    @property
+    def row_count(self) -> int:
+        """Rows written in the current session."""
+        return self._row_count
+
     def end_session(self) -> int:
         """
         Flushes and closes the active file handle.
