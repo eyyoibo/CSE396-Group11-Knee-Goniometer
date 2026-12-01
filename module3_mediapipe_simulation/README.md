@@ -84,6 +84,16 @@ Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 12
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid`. Invalid frames leave the angle columns empty.
 
+### Static accuracy test
+
+Hold the knee still at known angles (e.g. 0, 30, 60, 90 deg, ~5 s each, measured with a goniometer) while recording a CSV, then:
+
+```bash
+python scripts/analyze_static_holds.py sag_diz_01.csv --ref 0 30 60 90 --plot sag_diz_01.png
+```
+
+The script detects the still periods automatically, averages the middle of each hold and prints per-hold error, MAE, RMSE, bias and max error. If the number of holds found differs from `--ref`, check the plot and adjust `--max-std` / `--min-hold`.
+
 > MediaPipe 0.10.30+ no longer includes the legacy `mp.solutions.pose` API; this module uses the Tasks API, which needs the downloaded `.task` model file (git-ignored).
 
 ## Dependencies & Installation
