@@ -28,7 +28,8 @@ extern "C" {
 #define COUNTS_PER_REV          (ENCODER_PPR * QUADRATURE_MULTIPLIER)  /* 20000 */
 #define DEG_PER_COUNT           (360.0f / (float)COUNTS_PER_REV)       /* 0.018 */
 
-/** Streaming frequency */
+/** Streaming frequency (power-on default; a host 'R' command can change
+ *  the live rate at runtime - see config_command_t below) */
 #define TX_FREQ_HZ              50          /* 50 Hz streaming rate             */
 #define TX_PERIOD_MS            (1000 / TX_FREQ_HZ)                    /* 20 ms */
 
@@ -44,12 +45,41 @@ extern "C" {
 
 /**
  * @brief Single-byte ASCII control commands received over Bluetooth SPP.
+ *
+ * These act the instant the byte arrives and need no terminator.
  */
 typedef enum {
     CMD_ZERO    = 'Z',   /**< Calibrate current encoder counts to 0.0 degrees */
-    CMD_START   = 'S',   /**< Start continuous 50 Hz telemetry streaming       */
-    CMD_PAUSE   = 'P'    /**< Pause telemetry streaming                        */
+    CMD_START   = 'S',   /**< Start continuous telemetry streaming            */
+    CMD_PAUSE   = 'P'    /**< Pause telemetry streaming                       */
 } command_t;
+
+/**
+ * @brief First letter of a settings command line, terminated by a newline.
+ *
+ * These change, while the device runs, the measurement settings that
+ * config.h only supplies power-on defaults for. Nothing is written to
+ * flash: a restart returns to the config.h values.
+ *
+ *   R<hz>          stream rate in Hz, TX_FREQ_MIN_HZ..TX_FREQ_MAX_HZ  ("R50")
+ *   F<nanoseconds> PCNT glitch filter width, 0 = off                  ("F1000")
+ *   G<ratio>       knee angle per encoder shaft angle                 ("G2.0")
+ *   D<left>,<right> counting direction of each encoder, +1 or -1      ("D1,-1")
+ *   C<0|1>         clamp the angle to [ANGLE_MIN_DEG, ANGLE_MAX_DEG]  ("C1")
+ *
+ * The host-side encoder/decoder for exactly these lines lives in
+ * shared/device_commands.py; keep the two in step.
+ */
+typedef enum {
+    CFG_RATE      = 'R',  /**< Telemetry packet rate (Hz)                     */
+    CFG_FILTER    = 'F',  /**< PCNT glitch filter width (ns), 0 = disabled    */
+    CFG_RATIO     = 'G',  /**< Knee angle per encoder shaft angle             */
+    CFG_DIRECTION = 'D',  /**< Per-encoder counting direction, +1 / -1        */
+    CFG_CLAMP     = 'C'   /**< Angle clamping on / off                        */
+} config_command_t;
+
+/** Longest settings line accepted, including the terminator. */
+#define CONFIG_LINE_MAX         32
 
 /* ===================== Device State Definitions ===================== */
 

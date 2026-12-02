@@ -129,12 +129,62 @@ pio run --target upload
 pio device monitor --baud 115200
 ```
 
-## Terminal Test (no Bluetooth/GUI needed, real board required)
+## Unit Tests (no board required)
 
-See [docs/NEXT_STEPS.md](docs/NEXT_STEPS.md) for how to watch live
-angle/count values on `pio device monitor` while rotating an encoder by
-hand, and for the GPIO loopback self-test to use while the real encoder
-signal lines are disconnected for soldering.
+`src/packet_core.c` holds the CRC-16, pulse-to-angle and packet-framing maths
+and includes no ESP-IDF header, so it compiles and is tested on the host:
+
+```bash
+gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
+    -o build/test_packet_core \
+    tests/module1_hardware_encoder/test_packet_core.c \
+    module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+```
+
+The suite checks the CRC reference vector `0x29B1`, the issue_04 bench angles
+(0/30/60/90/120°), the zero offset, direction and brace ratio, clamping, the
+28-byte layout and the consistency of `config.h` with
+`telemetry_packet.h`. It runs in CI on every push.
+
+## Terminal Test (real board, no Bluetooth or GUI needed)
+
+`debug_print_task` in `src/main.c` prints both encoders every 200 ms to the
+USB serial console, independently of Bluetooth and of the streaming state, so
+the very first bench check needs nothing but a USB cable:
+
+```text
+LEFT  count=   123 angle=   2.21 deg | RIGHT count=     0 angle=   0.00 deg | dropped=0
+```
+
+1. `pio run --target upload` to flash, then `pio device monitor --baud 115200`.
+2. Turn an encoder shaft by hand: the counts must change immediately. If they
+   do not, the wiring or the pin map is wrong — the AM26LV32 pinout is the
+   first thing to re-check, as its order is not intuitive (pins 4 and 12 are
+   *enable*, pin 5 is an *output*; the correct table is in
+   [docs/WIRING.md](docs/WIRING.md) §2).
+3. Turn exactly one full revolution: the count must change by **20000**
+   (5000 PPR × 4), which is the issue_01 acceptance criterion.
+4. If a knee reads a negative angle when it bends, flip that side's
+   `*_ENCODER_DIRECTION` in `include/config.h` — with mirror-mounted encoders
+   one of them counting the other way is normal. For a geared two-joint
+   brace, set `KNEE_ANGLE_PER_ENCODER_ANGLE` to `2.0f`.
+5. Verify with a multimeter or scope that the AM26LV32 outputs (pins 3, 5,
+   11, 13) stay at 3.3 V logic level, and correct `docs/WIRING.md` if the
+   built circuit differs.
+
+While the real encoder lines are unsoldered, set
+`ENABLE_QUADRATURE_SELF_TEST` to 1 in `include/config.h` and reflash: the
+firmware then bit-bangs a synthetic quadrature signal on `GPIO_SELFTEST_A/B`
+to jumper into an encoder input, which proves the PCNT, angle and output path
+with two wires ([docs/BREADBOARD_ASSEMBLY.md](docs/BREADBOARD_ASSEMBLY.md)
+§2).
+
+Bluetooth side (issue_03): pair with `ESP32_GONIOMETER` (PIN `1234`), then
+send `S` (streaming starts), `P` (stops) and `Z` (angles restart near zero)
+from any SPP terminal — or use Module 2, whose Link health panel counts the
+rate, lost packets, CRC errors and restarts for the 5-minute stress test.
+Angle calibration (issue_04): compare 0/30/60/90/120° against a calibrated
+goniometer; the mean absolute error must stay within 2°.
 
 ## TODO Checklist
 
