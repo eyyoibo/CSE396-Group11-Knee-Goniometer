@@ -56,27 +56,29 @@ class CameraCapture:
             True if the stream is open.
         """
         self._capture = None
-        if not self.is_file and sys.platform.startswith("win"):
-            # DirectShow opens USB webcams in ~1 s; the default MSMF backend
-            # can take 5-10 s. Fall back to the default if it fails.
-            cap = cv2.VideoCapture(self.camera_id, cv2.CAP_DSHOW)
-            if cap.isOpened():
-                self._capture = cap
-            else:
+        if self.is_file:
+            cap = cv2.VideoCapture(self.camera_id)
+            if not cap.isOpened():
+                return False
+            self._capture = cap
+        else:
+            # Default backend first (the one the camera index numbering in the
+            # docs refers to); on Windows try DirectShow only if the default
+            # backend cannot deliver a frame. Each candidate must return a
+            # real frame, not just report "opened".
+            backends = [cv2.CAP_ANY]
+            if sys.platform.startswith("win"):
+                backends.append(cv2.CAP_DSHOW)
+            for backend in backends:
+                cap = cv2.VideoCapture(self.camera_id, backend)
+                if cap.isOpened():
+                    self._configure(cap)
+                    if self._delivers_frames(cap):
+                        self._capture = cap
+                        break
                 cap.release()
-        if self._capture is None:
-            self._capture = cv2.VideoCapture(self.camera_id)
-        if not self._capture.isOpened():
-            self._capture = None
-            return False
-
-        if not self.is_file:
-            if self.use_mjpg:
-                self._capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-            self._capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            self._capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            self._capture.set(cv2.CAP_PROP_FPS, self.fps)
-            self._capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if self._capture is None:
+                return False
 
         actual_w = int(self._capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         actual_h = int(self._capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -89,6 +91,24 @@ class CameraCapture:
         self._start_time = time.perf_counter()
         self._frame_count = 0
         return True
+
+    def _configure(self, cap: "cv2.VideoCapture") -> None:
+        if self.use_mjpg:
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(cv2.CAP_PROP_FPS, self.fps)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    @staticmethod
+    def _delivers_frames(cap: "cv2.VideoCapture", tries: int = 20) -> bool:
+        """Some drivers report 'opened' but never return a frame."""
+        for _ in range(tries):
+            ok, frame = cap.read()
+            if ok and frame is not None and frame.size > 0:
+                return True
+            time.sleep(0.05)
+        return False
 
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
