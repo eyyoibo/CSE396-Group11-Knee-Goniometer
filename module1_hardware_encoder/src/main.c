@@ -390,6 +390,15 @@ static void bluetooth_spp_init(void)
     ESP_ERROR_CHECK(esp_bluedroid_enable());
 
     ESP_ERROR_CHECK(esp_bt_gap_set_device_name(BT_DEVICE_NAME));
+
+    /* Legacy pairing: with a FIXED pin type the Bluedroid stack answers the
+     * host's PIN request itself. With the default (variable) pin type the
+     * request would need a GAP callback, which this firmware does not have,
+     * so pairing from Windows would never complete. */
+    esp_bt_pin_code_t pin_code = {0};
+    memcpy(pin_code, BT_PAIRING_PIN, sizeof(BT_PAIRING_PIN) - 1);
+    ESP_ERROR_CHECK(esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED,
+                                       (uint8_t)(sizeof(BT_PAIRING_PIN) - 1), pin_code));
     ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
 
     ESP_ERROR_CHECK(esp_spp_register_callback(spp_event_handler));
