@@ -46,14 +46,16 @@ MAPPING = {
 
 def ensure_milestones():
     print(f"Checking existing milestones on {REPO}...")
-    res = subprocess.run(["gh", "api", f"repos/{REPO}/milestones"], capture_output=True, text=True, check=True)
+    res = subprocess.run(["gh", "api", f"repos/{REPO}/milestones"],
+                         capture_output=True, text=True, check=True)
     existing = [m["title"] for m in json.loads(res.stdout)]
     print(f"Existing milestones: {existing}")
 
     for m in REQUIRED_MILESTONES:
         if m not in existing:
             print(f"Creating milestone: {m}")
-            subprocess.run(["gh", "api", f"repos/{REPO}/milestones", "-f", f"title={m}"], capture_output=True, check=True)
+            subprocess.run(["gh", "api", f"repos/{REPO}/milestones", "-f", f"title={m}"],
+                           capture_output=True, check=True)
 
 
 def update_issues():
@@ -80,7 +82,8 @@ def update_issues():
             temp_name = tf.name
 
         try:
-            cmd = ["gh", "issue", "edit", str(issue_num), "--repo", REPO, "--title", title, "--body-file", temp_name]
+            cmd = ["gh", "issue", "edit", str(issue_num), "--repo", REPO,
+                   "--title", title, "--body-file", temp_name]
             if milestone:
                 cmd.extend(["--milestone", milestone])
             subprocess.run(cmd, capture_output=True, text=True, check=True)

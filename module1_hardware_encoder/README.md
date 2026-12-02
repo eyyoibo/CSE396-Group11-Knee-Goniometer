@@ -134,6 +134,10 @@ pio device monitor --baud 115200
 `src/packet_core.c` holds the CRC-16, pulse-to-angle and packet-framing maths
 and includes no ESP-IDF header, so it compiles and is tested on the host:
 
+```bat
+run\test_module1.bat
+```
+
 ```bash
 gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
     -o build/test_packet_core \
@@ -148,6 +152,10 @@ The suite checks the CRC reference vector `0x29B1`, the issue_04 bench angles
 
 ## Terminal Test (real board, no Bluetooth or GUI needed)
 
+```bat
+run\module1_monitor.bat
+```
+
 `debug_print_task` in `src/main.c` prints both encoders every 200 ms to the
 USB serial console, independently of Bluetooth and of the streaming state, so
 the very first bench check needs nothing but a USB cable:
@@ -156,7 +164,8 @@ the very first bench check needs nothing but a USB cable:
 LEFT  count=   123 angle=   2.21 deg | RIGHT count=     0 angle=   0.00 deg | dropped=0
 ```
 
-1. `pio run --target upload` to flash, then `pio device monitor --baud 115200`.
+1. `run\module1_build.bat upload` to flash, then `run\module1_monitor.bat`
+   (or `pio run --target upload` and `pio device monitor --baud 115200`).
 2. Turn an encoder shaft by hand: the counts must change immediately. If they
    do not, the wiring or the pin map is wrong — the AM26LV32 pinout is the
    first thing to re-check, as its order is not intuitive (pins 4 and 12 are

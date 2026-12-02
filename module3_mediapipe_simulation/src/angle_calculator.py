@@ -43,8 +43,11 @@ class AngleCalculator:
             used instead of 0.0 so that a degenerate frame is never mistaken
             for a fully extended knee.
         """
-        u = np.array([hip_point[0] - knee_point[0], hip_point[1] - knee_point[1]], dtype=np.float64)
-        v = np.array([ankle_point[0] - knee_point[0], ankle_point[1] - knee_point[1]], dtype=np.float64)
+        # Thigh and shank vectors, both starting at the knee.
+        u = np.array([hip_point[0] - knee_point[0],
+                      hip_point[1] - knee_point[1]], dtype=np.float64)
+        v = np.array([ankle_point[0] - knee_point[0],
+                      ankle_point[1] - knee_point[1]], dtype=np.float64)
 
         norm_u = np.linalg.norm(u)
         norm_v = np.linalg.norm(v)

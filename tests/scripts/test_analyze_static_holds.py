@@ -8,7 +8,7 @@ import pytest
 
 _spec = importlib.util.spec_from_file_location(
     "analyze_static_holds",
-    Path(__file__).resolve().parent.parent / "scripts" / "analyze_static_holds.py",
+    Path(__file__).resolve().parents[2] / "scripts" / "analyze_static_holds.py",
 )
 ash = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ash)

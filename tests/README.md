@@ -1,31 +1,85 @@
 # Test Infrastructure
 
-This directory contains standalone unit test suites for the project. Tests are run using `pytest`.
+Every module has its own test suite, in its own folder, runnable on its own
+and without hardware. The folder names mirror the module folders at the
+repository root.
+
+```text
+tests/
+├── module1_hardware_encoder/      # C, compiled with gcc on the host
+├── module2_interface_rmse/        # pytest
+├── module3_mediapipe_simulation/  # pytest
+├── shared/                        # pytest (cross-module packet layer)
+└── scripts/                       # pytest (analysis CLI tools)
+```
+
+Module 4 keeps its Jest suites next to the code they test, as is usual for
+React Native: `module4_mobile_app/src/**/__tests__/`.
 
 ## Test Suites
 
-| File | Target Module | Scope |
-|------|---------------|-------|
-| `test_packet_parser.py` | Shared | 28-byte packet parsing, CRC16 verification, error recovery |
-| `test_angle_calculator.py` | Module 3 | Vector dot product angle math, low-pass filter, interpolation |
-| `test_analysis_engine.py` | Module 2 | Sliding window RMSE/MAE metrics, Bland-Altman statistics |
+| File | Target | Scope |
+|---|---|---|
+| `module1_hardware_encoder/test_packet_core.c` | Module 1 | CRC-16/CCITT-FALSE (reference vector `0x29B1`), pulse-to-angle conversion at the issue_04 bench angles, zero offset, direction and brace ratio, clamping, the 28-byte packet layout, `config.h` / `telemetry_packet.h` consistency |
+| `module2_interface_rmse/test_analysis_engine.py` | Module 2 | Sliding-window RMSE / MAE, Bland-Altman bias, SD and limits of agreement, NaN masking |
+| `module2_interface_rmse/test_comparison.py` | Module 2 | Encoder history on the PC clock, linear interpolation, camera pairing, window and session statistics |
+| `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
+| `module2_interface_rmse/test_stick_figure.py` | Module 2 | Pure leg geometry of the stick figure (no Qt widget is shown) |
+| `module2_interface_rmse/test_simulated_link.py` | Module 2 | Built-in ESP32 simulator: idle until `S`, valid packets, `Z` zeroing, and the `R` / `F` / `G` / `D` / `C` settings commands |
+| `module3_mediapipe_simulation/test_angle_calculator.py` | Module 3 | 2D vector dot-product angle, degenerate geometry, ankle angle, zero-phase Butterworth filter, interpolation onto encoder timestamps |
+| `module3_mediapipe_simulation/test_pose_pipeline.py` | Module 3 | Normalized-to-pixel conversion, landmark extraction, camera-facing leg selection with hysteresis, visibility screening, causal online filters, `analyze_landmarks()` with fake landmarks |
+| `module3_mediapipe_simulation/test_simulation_renderer.py` | Module 3 | Skeleton overlay, angle arc and HUD drawing on a synthetic frame |
+| `shared/test_packet_parser.py` | Shared | 28-byte packet parsing, CRC verification, header search, malformed input rejection |
+| `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
+| `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |
+| `shared/test_device_commands.py` | Shared | Host-to-firmware command codec: builders, range limits, `parse()` round-trip, malformed lines |
+| `scripts/test_analyze_static_holds.py` | Scripts | Static-hold detection and per-hold error statistics |
+
+No suite needs an ESP32, a camera, a phone or the MediaPipe model file:
+landmarks, packets and serial links are all synthesised. That is what lets
+the whole set run in CI on every push.
 
 ## Running Tests
 
+The `run/` scripts are the short way (they also locate the interpreter and
+the compiler):
+
+```bat
+run\test_module1.bat      run\test_module3.bat      run\test_all.bat
+run\test_module2.bat      run\test_module4.bat
+```
+
+Directly, from the repository root:
+
 ```bash
-# Run all test suites
-pytest tests/ -v
-
-# Run a specific test suite
-pytest tests/test_packet_parser.py -v
-
-# Run with test coverage reporting
+pytest tests/ -v                               # every Python suite
+pytest tests/module2_interface_rmse -v         # one module
+pytest tests/ -k bland_altman                  # one topic
 pytest tests/ --cov=shared --cov=module2_interface_rmse --cov=module3_mediapipe_simulation
+
+# Module 1 (firmware) on the host compiler
+gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
+    -o build/test_packet_core \
+    tests/module1_hardware_encoder/test_packet_core.c \
+    module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+
+# Module 4 (mobile)
+cd module4_mobile_app && npm test
 ```
 
 ## Testing Standards & Conventions
 
-- Every new calculation or utility function must include both positive and negative/boundary test cases.
-- Mark tests requiring physical hardware with `@pytest.mark.hardware`.
-- Mark tests requiring an optical camera or video capture device with `@pytest.mark.camera`.
-- Validate angle computation against known trigonometric vectors (0°, 45°, 90°, 180°).
+- Every new calculation or utility function must include both positive and
+  negative/boundary test cases.
+- A test must not need hardware. If it genuinely does, mark it
+  `@pytest.mark.hardware` (physical ESP32 / encoder rig) or
+  `@pytest.mark.camera` (capture device); both markers are registered in
+  `pyproject.toml` and can be excluded with `-m "not hardware"`.
+- Validate angle computation against known trigonometric vectors
+  (0°, 45°, 90°, 180°).
+- Keep Qt out of the logic under test: the Module 2 maths lives in
+  `comparison.py`, `link_stats.py`, `analysis_engine.py` and the pure
+  geometry of `stick_figure.py`, all importable without a display.
+- A firmware change that touches `packet_core.c`, `config.h` or
+  `telemetry_packet.h` belongs with a case in the Module 1 C suite; the
+  28-byte contract is also asserted from the shared Python side.

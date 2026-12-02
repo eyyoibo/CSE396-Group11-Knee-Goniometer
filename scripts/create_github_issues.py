@@ -14,7 +14,6 @@ Usage:
 """
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -42,7 +41,8 @@ def parse_issue_file(file_path: Path):
     labels = []
     if labels_match:
         raw_labels = labels_match.group(1)
-        labels = [l.strip().strip('"').strip("'") for l in raw_labels.split(",") if l.strip()]
+        labels = [item.strip().strip('"').strip("'")
+                  for item in raw_labels.split(",") if item.strip()]
 
     # Milestone
     milestone_match = re.search(r'milestone:\s*["\']?(.*?)["\']?$', fm_text, re.MULTILINE)
@@ -66,9 +66,13 @@ def parse_issue_file(file_path: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Synchronize GitHub issues from markdown specifications.")
-    parser.add_argument("--repo", type=str, default="eyyoibo/CSE396-Group11-Knee-Goniometer", help="GitHub repo (owner/repo)")
-    parser.add_argument("--dry-run", action="store_true", help="Print actions without modifying remote GitHub issues")
+    parser = argparse.ArgumentParser(
+        description="Synchronize GitHub issues from markdown specifications.")
+    parser.add_argument("--repo", type=str,
+                        default="eyyoibo/CSE396-Group11-Knee-Goniometer",
+                        help="GitHub repo (owner/repo)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print actions without modifying remote GitHub issues")
     args = parser.parse_args()
 
     issues_dir = Path(__file__).resolve().parent.parent / "docs" / "issues"
@@ -93,7 +97,8 @@ def main():
                     capture_output=True
                 )
 
-        cmd = ["gh", "issue", "create", "--title", issue_data["title"], "--body", issue_data["body"]]
+        cmd = ["gh", "issue", "create",
+               "--title", issue_data["title"], "--body", issue_data["body"]]
         for lbl in issue_data["labels"]:
             cmd.extend(["--label", lbl])
         if issue_data["milestone"]:
@@ -110,7 +115,8 @@ def main():
                 result = subprocess.run(cmd, capture_output=True, text=True, check=True)
                 print(f"  Success: {result.stdout.strip()}")
             except FileNotFoundError:
-                print("  Error: 'gh' (GitHub CLI) not found. Please install gh or run with --dry-run.")
+                print("  Error: 'gh' (GitHub CLI) not found. "
+                      "Please install gh or run with --dry-run.")
                 break
             except subprocess.CalledProcessError as e:
                 print(f"  Failed: {e.stderr.strip()}")
