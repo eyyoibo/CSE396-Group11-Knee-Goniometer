@@ -3,8 +3,10 @@
  * @brief Android runtime permissions for Bluetooth Classic.
  *
  * Android 12+ (API 31): BLUETOOTH_CONNECT (paired devices, connecting) and
- * BLUETOOTH_SCAN (discovery). Location is also requested because discovery
- * results can be location-filtered unless the app opts out in the manifest.
+ * BLUETOOTH_SCAN (discovery). Location is NOT requested: BLUETOOTH_SCAN is
+ * declared with usesPermissionFlags="neverForLocation" (by the Bluetooth
+ * library's manifest), and the app declares ACCESS_FINE_LOCATION only up to
+ * API 30 (plugins/withLegacyLocationPermission.js).
  * Android 11 and older: ACCESS_FINE_LOCATION covers discovery; connecting
  * needs no runtime permission.
  */
@@ -30,7 +32,7 @@ export async function requestBluetoothPermissions(): Promise<BluetoothPermission
     result[permission] === PermissionsAndroid.RESULTS.GRANTED;
 
   if (Number(Platform.Version) >= ANDROID_12_API) {
-    const wanted = [P.BLUETOOTH_CONNECT, P.BLUETOOTH_SCAN, P.ACCESS_FINE_LOCATION];
+    const wanted = [P.BLUETOOTH_CONNECT, P.BLUETOOTH_SCAN];
     const result = await PermissionsAndroid.requestMultiple(wanted);
     return {
       canConnect: granted(result, P.BLUETOOTH_CONNECT),

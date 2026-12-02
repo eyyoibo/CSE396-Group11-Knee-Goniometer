@@ -92,8 +92,8 @@ describe('SettingsScreen', () => {
   it('shows storage usage and deletes all sessions after confirmation', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert');
     const { store, telemetry } = await renderWithTelemetry(<SettingsScreen />);
-    await store.save(summary('session_a'), SAMPLES);
-    await store.save(summary('session_b'), SAMPLES);
+    await store.save(summary('session_20261130_101500'), SAMPLES);
+    await store.save(summary('session_20261130_113000'), SAMPLES);
     await act(async () => telemetry().notifyHistoryChanged());
     await flush();
     expect(screen.getByText(/^2 saved sessions\s+·\s+\d+ B$/)).toBeTruthy();

@@ -19,9 +19,14 @@
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.BLUETOOTH_SCAN",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.BLUETOOTH_SCAN"
       ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
+      "allowBackup": false,
       "predictiveBackGestureEnabled": false
     },
     "plugins": [
@@ -35,6 +40,7 @@
         }
       ],
       "./plugins/withBluetoothClassicBuildConfig",
+      "./plugins/withLegacyLocationPermission",
       "expo-sharing"
     ]
   }

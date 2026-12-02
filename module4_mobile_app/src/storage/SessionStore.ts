@@ -5,6 +5,17 @@
  * FileSessionStore keeps one CSV file per session plus a small JSON index
  * (the summaries shown in the History list) in the app's document directory.
  * MemorySessionStore implements the same interface for tests.
+ *
+ * Robustness of the file store:
+ *  - Operations run one at a time, so concurrent saves/deletes cannot drop
+ *    each other's index entries.
+ *  - The index is written to a temporary file and then moved into place, so
+ *    an interrupted write never leaves a half-written index.
+ *  - Index entries are validated on every read; CSV paths are derived from
+ *    validated ids only.
+ *  - A damaged index is kept as index.corrupt.json and rebuilt from the CSV
+ *    files; CSV files missing from the index (e.g. after a crash) are added back.
+ *  - clear() removes the whole sessions folder, including any stray files.
  */
 
 import { Directory, File, Paths } from 'expo-file-system';
@@ -12,6 +23,13 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { SESSIONS_DIR, SESSIONS_INDEX_FILE } from '../config/recording';
 import { csvToSamples, samplesToCsv } from '../recording/csv';
 import { SessionSample, SessionSummary } from '../recording/types';
+import {
+  idFromFileName,
+  isValidSessionId,
+  sanitizeSummary,
+  sessionFileName,
+  summaryFromSamples,
+} from './sessionIndex';
 
 export interface SessionStore {
   /** Saved sessions, newest first. */
@@ -33,20 +51,45 @@ export interface StorageInfo {
   bytes: number;
 }
 
+/** Temporary file the index is written to before it replaces index.json. */
+export const SESSIONS_INDEX_TMP_FILE = `${SESSIONS_INDEX_FILE}.tmp`;
+
+/** Where a damaged index is kept for inspection. */
+export const SESSIONS_INDEX_CORRUPT_FILE = 'index.corrupt.json';
+
 const newestFirst = (a: SessionSummary, b: SessionSummary) => b.startedAt - a.startedAt;
+
+/** Throws for ids that are not session ids (e.g. containing path separators). */
+function assertValidId(id: string): void {
+  if (!isValidSessionId(id)) {
+    throw new Error(`Invalid session id: ${id}`);
+  }
+}
 
 /** Makes the id unique by appending _2, _3, ... if needed. */
 function uniqueSummary(summary: SessionSummary, existing: readonly SessionSummary[]): SessionSummary {
   const taken = new Set(existing.map((s) => s.id));
-  let id = summary.id;
+  let { id } = summary;
   for (let n = 2; taken.has(id); n += 1) {
     id = `${summary.id}_${n}`;
   }
-  return { ...summary, id, fileName: `${id}.csv` };
+  return { ...summary, id, fileName: sessionFileName(id) };
+}
+
+interface IndexRead {
+  entries: SessionSummary[];
+  /** The index file exists but is not a JSON array. */
+  corrupt: boolean;
 }
 
 export class FileSessionStore implements SessionStore {
   private dirCache: Directory | null = null;
+
+  /** Tail of the operation queue; every public operation waits for the previous one. */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** Orphaned CSV files have been looked for (once per store instance). */
+  private reconciled = false;
 
   /** baseDir defaults to the app's document directory (resolved on first use). */
   constructor(private readonly baseDir?: Directory) {}
@@ -58,58 +101,75 @@ export class FileSessionStore implements SessionStore {
     return this.dirCache;
   }
 
-  async list(): Promise<SessionSummary[]> {
-    return (await this.readIndex()).sort(newestFirst);
+  list(): Promise<SessionSummary[]> {
+    return this.run(async () => (await this.loadIndex()).sort(newestFirst));
   }
 
-  async save(summary: SessionSummary, samples: readonly SessionSample[]): Promise<SessionSummary> {
-    this.ensureDir();
-    const index = await this.readIndex();
-    const saved = uniqueSummary(summary, index);
-    const file = new File(this.dir, saved.fileName);
-    file.create({ overwrite: true });
-    await file.write(samplesToCsv(samples));
-    await this.writeIndex([...index, saved]);
-    return saved;
+  save(summary: SessionSummary, samples: readonly SessionSample[]): Promise<SessionSummary> {
+    return this.run(async () => {
+      this.ensureDir();
+      const index = await this.loadIndex();
+      const saved = uniqueSummary(summary, index);
+      const file = new File(this.dir, saved.fileName);
+      file.create({ overwrite: true });
+      await file.write(samplesToCsv(samples));
+      await this.writeIndex([...index, saved]);
+      return saved;
+    });
   }
 
-  async loadSamples(id: string): Promise<SessionSample[]> {
-    return csvToSamples(await new File(this.dir, `${id}.csv`).text());
+  loadSamples(id: string): Promise<SessionSample[]> {
+    return this.run(async () => {
+      assertValidId(id);
+      return csvToSamples(await new File(this.dir, sessionFileName(id)).text());
+    });
   }
 
-  async remove(id: string): Promise<void> {
-    const file = new File(this.dir, `${id}.csv`);
-    if (file.exists) {
-      file.delete();
-    }
-    const index = await this.readIndex();
-    await this.writeIndex(index.filter((s) => s.id !== id));
-  }
-
-  fileUri(id: string): string {
-    return new File(this.dir, `${id}.csv`).uri;
-  }
-
-  async storageInfo(): Promise<StorageInfo> {
-    const index = await this.readIndex();
-    const bytes = index.reduce((sum, s) => {
-      const file = new File(this.dir, s.fileName);
-      return sum + (file.exists ? file.size ?? 0 : 0);
-    }, 0);
-    return { sessionCount: index.length, bytes };
-  }
-
-  async clear(): Promise<void> {
-    const index = await this.readIndex();
-    index.forEach((s) => {
-      const file = new File(this.dir, s.fileName);
+  remove(id: string): Promise<void> {
+    return this.run(async () => {
+      assertValidId(id);
+      const file = new File(this.dir, sessionFileName(id));
       if (file.exists) {
         file.delete();
       }
+      const index = await this.loadIndex();
+      if (index.some((s) => s.id === id)) {
+        await this.writeIndex(index.filter((s) => s.id !== id));
+      }
     });
-    if (this.dir.exists) {
-      await this.writeIndex([]);
-    }
+  }
+
+  fileUri(id: string): string {
+    assertValidId(id);
+    return new File(this.dir, sessionFileName(id)).uri;
+  }
+
+  storageInfo(): Promise<StorageInfo> {
+    return this.run(async () => {
+      const index = await this.loadIndex();
+      const bytes = index.reduce((sum, s) => {
+        const file = new File(this.dir, sessionFileName(s.id));
+        return sum + (file.exists ? file.size ?? 0 : 0);
+      }, 0);
+      return { sessionCount: index.length, bytes };
+    });
+  }
+
+  clear(): Promise<void> {
+    return this.run(async () => {
+      // Removing the folder also removes files the index does not know about.
+      if (this.dir.exists) {
+        this.dir.delete();
+      }
+      this.reconciled = true;
+    });
+  }
+
+  /** Queues `task` after every earlier operation, whether that one succeeded or not. */
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task, task);
+    this.queue = result.catch(() => undefined);
+    return result;
   }
 
   private ensureDir(): void {
@@ -122,27 +182,83 @@ export class FileSessionStore implements SessionStore {
     return new File(this.dir, SESSIONS_INDEX_FILE);
   }
 
-  private async readIndex(): Promise<SessionSummary[]> {
-    const file = this.indexFile();
-    if (!this.dir.exists || !file.exists) {
+  /**
+   * The validated index. On the first read (and whenever the index is damaged)
+   * CSV files missing from it are recovered and the repaired index is saved.
+   */
+  private async loadIndex(): Promise<SessionSummary[]> {
+    if (!this.dir.exists) {
       return [];
     }
-    try {
-      const parsed: unknown = JSON.parse(await file.text());
-      return Array.isArray(parsed) ? (parsed as SessionSummary[]) : [];
-    } catch {
-      // A corrupt index should not lock the user out of new recordings.
-      return [];
+    const { entries, corrupt } = await this.readIndexFile();
+    if (this.reconciled && !corrupt) {
+      return entries;
     }
+    if (corrupt) {
+      await this.indexFile().move(new File(this.dir, SESSIONS_INDEX_CORRUPT_FILE), { overwrite: true });
+    }
+    const recovered = await this.recoverOrphans(entries);
+    this.reconciled = true;
+    const repaired = [...entries, ...recovered];
+    if (corrupt || recovered.length > 0) {
+      await this.writeIndex(repaired);
+    }
+    return repaired;
   }
 
-  private async writeIndex(index: readonly SessionSummary[]): Promise<void> {
-    this.ensureDir();
+  private async readIndexFile(): Promise<IndexRead> {
     const file = this.indexFile();
     if (!file.exists) {
-      file.create();
+      return { entries: [], corrupt: false };
     }
-    await file.write(JSON.stringify(index));
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await file.text());
+    } catch {
+      return { entries: [], corrupt: true };
+    }
+    if (!Array.isArray(parsed)) {
+      return { entries: [], corrupt: true };
+    }
+    // Invalid or duplicate entries are dropped; their CSV files are recovered as orphans.
+    const seen = new Set<string>();
+    const entries: SessionSummary[] = [];
+    parsed.forEach((raw) => {
+      const summary = sanitizeSummary(raw);
+      if (summary !== null && !seen.has(summary.id)) {
+        seen.add(summary.id);
+        entries.push(summary);
+      }
+    });
+    return { entries, corrupt: false };
+  }
+
+  /** Summaries for session CSV files that the index does not list. */
+  private async recoverOrphans(known: readonly SessionSummary[]): Promise<SessionSummary[]> {
+    const knownIds = new Set(known.map((s) => s.id));
+    const recovered: SessionSummary[] = [];
+    for (const item of this.dir.list()) {
+      if (item instanceof File) {
+        const id = idFromFileName(item.name);
+        if (id !== null && !knownIds.has(id)) {
+          try {
+            recovered.push(summaryFromSamples(id, csvToSamples(await item.text())));
+          } catch {
+            // Not a readable session CSV: leave it out of the list.
+          }
+        }
+      }
+    }
+    return recovered;
+  }
+
+  /** Writes the index atomically: temporary file first, then moved over index.json. */
+  private async writeIndex(index: readonly SessionSummary[]): Promise<void> {
+    this.ensureDir();
+    const tmp = new File(this.dir, SESSIONS_INDEX_TMP_FILE);
+    tmp.create({ overwrite: true });
+    await tmp.write(JSON.stringify(index));
+    await tmp.move(this.indexFile(), { overwrite: true });
   }
 }
 
@@ -161,6 +277,7 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async loadSamples(id: string): Promise<SessionSample[]> {
+    assertValidId(id);
     const entry = this.sessions.get(id);
     if (entry === undefined) {
       throw new Error(`Session not found: ${id}`);
@@ -169,11 +286,13 @@ export class MemorySessionStore implements SessionStore {
   }
 
   async remove(id: string): Promise<void> {
+    assertValidId(id);
     this.sessions.delete(id);
   }
 
   fileUri(id: string): string {
-    return `memory://sessions/${id}.csv`;
+    assertValidId(id);
+    return `memory://sessions/${sessionFileName(id)}`;
   }
 
   async storageInfo(): Promise<StorageInfo> {

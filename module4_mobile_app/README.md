@@ -137,6 +137,28 @@ timestamp_ms,seq,left_count,right_count,left_angle,right_angle
 - `timestamp_ms` is the ESP32 timestamp; angles are in degrees with 3 decimals.
 - Recording is capped at 1 hour (180,000 samples). A longer session is saved up to the cap and marked as cut off.
 - The angle unit setting does not affect the CSV; it is always degrees.
+- If `index.json` is damaged, it is kept as `index.corrupt.json` and the list is rebuilt from the CSV files; CSV files missing from the index (for example after a crash) are added back. Rebuilt sessions are labelled "Recovered", and their duration is the span of the timestamps, so it includes any pauses.
+
+## Security & Privacy
+
+The recorded knee angles are health-related data, so the app keeps them on the phone and asks for as little as possible.
+
+- **Local only.** Sessions and settings live in the app's private document folder. The app makes no network requests (the `INTERNET` permission is only used by the development server). Data leaves the phone only when the user exports a CSV through the share sheet.
+- **No cloud backup.** `android.allowBackup` is `false`, so Android does not copy sessions or the last device address to Google Drive or to a new phone.
+- **Delete All really deletes.** "Delete All Sessions" removes the whole `sessions/` folder, including files the index does not list.
+- **Permissions.**
+
+  | Permission | Android | Why |
+  |---|---|---|
+  | `BLUETOOTH_CONNECT` | 12+ | List paired devices and connect |
+  | `BLUETOOTH_SCAN` (`neverForLocation`) | 12+ | Find nearby devices; not used to derive location |
+  | `ACCESS_FINE_LOCATION` | 11 and older only | Required by older Android for Bluetooth discovery |
+  | `BLUETOOTH`, `BLUETOOTH_ADMIN` | 11 and older only | Legacy Bluetooth access |
+
+  Location is limited to Android 11 and older by `plugins/withLegacyLocationPermission.js`. Storage and overlay permissions added by dependencies are removed with `android.blockedPermissions` in `app.json`.
+- **Bluetooth link.** The SPP socket is opened with `secure: true`: the link is encrypted and the phone must be paired with the ESP32.
+- **Untrusted input.** Bytes from Bluetooth are only accepted as CRC-checked 28-byte packets, and a malformed chunk is dropped without crashing the app. Stored files (`settings.json`, `index.json`) are validated field by field when read, and CSV paths are built only from validated session ids.
+- **Dependency audit.** `npm audit` reports moderate advisories in `minimatch` and `glob`. They come from build and test tools (`jest`, `@expo/fingerprint`) and are not part of the app installed on the phone. `npm audit fix --force` would downgrade Expo and Jest and break the project, so they are accepted until Expo ships updated tooling. Re-run `npm audit --omit=dev` after every Expo upgrade.
 
 ## Windows Build Notes
 
@@ -157,14 +179,14 @@ These problems came up when building on Windows and are already handled in the r
 
 ### Automated tests
 
-`npm run verify` runs about 180 tests. They cover the protocol (CRC, packet decode, chunked and corrupted streams), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage, settings, and every screen.
+`npm run verify` runs about 200 tests. They cover the protocol (CRC, packet decode, chunked and corrupted streams), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage (including index recovery and validation), settings, permissions, config plugins, and every screen.
 
 ### Real-device checklist
 
 Run this with the ESP32 firmware before a demo or a release.
 
 **Connection**
-- [ ] The Connect tab shows the permission prompt on first use; after allowing it, no warning remains.
+- [ ] The Connect tab shows the permission prompt on first use; after allowing it, no warning remains. On Android 12+ only "Nearby devices" is asked, never location.
 - [ ] With Bluetooth turned off, the warning and the "Turn On" button appear.
 - [ ] Scan finds `ESP32_GONIOMETER` with the "Goniometer" tag and an RSSI value.
 - [ ] Tapping the device connects; the banner turns green.
