@@ -9,14 +9,49 @@ Stopping: ``request_stop()`` sets a thread-safe flag that is checked while
 the camera is still opening and before every frame, so a stop request made
 during the (slow) camera start-up is not lost.
 
+``CameraScanner`` does the same for device discovery: probing camera indices
+takes a second or two per device, far too long for the UI thread.
+
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
 import threading
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QImage
+
+
+class CameraScanner(QThread):
+    """
+    Finds the usable camera indices in a background thread.
+
+    Signals:
+        found(list): ``[(index, label)]`` for every camera that returned a
+            real frame, in index order; empty if none did.
+        failed(str): the vision packages are missing, so nothing was probed.
+    """
+
+    found = pyqtSignal(list)
+    failed = pyqtSignal(str)
+
+    def __init__(self, max_index: int = 5, parent=None) -> None:
+        super().__init__(parent)
+        self.max_index = max_index
+
+    def run(self) -> None:
+        try:
+            from module3_mediapipe_simulation.src.camera_capture import list_cameras
+        except ImportError as exc:
+            self.failed.emit(f"Camera packages missing ({exc}). Install "
+                             "module3_mediapipe_simulation/requirements.txt.")
+            return
+        try:
+            cameras: List[Tuple[int, str]] = list_cameras(self.max_index)
+        except Exception as exc:  # a broken driver can raise from OpenCV
+            self.failed.emit(f"Camera scan failed: {exc}")
+            return
+        self.found.emit(cameras)
 
 
 class CameraWorker(QThread):

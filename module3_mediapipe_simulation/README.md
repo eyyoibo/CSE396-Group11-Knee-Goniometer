@@ -72,7 +72,16 @@ The rendering engine overlays the following graphics onto the real-time video fe
 
 ## Running the Live Pipeline
 
-From the repository root:
+On Windows, the scripts in [`../run/`](../run/) wrap all of this:
+
+```bat
+run\setup.bat                        :: once: .venv + packages + pose model
+run\module3_camera.bat               :: start the camera application
+run\module3_camera.bat --camera 1    :: extra arguments go to the pipeline
+run\test_module3.bat                 :: this module's own test suite
+```
+
+Manually, from the repository root:
 
 ```bash
 pip install -r module3_mediapipe_simulation/requirements.txt
@@ -90,6 +99,25 @@ Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 12
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
 
 Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
+
+### Which camera index?
+
+OpenCV identifies cameras only by index, and the numbering is not stable
+across machines (a laptop's built-in camera is usually 0, an external USB
+camera 1). `camera_capture.list_cameras()` probes indices 0–5 and returns
+only those that actually deliver a frame, with the resolution and FPS the
+driver reports — an index can report itself as "open" and never produce an
+image, which is what happens with virtual cameras or a device another
+application is holding. Module 2's **Rescan** button is this function; from a
+terminal:
+
+```bash
+python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; print(list_cameras())"
+```
+
+Live capture tries the platform default backend first and falls back to
+DirectShow on Windows, because the default numbering is the one the docs and
+the `--camera` argument refer to.
 
 ### Static accuracy test
 

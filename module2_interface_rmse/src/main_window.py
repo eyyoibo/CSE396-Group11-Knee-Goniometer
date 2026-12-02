@@ -10,7 +10,13 @@ Features:
   the built-in simulator), Z / S / P commands, live knee angles and raw
   counts, link health (rate, lost packets, CRC errors, restarts, timing).
 * Camera side (Module 3): runs the MediaPipe pose stream in a background
-  thread, with a live annotated preview, knee and ankle angles.
+  thread, with a live annotated preview, knee and ankle angles. The usable
+  camera indices are detected by probing them (Rescan), because OpenCV
+  cannot enumerate devices by name.
+* Device settings: changes the encoder settings of the running firmware -
+  stream rate, PCNT glitch filter width, brace ratio, per-encoder direction
+  and angle clamping - which used to be #define values needing a reflash
+  (shared/device_commands.py).
 * Comparison: the camera knee angle is paired with the encoder angle of the
   same leg at the same moment (comparison.py); live 5 s MAE / RMSE / bias,
   session Bland–Altman bias and limits of agreement, difference plot.
@@ -39,6 +45,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -55,8 +62,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from shared import device_commands
+
 from .bluetooth_receiver import SIMULATOR_PORT, BluetoothReceiver
-from .camera_worker import CameraWorker
+from .camera_worker import CameraScanner, CameraWorker
 from .comparison import CameraPairer, EncoderHistory, LiveComparison
 from .csv_logger import CSVLogger
 from .link_stats import LinkStats
@@ -78,6 +87,10 @@ COLOR_ANKLE = "#26C6DA"
 NAN = float("nan")
 SIM_CAMERA = "sim"
 CAMERA_MATCH_S = 0.05  # max age of the camera sample attached to a CSV row
+MAX_CAMERA_INDEX = 5  # highest index the camera scan probes
+# Shown until the first camera scan finishes, and if the scan finds nothing:
+# the index numbering is the only thing OpenCV guarantees.
+FALLBACK_CAMERA_COUNT = 4
 
 
 def list_serial_ports() -> list:
@@ -122,6 +135,7 @@ class MainWindow(QMainWindow):
 
         # camera + comparison state
         self._camera: Optional[CameraWorker] = None
+        self._scanner: Optional[CameraScanner] = None
         self._stopping_cameras: list = []  # workers still shutting down
         self._sim_camera_timer: Optional[QTimer] = None
         self._sim_rng = np.random.default_rng(7)
@@ -140,6 +154,7 @@ class MainWindow(QMainWindow):
         self.refresh_ports()
         self._set_connected_ui(False)
         self._init_shortcuts()
+        self.scan_cameras()  # background probe; the UI stays usable meanwhile
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh_view)
@@ -156,6 +171,7 @@ class MainWindow(QMainWindow):
         side = QVBoxLayout()
         side.addWidget(self._build_connection_box())
         side.addWidget(self._build_command_box())
+        side.addWidget(self._build_device_settings_box())
         side.addWidget(self._build_values_box())
         side.addWidget(self._build_camera_box())
         side.addWidget(self._build_compare_box())
@@ -242,6 +258,117 @@ class MainWindow(QMainWindow):
             row.addWidget(b)
         return box
 
+    def _build_device_settings_box(self) -> QGroupBox:
+        """
+        Encoder settings of the running firmware.
+
+        These are the values config.h only supplies power-on defaults for;
+        "Apply" sends them as the R / F / G / D / C command lines of
+        shared/device_commands.py. Nothing is stored on the ESP32, so a
+        power cycle returns to the config.h defaults - whatever the bench
+        settles on should be written back into that file.
+        """
+        box = QGroupBox("Device settings (Module 1)")
+        form = QFormLayout(box)
+
+        self.rate_spin = QSpinBox()
+        self.rate_spin.setRange(device_commands.RATE_MIN_HZ, device_commands.RATE_MAX_HZ)
+        self.rate_spin.setValue(50)
+        self.rate_spin.setSuffix(" Hz")
+        self.rate_spin.setToolTip(
+            "Packets per second (firmware TX_FREQ_HZ). 50 Hz is the project\n"
+            "default; lower it if the Bluetooth link cannot keep up.")
+
+        self.filter_spin = QSpinBox()
+        self.filter_spin.setRange(device_commands.FILTER_MIN_NS, device_commands.FILTER_MAX_NS)
+        self.filter_spin.setValue(1000)
+        self.filter_spin.setSingleStep(100)
+        self.filter_spin.setSuffix(" ns")
+        self.filter_spin.setToolTip(
+            "PCNT glitch filter: pulses shorter than this are rejected by the\n"
+            "counter hardware (contact bounce, HF noise). 0 turns it off.\n"
+            "Press Zero [Z] afterwards: changing it can shift the raw count.")
+
+        self.ratio_spin = QDoubleSpinBox()
+        self.ratio_spin.setRange(device_commands.RATIO_MIN, device_commands.RATIO_MAX)
+        self.ratio_spin.setValue(1.0)
+        self.ratio_spin.setSingleStep(0.1)
+        self.ratio_spin.setDecimals(2)
+        self.ratio_spin.setSuffix(" x")
+        self.ratio_spin.setToolTip(
+            "Knee angle per encoder shaft angle: 1.0 for a single-axis hinge\n"
+            "brace, 2.0 for a geared two-joint (polycentric) brace.")
+
+        self.dir_left_combo = QComboBox()
+        self.dir_right_combo = QComboBox()
+        for combo in (self.dir_left_combo, self.dir_right_combo):
+            combo.addItem("+1 (normal)", 1)
+            combo.addItem("-1 (reversed)", -1)
+            combo.setToolTip(
+                "The encoders are mirror-mounted, so one of them usually counts\n"
+                "negative during flexion. Reverse that side so both knees read\n"
+                "a positive angle when the knee bends.")
+
+        self.clamp_check = QCheckBox("Clamp angle to 0-180 deg")
+        self.clamp_check.setToolTip(
+            "Off by default: small negative angles (hyperextension, zero drift)\n"
+            "must stay visible while the encoder is the camera's reference.")
+
+        self.apply_settings_button = QPushButton("Apply to device")
+        self.apply_settings_button.clicked.connect(self.apply_device_settings)
+        self.settings_status = QLabel("Not connected")
+        self.settings_status.setWordWrap(True)
+
+        form.addRow("Stream rate", self.rate_spin)
+        form.addRow("Glitch filter", self.filter_spin)
+        form.addRow("Brace ratio", self.ratio_spin)
+        form.addRow("Direction L", self.dir_left_combo)
+        form.addRow("Direction R", self.dir_right_combo)
+        form.addRow(self.clamp_check)
+        form.addRow(self.apply_settings_button)
+        form.addRow(self.settings_status)
+        return box
+
+    @pyqtSlot()
+    def apply_device_settings(self) -> None:
+        """
+        Sends every setting in the panel to the device, in a safe order.
+
+        The rate goes last: if an earlier line is rejected the stream is
+        still running at the old rate, which makes the failure obvious in
+        Link health instead of silently changing two things at once.
+        """
+        if self._receiver is None:
+            self.settings_status.setText("Not connected: connect to the ESP32 first.")
+            return
+        try:
+            commands = [
+                device_commands.build_filter(self.filter_spin.value()),
+                device_commands.build_ratio(self.ratio_spin.value()),
+                device_commands.build_direction(self.dir_left_combo.currentData(),
+                                                self.dir_right_combo.currentData()),
+                device_commands.build_clamp(self.clamp_check.isChecked()),
+                device_commands.build_rate(self.rate_spin.value()),
+            ]
+        except device_commands.CommandError as exc:  # spin boxes should prevent this
+            self.settings_status.setText(f"Not sent: {exc}")
+            return
+
+        sent, failed = [], []
+        for command in commands:
+            if self._receiver.send_command(command):
+                sent.append(device_commands.describe(command))
+            else:
+                failed.append(device_commands.describe(command))
+        if failed:
+            self.settings_status.setText(f"Failed: {', '.join(failed)}")
+            self.statusBar().showMessage(f"Device settings not fully applied: {failed}", 8000)
+            return
+        self.settings_status.setText("Applied: " + ", ".join(sent))
+        self.statusBar().showMessage(
+            f"Device settings applied ({len(sent)} commands). "
+            "Press Zero [Z] if the glitch filter changed.", 6000)
+
     def _build_values_box(self) -> QGroupBox:
         box = QGroupBox("Live values")
         grid = QGridLayout(box)
@@ -268,11 +395,19 @@ class MainWindow(QMainWindow):
         box = QGroupBox("Camera (Module 3)")
         form = QFormLayout(box)
         self.camera_combo = QComboBox()
-        for i in range(4):
-            self.camera_combo.addItem(f"Camera {i}", i)
-        self.camera_combo.addItem("Simulated (encoder + noise)", SIM_CAMERA)
-        self.camera_combo.setCurrentIndex(1)
-        self.camera_combo.setToolTip("Built-in laptop camera is usually 0, an external one 1.")
+        self.camera_combo.setToolTip(
+            "Only the cameras that actually returned a frame are listed.\n"
+            "Rescan after plugging a camera in, or if another application\n"
+            "was holding it (Zoom, Teams, the Windows Camera app).")
+        self.camera_scan_button = QPushButton("Rescan")
+        self.camera_scan_button.setToolTip("Probe camera indices 0-5 again (takes a few seconds)")
+        self.camera_scan_button.clicked.connect(self.scan_cameras)
+        self._populate_cameras([])  # index fallback until the first scan returns
+        source_row = QHBoxLayout()
+        source_row.addWidget(self.camera_combo, 1)
+        source_row.addWidget(self.camera_scan_button)
+        source_widget = QWidget()
+        source_widget.setLayout(source_row)
         self.side_combo = QComboBox()
         for label, data in (("Auto (facing camera)", "auto"), ("Left", "left"), ("Right", "right")):
             self.side_combo.addItem(label, data)
@@ -304,7 +439,7 @@ class MainWindow(QMainWindow):
         self.camera_button.clicked.connect(self._toggle_camera)
         self.camera_status = QLabel("Camera off")
         self.camera_status.setWordWrap(True)
-        form.addRow("Source", self.camera_combo)
+        form.addRow("Source", source_widget)
         form.addRow("Leg", self.side_combo)
         form.addRow("Latency", self.latency_spin)
         form.addRow("Smoothing", self.smooth_combo)
@@ -553,8 +688,11 @@ class MainWindow(QMainWindow):
         self.connect_button.setText("Disconnect" if connected else "Connect")
         self.port_combo.setEnabled(not connected)
         self.refresh_button.setEnabled(not connected)
-        for b in (self.start_button, self.pause_button, self.zero_button, self.record_button):
+        for b in (self.start_button, self.pause_button, self.zero_button, self.record_button,
+                  self.apply_settings_button):
             b.setEnabled(connected)
+        if not connected:
+            self.settings_status.setText("Not connected")
 
     # ------------------------------------------------------------------
     # Commands and recording
@@ -666,6 +804,70 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     # Camera
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Camera discovery
+    # ------------------------------------------------------------------
+    @pyqtSlot()
+    def scan_cameras(self) -> None:
+        """
+        Probes the camera indices in a worker thread and refills the combo.
+
+        OpenCV cannot list capture devices, and on Windows an index can be
+        "open" while never delivering a frame (virtual cameras, or a device
+        another application is holding). The scan therefore opens each index
+        and keeps only those that return a real frame, which is why it runs
+        off the UI thread.
+        """
+        if self._scanner is not None and self._scanner.isRunning():
+            return
+        if self._camera is not None:
+            # The running camera holds its device; probing it would fail.
+            self.camera_status.setText("Stop the camera before rescanning.")
+            return
+        self._scanner = CameraScanner(MAX_CAMERA_INDEX, self)
+        self._scanner.found.connect(self._on_cameras_found)
+        self._scanner.failed.connect(self._on_camera_scan_failed)
+        self.camera_scan_button.setEnabled(False)
+        self.camera_status.setText("Scanning cameras...")
+        self._scanner.start()
+
+    @pyqtSlot(list)
+    def _on_cameras_found(self, cameras: list) -> None:
+        self.camera_scan_button.setEnabled(True)
+        self._populate_cameras(cameras)
+        if cameras:
+            names = ", ".join(str(index) for index, _ in cameras)
+            self.camera_status.setText(f"Found camera index {names}. Press Start camera [C].")
+        else:
+            self.camera_status.setText(
+                "No camera responded. Close any app using it (Zoom, Teams, Camera), "
+                "then Rescan - or use the simulated source.")
+
+    @pyqtSlot(str)
+    def _on_camera_scan_failed(self, message: str) -> None:
+        self.camera_scan_button.setEnabled(True)
+        self.camera_status.setText(message)
+
+    def _populate_cameras(self, cameras: list) -> None:
+        """
+        Refills the source combo, keeping the current selection if possible.
+
+        Args:
+            cameras: ``[(index, label)]`` from the scan. When empty, plain
+                index entries are listed so a camera the probe missed can
+                still be selected by hand.
+        """
+        previous = self.camera_combo.currentData()
+        self.camera_combo.clear()
+        for index, label in cameras:
+            self.camera_combo.addItem(label, index)
+        if not cameras:
+            for index in range(FALLBACK_CAMERA_COUNT):
+                self.camera_combo.addItem(f"Camera {index} (not detected)", index)
+        self.camera_combo.addItem("Simulated (encoder + noise)", SIM_CAMERA)
+        restored = self.camera_combo.findData(previous)
+        self.camera_combo.setCurrentIndex(restored if restored >= 0 else 0)
+
     @pyqtSlot()
     def _toggle_camera(self) -> None:
         if self._camera is None and self._sim_camera_timer is None:
@@ -678,6 +880,7 @@ class MainWindow(QMainWindow):
         self._cmp.reset()
         self._pairer.reset()
         self.camera_combo.setEnabled(False)
+        self.camera_scan_button.setEnabled(False)
         self.camera_button.setText("Stop camera [C]")
         if source == SIM_CAMERA:
             self._sim_camera_timer = QTimer(self)
@@ -712,6 +915,7 @@ class MainWindow(QMainWindow):
                 worker.finished.connect(self._forget_stopped_cameras)
         self._last_cam = None
         self.camera_combo.setEnabled(True)
+        self.camera_scan_button.setEnabled(True)
         self.camera_button.setText("Start camera [C]")
         self.camera_status.setText("Camera off")
         self.preview_label.setPixmap(QPixmap())
@@ -923,6 +1127,10 @@ class MainWindow(QMainWindow):
             self.record_button.setChecked(False)
         self.stop_camera()
         self.disconnect_bluetooth()
+        # A camera scan can still be opening a device; wait for it, or Qt
+        # tears the QThread down while it is running.
+        if self._scanner is not None and self._scanner.isRunning():
+            self._scanner.wait(5000)
         super().closeEvent(event)
 
 

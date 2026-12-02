@@ -42,8 +42,12 @@ This module provides a responsive PyQt6 desktop application designed to acquire,
 | File | Responsibility |
 |---|---|
 | `src/main_window.py` | PyQt6 main UI window, layout, and control signal/slot bindings |
-| `src/bluetooth_receiver.py` | Non-blocking background worker thread for Bluetooth SPP stream ingestion |
+| `src/bluetooth_receiver.py` | Non-blocking background worker thread for Bluetooth SPP stream ingestion, plus the in-process ESP32 simulator |
 | `src/analysis_engine.py` | Sliding-window RMSE/MAE and post-hoc Bland-Altman statistical methods |
+| `src/comparison.py` | Encoder history on the PC clock, camera-to-encoder pairing and interpolation, window and session statistics |
+| `src/camera_worker.py` | Module 3's pose stream in a `QThread` (`CameraWorker`) and background camera discovery (`CameraScanner`) |
+| `src/stick_figure.py` | Side-view stick figure driven by the encoder knees and the camera leg |
+| `src/link_stats.py` | Packet rate, loss, CRC errors, device restarts and timestamp spacing |
 | `src/csv_logger.py` | Buffered CSV file writer with automatic session timestamping |
 
 ## Mathematical Formulations
@@ -61,7 +65,15 @@ $$\text{MAE} = \frac{1}{N}\sum_{i=1}^{N} |\theta_{camera}(t_i) - \theta_{encoder
 
 ## Installation & Launch
 
-From the repository root:
+On Windows, the scripts in [`../run/`](../run/) do all of this:
+
+```bat
+run\setup.bat             :: once per computer: .venv + packages + pose model
+run\module2_desktop.bat   :: start this module
+run\test_module2.bat      :: this module's own test suite
+```
+
+Manually, from the repository root:
 
 ```bash
 pip install -r module2_interface_rmse/requirements.txt
@@ -75,6 +87,7 @@ The window combines both measurement chains:
 | Area | What it shows |
 |---|---|
 | Connection / Device commands / Live values / Link health | Encoder side (Module 1): port, Z / S / P, both knee angles and counts, packet rate, loss, CRC errors, restarts, timing |
+| Device settings (Module 1) | Changes the firmware's encoder settings live: stream rate, PCNT glitch filter, brace ratio, per-encoder direction, angle clamping |
 | Camera (Module 3) | Camera source, measured leg (auto = the leg facing the camera), latency compensation, start / stop |
 | Encoder vs camera | Current encoder and camera angle of the camera leg, their difference, **MAE / RMSE / bias over the last 5 s**, valid pair ratio, **session Bland–Altman bias and 95 % limits of agreement**, camera ankle angle |
 | Stick figure | Side-view figure: both knees follow the encoders, the camera leg (knee + ankle) is drawn dashed on top. Standing or sitting posture |
@@ -145,6 +158,55 @@ one row per encoder packet. Camera columns (`camera_side`, `camera_angle`,
 `camera_ankle`, `visibility`) hold the latest camera sample if it is at most
 50 ms old; `valid_flag` is 1 when that camera knee angle is valid.
 
+### Device settings (what used to need a reflash)
+
+The panel on the left sends the five settings commands of
+`shared/device_commands.py` to the running firmware, so the values that used
+to be `#define`s in `module1_hardware_encoder/include/config.h` can be tried
+on the bench without rebuilding and reflashing:
+
+| Field | Command | Setting | Range |
+|---|---|---|---|
+| Stream rate | `R<hz>` | Packets per second (`TX_FREQ_HZ`) | 1–200 Hz, default 50 |
+| Glitch filter | `F<ns>` | PCNT pulse width rejected as noise; 0 = off | 0–10000 ns, default 1000 |
+| Brace ratio | `G<ratio>` | Knee angle per encoder shaft angle: 1.0 hinge, 2.0 geared | 0.1–10.0 |
+| Direction L / R | `D<l>,<r>` | Counting direction of each mirror-mounted encoder | ±1 |
+| Clamp | `C<0\|1>` | Limit the transmitted angle to 0–180° | off by default |
+
+**Apply to device** sends all five, the rate last, and reports what was
+applied in the panel and the status bar. Values outside the ranges above are
+refused before anything is written to the link, by the same limits the
+firmware enforces.
+
+Two things to know:
+
+* Nothing is stored on the ESP32. A power cycle returns to the `config.h`
+  defaults, so the values that prove correct on the bench should be written
+  back into that file.
+* Changing the glitch filter stops and restarts the counter units, which can
+  shift the raw count. Press **Zero [Z]** afterwards.
+
+The built-in simulator obeys the same commands (the glitch filter has no
+effect there, as there is no pulse train), so the panel can be demonstrated
+and is unit-tested without an ESP32:
+`tests/module2_interface_rmse/test_simulated_link.py`.
+
+### Choosing a camera
+
+OpenCV cannot list capture devices by name, and on Windows an index can
+report itself as "open" while never delivering a frame — a virtual camera, or
+a device another application is holding. The **Source** row therefore shows
+only the indices that actually returned a frame, with the resolution and FPS
+the driver reported, found by probing indices 0–5 in a background thread
+(`camera_worker.CameraScanner` → `camera_capture.list_cameras`).
+
+* The scan runs once at start-up; **Rescan** repeats it after plugging a
+  camera in or closing the application that held it.
+* While a camera is running, Rescan is disabled: probing a device in use
+  would fail.
+* If nothing is found, the plain indices stay selectable by hand and the
+  simulated source always works.
+
 ## TODO Checklist
 
 - [x] Implement sliding-window RMSE / MAE in `analysis_engine.py`
@@ -156,5 +218,7 @@ one row per encoder packet. Camera columns (`camera_side`, `camera_angle`,
 - [x] Built-in ESP32 simulator for hardware-free testing
 - [x] Camera angle overlay, live 5 s MAE / RMSE / bias panel, session Bland–Altman (camera_worker.py, comparison.py)
 - [x] Stick figure driven by encoder knees and camera knee + ankle (stick_figure.py)
+- [x] Live device settings panel: stream rate, glitch filter, brace ratio, direction and clamping over the R / F / G / D / C commands (`shared/device_commands.py`)
+- [x] Camera discovery that lists only the indices which really deliver frames (`camera_worker.CameraScanner`)
 - [ ] First run with the real ESP32 and camera together; tune *Latency* (team)
 - [ ] Implement Matplotlib Bland-Altman plot export in `analysis_engine.py` (#14)

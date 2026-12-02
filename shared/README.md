@@ -24,6 +24,30 @@ Gaussian noise and streams valid 28-byte binary packets over serial or TCP.
 (`<2sIIiiffH`) and reuses `PacketParser.compute_crc16()` so the two never
 drift apart.
 
+### `device_commands.py`
+
+Codec for the commands a host sends to the firmware, so Module 2, the
+built-in ESP32 simulator and the tests all speak one protocol.
+
+- Single-byte commands `Z` / `S` / `P`, unchanged and without a terminator,
+  so a host that only knows those keeps working.
+- Settings lines (letter + value + newline) that change, while the device
+  runs, the encoder settings `config.h` only supplies power-on defaults for:
+
+  | Command | Example | Setting | Range |
+  |---|---|---|---|
+  | `R<hz>` | `R50` | Telemetry stream rate | 1–200 Hz |
+  | `F<ns>` | `F1000` | PCNT glitch filter width, 0 = off | 0–10000 ns |
+  | `G<ratio>` | `G2.0` | Knee angle per encoder shaft angle | 0.1–10.0 |
+  | `D<l>,<r>` | `D1,-1` | Counting direction per encoder | ±1 |
+  | `C<0\|1>` | `C1` | Clamp the angle to 0–180° | 0 or 1 |
+
+- `build_*()` refuses an out-of-range value before it reaches the serial
+  link; `parse()` is the inverse and mirrors the firmware's C parser in
+  `main.c` (`handle_config_line`), including rejecting malformed lines.
+- Nothing is written to the ESP32's flash: a power cycle restores the
+  `config.h` defaults.
+
 ---
 
 ## 2. Packet Layout
@@ -56,5 +80,9 @@ python shared/synthetic_data_generator.py --tcp 127.0.0.1:9000 --hz 50 --noise 0
 python shared/synthetic_data_generator.py --port COM_VIRTUAL --hz 50
 ```
 
-`packet_parser.py` is fully implemented and covered by
-`tests/test_packet_parser.py`, so it can be used today.
+Tests for everything in this folder live in
+[`../tests/shared/`](../tests/shared/) and need no hardware:
+
+```bash
+pytest tests/shared -v
+```

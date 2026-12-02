@@ -10,10 +10,84 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 
 import sys
 import time
-from typing import Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
+
+# Camera indices probed by list_cameras(). OpenCV has no portable way to
+# enumerate devices, so the indices are simply tried in turn.
+MAX_CAMERA_INDEX = 5
+
+
+def _backends() -> List[int]:
+    """Capture backends to try, in order: the platform default, then DirectShow."""
+    backends = [cv2.CAP_ANY]
+    if sys.platform.startswith("win"):
+        backends.append(cv2.CAP_DSHOW)
+    return backends
+
+
+def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float]]:
+    """
+    Checks whether a camera index really works, without keeping it open.
+
+    A camera is only reported as usable when it delivers an actual frame:
+    on Windows, ``isOpened()`` is true for indices that never return one
+    (virtual devices, a camera already claimed by another application).
+
+    Args:
+        index: Camera index to try.
+        tries: How many frame reads to attempt before giving up.
+
+    Returns:
+        ``(width, height, fps)`` the driver reports, or None if the index is
+        unusable.
+    """
+    for backend in _backends():
+        cap = cv2.VideoCapture(index, backend)
+        try:
+            if not cap.isOpened():
+                continue
+            for _ in range(tries):
+                ok, frame = cap.read()
+                if ok and frame is not None and frame.size > 0:
+                    height, width = frame.shape[:2]
+                    fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+                    return int(width), int(height), float(fps)
+                time.sleep(0.03)
+        finally:
+            cap.release()
+    return None
+
+
+def list_cameras(max_index: int = MAX_CAMERA_INDEX) -> List[Tuple[int, str]]:
+    """
+    Finds the camera indices that are actually usable right now.
+
+    Probing opens each device in turn, so it takes a second or two and must
+    not run on a GUI thread; Module 2 calls it from a worker thread
+    (``camera_worker.CameraScanner``).
+
+    Args:
+        max_index: Highest index to try (0..max_index inclusive).
+
+    Returns:
+        ``[(index, label)]`` such as ``[(0, "Camera 0 - 640x480 @ 30 FPS")]``,
+        in index order. Empty if no camera responded: every index was absent
+        or already in use by another application.
+    """
+    found: List[Tuple[int, str]] = []
+    for index in range(max_index + 1):
+        info = probe_camera(index)
+        if info is None:
+            continue
+        width, height, fps = info
+        label = f"Camera {index} - {width}x{height}"
+        if fps > 0:
+            label += f" @ {fps:.0f} FPS"
+        found.append((index, label))
+    return found
 
 
 class CameraCapture:
@@ -66,10 +140,7 @@ class CameraCapture:
             # docs refers to); on Windows try DirectShow only if the default
             # backend cannot deliver a frame. Each candidate must return a
             # real frame, not just report "opened".
-            backends = [cv2.CAP_ANY]
-            if sys.platform.startswith("win"):
-                backends.append(cv2.CAP_DSHOW)
-            for backend in backends:
+            for backend in _backends():
                 cap = cv2.VideoCapture(self.camera_id, backend)
                 if cap.isOpened():
                     self._configure(cap)
