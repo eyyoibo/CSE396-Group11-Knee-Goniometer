@@ -4,6 +4,8 @@ Unit Tests for AnalysisEngine
 Tests sliding window RMSE/MAE discrepancy calculation and Bland-Altman statistical analysis.
 """
 
+import math
+
 import pytest
 import numpy as np
 
@@ -135,3 +137,90 @@ class TestAnalysisEngine:
             "upper_loa": 0.0,
             "lower_loa": 0.0,
         }
+
+
+class TestPeakDiscrepancy:
+    """Peak angle discrepancy at maximum flexion (issue_08)."""
+
+    def setup_method(self) -> None:
+        self.engine = AnalysisEngine()
+
+    def test_reports_the_error_at_the_largest_encoder_angle(self) -> None:
+        # Maximum flexion is 90 deg, where the camera reads 4 deg less.
+        encoder = np.array([10.0, 50.0, 90.0, 40.0])
+        camera = np.array([11.0, 51.5, 86.0, 41.0])
+
+        result = self.engine.compute_peak_discrepancy(encoder, camera)
+
+        assert result["peak_flexion"] == pytest.approx(90.0)
+        assert result["discrepancy"] == pytest.approx(-4.0)
+        assert result["abs_discrepancy"] == pytest.approx(4.0)
+
+    def test_peak_is_taken_from_the_encoder_not_the_camera(self) -> None:
+        # The camera's own maximum is elsewhere; the encoder is the reference.
+        encoder = np.array([30.0, 100.0])
+        camera = np.array([120.0, 95.0])
+
+        result = self.engine.compute_peak_discrepancy(encoder, camera)
+
+        assert result["peak_flexion"] == pytest.approx(100.0)
+        assert result["discrepancy"] == pytest.approx(-5.0)
+
+    def test_pairs_with_nan_are_ignored(self) -> None:
+        # The true maximum was occluded, so the next valid pair is reported.
+        encoder = np.array([20.0, 120.0, 80.0])
+        camera = np.array([22.0, np.nan, 83.0])
+
+        result = self.engine.compute_peak_discrepancy(encoder, camera)
+
+        assert result["peak_flexion"] == pytest.approx(80.0)
+        assert result["discrepancy"] == pytest.approx(3.0)
+
+    def test_no_valid_pair_returns_nan(self) -> None:
+        result = self.engine.compute_peak_discrepancy(np.zeros(3), np.full(3, np.nan))
+
+        assert math.isnan(result["peak_flexion"])
+        assert math.isnan(result["discrepancy"])
+        assert math.isnan(result["abs_discrepancy"])
+
+    def test_empty_and_mismatched_input_returns_nan(self) -> None:
+        for encoder, camera in ((np.array([]), np.array([])),
+                                (np.zeros(3), np.zeros(2))):
+            result = self.engine.compute_peak_discrepancy(encoder, camera)
+            assert math.isnan(result["peak_flexion"])
+
+
+class TestBlandAltmanExport:
+    """PNG export of the Bland-Altman figure (issue_09)."""
+
+    def setup_method(self) -> None:
+        self.engine = AnalysisEngine()
+
+    def test_writes_a_png_file(self, tmp_path) -> None:
+        rng = np.random.default_rng(3)
+        encoder = np.linspace(0.0, 120.0, 400)
+        camera = encoder + 2.0 + rng.normal(0.0, 1.5, encoder.size)
+        target = tmp_path / "figures" / "ba.png"
+
+        written = self.engine.export_bland_altman_plot(encoder, camera, target)
+
+        assert written == target
+        assert target.is_file()
+        # A PNG always starts with this 8-byte signature.
+        assert target.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    def test_nan_only_input_writes_nothing(self, tmp_path) -> None:
+        target = tmp_path / "ba.png"
+
+        written = self.engine.export_bland_altman_plot(
+            np.zeros(5), np.full(5, np.nan), target)
+
+        assert written is None
+        assert not target.exists()
+
+    def test_mismatched_lengths_write_nothing(self, tmp_path) -> None:
+        target = tmp_path / "ba.png"
+
+        assert self.engine.export_bland_altman_plot(
+            np.zeros(4), np.zeros(3), target) is None
+        assert not target.exists()

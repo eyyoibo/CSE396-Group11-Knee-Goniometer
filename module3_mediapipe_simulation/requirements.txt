@@ -1,4 +1,6 @@
-mediapipe>=0.10.0
+# Tasks API (PoseLandmarker). 0.10.30+ removed the legacy mp.solutions API,
+# which this module no longer uses.
+mediapipe>=0.10.14,<0.11
 opencv-python>=4.8.0
 numpy>=1.24.0
 scipy>=1.11.0

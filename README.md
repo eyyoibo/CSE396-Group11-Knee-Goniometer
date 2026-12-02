@@ -12,7 +12,7 @@
 
 This repository hosts a multi-modal biomechanical joint kinematics measurement platform that performs real-time cross-validation between:
 1. **A Wearable Dual-Encoder Wireless Goniometer:** An untethered, battery-powered ESP32 system reading two 5000 PPR incremental rotary encoders via hardware pulse counters (PCNT) and streaming telemetry at $50\text{ Hz}$ over Bluetooth Serial (SPP).
-2. **A Markerless Optical Pose Estimation Pipeline:** A monocular 1080p @ 30 FPS RGB camera tracking lower-limb landmarks using Google MediaPipe Pose (BlazePose) and calculating knee flexion/extension angles via 2D vector kinematics.
+2. **A Markerless Optical Pose Estimation Pipeline:** A monocular 720p (1280x720) @ 30 FPS RGB camera tracking lower-limb landmarks using Google MediaPipe Pose (BlazePose) and calculating knee flexion/extension angles via 2D vector kinematics.
 3. **A Real-Time Desktop Dashboard & Analytics Engine:** Synchronizes both data streams, computes sliding-window RMSE/MAE metrics, visualizes 2D schematic kinematics, plots live angle curves, and logs standardized CSV data.
 4. **A Companion Mobile Application:** Provides remote wireless monitoring, calibration controls, and field assessment capabilities.
 
@@ -66,7 +66,7 @@ flowchart TD
     end
 
     subgraph M3["MODULE 3: Simulation & MediaPipe Pose Estimation"]
-        CAM["1080p @ 30 FPS RGB Camera"] --> OCV["OpenCV Video Capture"]
+        CAM["720p @ 30 FPS RGB Camera"] --> OCV["OpenCV Video Capture"]
         OCV --> MP["MediaPipe Pose Landmark Detector"]
         MP --> ANG["2D Vector Angle Calculator & Butterworth Filter"]
         ANG --> SIM["2D Schematic Leg Kinematic Overlay"]
@@ -107,39 +107,57 @@ CSE396-Group11-Knee-Goniometer/
 │   ├── src/                   # main.c (PCNT/SPP/FreeRTOS), packet_core.c, CMakeLists.txt
 │   └── docs/
 │       ├── WIRING.md          # AM26LV32 pinout & ESP32 GPIO assignments
-│       ├── BREADBOARD_ASSEMBLY.md # Step-by-step breadboard build order
-│       └── NEXT_STEPS.md      # Bench bring-up checklist & git workflow
+│       └── BREADBOARD_ASSEMBLY.md # Step-by-step breadboard build order
 │
 ├── module2_interface_rmse/    # MODULE 2: Desktop GUI & Statistical Discrepancy Engine
 │   ├── README.md              # PyQt6 GUI architecture, MAE/RMSE/Bland-Altman math
 │   ├── requirements.txt       # Python dependencies (PyQt6, pyqtgraph, pyserial, etc.)
-│   └── src/                   # GUI layout, background receiver QThread, statistics
+│   └── src/                   # GUI, receiver QThread + ESP32 simulator, statistics,
+│                              # camera worker, comparison, stick figure, CSV logger
 │
 ├── module3_mediapipe_simulation/ # MODULE 3: Optical Pose Pipeline & 2D Kinematics
 │   ├── README.md              # MediaPipe pipeline, vector angle formulations
 │   ├── requirements.txt       # Vision dependencies (OpenCV, MediaPipe, SciPy)
-│   └── src/                   # Video capture, landmark detection, interpolation
+│   └── src/                   # Capture & camera discovery, landmark detection,
+│                              # angle calculator, overlay renderer, live pipeline
 │
 ├── module4_mobile_app/        # MODULE 4: Cross-Platform Mobile Application
 │   ├── README.md              # React Native / Expo architecture & field testing
 │   ├── package.json & app.json# Mobile dependencies and permissions
 │   ├── docs/SCREENS.md        # UI/UX specifications for 5 primary app screens
-│   └── src/                   # Screen components, gauges, Bluetooth service
+│   └── src/                   # Screens, gauges, Bluetooth service, Jest test suites
 │
 ├── shared/                    # Shared Cross-Module Utilities
 │   ├── packet_parser.py       # Binary 28-byte packet unpacker and CRC-16 validator
-│   └── synthetic_data_generator.py # Hardware-free test stream generator (scaffold, see #21)
+│   ├── device_commands.py     # Host-to-firmware command codec (Z/S/P + R/F/G/D/C)
+│   └── synthetic_data_generator.py # Hardware-free 28-byte stream generator
 │
-├── tests/                     # Automated Test Suite (pytest)
-│   ├── test_packet_parser.py  # Binary framing & CRC test cases
-│   ├── test_angle_calculator.py# Optical trigonometry & Butterworth filter tests
-│   └── test_analysis_engine.py# Sliding RMSE, MAE, and Bland-Altman math tests
+├── run/                       # Launch & test scripts, one per module (Windows .bat)
+│   ├── setup.bat              # One-time: .venv, module packages, pose model
+│   ├── module1_monitor.bat    # M1 serial console (PlatformIO or pyserial)
+│   ├── module1_build.bat      # M1 firmware build / upload (PlatformIO)
+│   ├── module2_desktop.bat    # M2 desktop application
+│   ├── module3_camera.bat     # M3 standalone camera application
+│   ├── module4_mobile.bat     # M4 Expo development server
+│   ├── test_module1..4.bat    # Each module's own test suite
+│   ├── test_all.bat           # Every suite + summary table
+│   └── demo_all.bat           # Every module at once, each in its own window
+│
+├── tests/                     # Automated Test Suites, one folder per module
+│   ├── module1_hardware_encoder/ # C tests for packet_core.c, compiled with gcc
+│   ├── module2_interface_rmse/   # RMSE/MAE/Bland-Altman, pairing, simulator
+│   ├── module3_mediapipe_simulation/ # Angle maths, filters, pose pipeline
+│   ├── shared/                   # Packet framing, CRC, generator, commands
+│   └── scripts/                  # Static-hold analysis CLI
 │
 ├── docs/                      # Technical Documentation & Protocols
 │   ├── experiment_protocol.md # 15-participant experimental & ethical protocol
 │   └── issues/                # 16 pre-written Markdown issue files
 │
 ├── scripts/
+│   ├── download_pose_model.py # Downloads the MediaPipe Pose Landmarker model
+│   ├── serial_monitor.py      # M1 serial console without PlatformIO (pyserial)
+│   ├── analyze_static_holds.py# Static-hold accuracy report from a session CSV
 │   ├── create_github_issues.py# CLI tool to push docs/issues/ to the GitHub API
 │   └── update_remote_issues.py# CLI tool to sync edits back to existing issues
 │
@@ -178,6 +196,28 @@ Host devices (desktop or mobile) transmit single-byte ASCII control characters t
 * **`'S'` (Start):** Initiates periodic $50\text{ Hz}$ telemetry transmission and logging.
 * **`'P'` (Pause):** Halts telemetry streaming while maintaining current calibration offsets.
 
+### Live Device Settings
+
+The measurement settings that `module1_hardware_encoder/include/config.h`
+defines are only the values the firmware boots with. A host can change them
+while the device runs with a newline-terminated settings line, so bench
+calibration needs no rebuild and no reflash. Codec and limits:
+[`shared/device_commands.py`](shared/device_commands.py); firmware parser:
+`handle_config_line()` in `module1_hardware_encoder/src/main.c`.
+
+| Command | Example | Setting | Range |
+|:---|:---|:---|:---|
+| `R<hz>` | `R50` | Telemetry stream rate (`TX_FREQ_HZ`) | 1–200 Hz |
+| `F<ns>` | `F1000` | PCNT glitch filter width (pulse rejected as noise); 0 = off | 0–10000 ns |
+| `G<ratio>` | `G2.0` | Knee angle per encoder shaft angle (brace ratio) | 0.1–10.0 |
+| `D<l>,<r>` | `D1,-1` | Counting direction of each mirror-mounted encoder | ±1 |
+| `C<0\|1>` | `C1` | Clamp the transmitted angle to $[0^\circ, 180^\circ]$ | 0 or 1 |
+
+Nothing is written to the ESP32's flash: a power cycle restores the
+`config.h` defaults, so whatever the bench proves should be written back into
+that file. Module 2's **Device settings** panel sends these; the built-in
+simulator obeys them too, so the whole path is testable without hardware.
+
 ---
 
 ## 📐 Mathematical Formulations
@@ -212,50 +252,79 @@ $$\theta_{camera} = 180^\circ - \alpha$$
 
 ## 🚀 Quickstart
 
-### 1. Clone & Set Up Python Environment
+### 1. Clone & Set Up
+
 ```bash
 git clone https://github.com/eyyoibo/CSE396-Group11-Knee-Goniometer.git
 cd CSE396-Group11-Knee-Goniometer
+```
 
-# Create virtual environment
-python -m venv venv
+On Windows, one script does the rest — it creates `.venv`, installs the
+Module 2 and Module 3 packages and downloads the MediaPipe pose model:
 
-# Activate virtual environment
-# Windows:
-.\venv\Scripts\activate
-# Linux/macOS:
-source venv/bin/activate
+```bat
+run\setup.bat
+```
 
-# Install module requirements
+Manually (any platform):
+
+```bash
+python -m venv .venv
+.\.venv\Scripts\activate          # Windows
+source .venv/bin/activate          # Linux/macOS
 pip install -r module2_interface_rmse/requirements.txt
 pip install -r module3_mediapipe_simulation/requirements.txt
+pip install pytest flake8
+python scripts/download_pose_model.py
 ```
 
-### 2. Run Automated Unit Tests
-```bash
-pytest tests/ -v
-```
+### 2. Run Each Module
 
-### 3. Current Implementation Status
+Every module starts on its own, and none of them needs hardware to start.
+See [`run/README.md`](run/README.md) for the arguments and troubleshooting.
+
+| Module | Script | Manual command |
+|:---|:---|:---|
+| 1 — Firmware | `run\module1_monitor.bat` | `pio device monitor -d module1_hardware_encoder` or `python scripts/serial_monitor.py` |
+| 1 — Firmware build | `run\module1_build.bat [upload]` | `cd module1_hardware_encoder && pio run [--target upload]` |
+| 2 — Desktop | `run\module2_desktop.bat` | `python -m module2_interface_rmse.src.main_window` |
+| 3 — Camera | `run\module3_camera.bat` | `python -m module3_mediapipe_simulation.src.live_pipeline --camera 0` |
+| 4 — Mobile | `run\module4_mobile.bat` | `cd module4_mobile_app && npm install && npx expo start` |
+| All at once | `run\demo_all.bat` | — |
+
+Without hardware: Module 2 runs with the port **Simulator (no hardware)** and
+the **Simulated (encoder + noise)** camera source, Module 3 analyses a
+recorded file with `--video`, and Module 4 has a mock data source in its
+Settings screen. Only one program can hold a camera at a time.
+
+### 3. Run the Tests
+
+Each module has its own suite, and each runs without an ESP32, a camera or a
+phone ([`tests/README.md`](tests/README.md)):
+
+| Module | Script | Manual command |
+|:---|:---|:---|
+| 1 | `run\test_module1.bat` | gcc compiles `tests/module1_hardware_encoder/test_packet_core.c` |
+| 2 | `run\test_module2.bat` | `pytest tests/module2_interface_rmse -v` |
+| 3 | `run\test_module3.bat` | `pytest tests/module3_mediapipe_simulation -v` |
+| 4 | `run\test_module4.bat` | `cd module4_mobile_app && npm test` |
+| Shared | — | `pytest tests/shared tests/scripts -v` |
+| All | `run\test_all.bat` | `pytest tests/ -v` + the two above |
+
+### 4. Current Implementation Status
 
 | Component | Status |
 |:---|:---|
-| `shared/packet_parser.py` | Implemented and unit-tested |
-| `module2_interface_rmse/src/analysis_engine.py` | RMSE / MAE / Bland-Altman implemented; NaN-masking for occluded frames still open (#13) |
-| `module3_mediapipe_simulation/src/angle_calculator.py` | Vector angle, Butterworth filter and interpolation implemented |
-| `module3_mediapipe_simulation/src/simulation_renderer.py` | Implemented |
-| `module1_hardware_encoder/` | Firmware written; awaiting bench validation (#6–#9) |
-| `module4_mobile_app/` | Implemented, runs in simulation mode without hardware |
-| `module2_interface_rmse/src/main_window.py` | Scaffold — PyQt6 layout pending (#10) |
-| `shared/synthetic_data_generator.py` | Scaffold — raises `NotImplementedError` (#21) |
+| `module1_hardware_encoder/` | Firmware complete: PCNT 4x decoding, CRC-16 framing, Bluetooth SPP, Z/S/P plus live R/F/G/D/C settings. **Awaiting bench validation on real hardware** (counts/revolution, 5-minute rate test, calibrated angles) |
+| `module2_interface_rmse/` | Complete: receiver thread, live angle / count / velocity plots, 5 s MAE/RMSE/bias with tolerance bands, session Bland-Altman with PNG export, peak discrepancy at maximum flexion, stick figure, camera pairing, CSV recording, device settings panel, built-in ESP32 simulator |
+| `module3_mediapipe_simulation/` | Complete: capture with camera discovery, MediaPipe Tasks pose landmarker, knee and ankle angles, causal and zero-phase filters, overlay + HUD, CSV log. **Awaiting a real-camera accuracy run** against a goniometer |
+| `module4_mobile_app/` | Complete: Bluetooth SPP, dial gauge, Z/S/P control, history and CSV export; runs in mock mode without hardware. Sends the three single-byte commands only, not the new settings lines |
+| `shared/` | Complete: packet parser and stream decoder, synthetic 28-byte generator (serial / TCP), device command codec |
+| Tests | 5 suites, one per module plus shared; all hardware-free and run in CI |
+| Experimental results | Open: the 15-participant protocol in `docs/experiment_protocol.md` has not been run yet |
 
-Hardware-free end-to-end testing of the desktop GUI depends on #21 and #10.
-Until those land, the mobile app (Module 4) is the only subsystem that can be
-exercised without an ESP32, via its built-in mock data source:
-
-```bash
-cd module4_mobile_app && npm install && npx expo start
-```
+The whole desktop path can be demonstrated today without an ESP32 or a
+camera, through the simulator and the simulated camera source.
 
 ---
 

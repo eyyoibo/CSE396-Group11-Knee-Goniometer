@@ -19,7 +19,14 @@ class CSVLogger:
 
     Output schema:
         timestamp_ms, seq, left_count, right_count,
-        left_angle, right_angle, camera_angle, visibility, valid_flag
+        left_angle, right_angle, camera_side, camera_angle, camera_ankle,
+        visibility, valid_flag
+
+    One row per encoder packet (50 Hz). The camera columns hold the most
+    recent camera sample if it is at most 50 ms old (empty otherwise);
+    valid_flag is 1 when that camera knee angle is valid. camera_side is the
+    leg the camera measured ('left' / 'right'); camera_ankle is the ankle
+    angle (+ dorsiflexion / - plantarflexion).
     """
 
     FIELDNAMES = [
@@ -29,7 +36,9 @@ class CSVLogger:
         "right_count",
         "left_angle",
         "right_angle",
+        "camera_side",
         "camera_angle",
+        "camera_ankle",
         "visibility",
         "valid_flag",
     ]
@@ -43,14 +52,20 @@ class CSVLogger:
 
     def start_session(self, subject_id: str = "SUBJ_01", task_name: str = "SQUAT") -> Path:
         """
-        Initializes a new recording file with standard session naming.
+        Opens a new recording file and writes its header row.
 
-        TODO:
-        - Format: session_YYYYMMDD_HHMMSS_<subject_id>_<task_name>.csv
-        - Open file handle in write mode with newline=''
-        - Initialize csv.DictWriter with self.FIELDNAMES
-        - Write header row
-        - Reset self._row_count = 0
+        The name follows the issue_10 convention
+        ``session_YYYYMMDD_HHMMSS_<subject_id>_<task_name>.csv``, so a
+        session is identifiable from the file name alone. ``newline=""`` is
+        required by the csv module on Windows, otherwise every row would be
+        followed by a blank line.
+
+        Args:
+            subject_id: Participant code, e.g. ``SUBJ_01``.
+            task_name: Movement task, e.g. ``SQUAT`` or ``BENCH``.
+
+        Returns:
+            Path of the file that was opened.
         """
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"session_{timestamp_str}_{subject_id}_{task_name}.csv"
@@ -64,13 +79,16 @@ class CSVLogger:
 
     def log_row(self, row_data: Dict[str, Any]) -> None:
         """
-        Appends a synchronized data row to the active CSV session.
+        Appends one synchronized row to the active session.
 
-        TODO:
-        - Validate that self._writer is active
-        - Filter dictionary keys to match self.FIELDNAMES
-        - Call writerow and increment self._row_count
-        - Periodically flush buffer every 50 rows
+        Missing keys are written as empty cells, and keys that are not in
+        FIELDNAMES are dropped, so a caller cannot change the column layout
+        halfway through a file. The buffer is flushed every 50 rows (about
+        once a second at 50 Hz): often enough that a crash loses almost
+        nothing, rare enough not to stall the GUI thread on disk I/O.
+
+        Args:
+            row_data: Values keyed by column name; see FIELDNAMES.
         """
         if self._writer:
             filtered_data = {k: row_data.get(k, "") for k in self.FIELDNAMES}
@@ -79,14 +97,20 @@ class CSVLogger:
             if self._row_count % 50 == 0 and self._file:
                 self._file.flush()
 
+    @property
+    def row_count(self) -> int:
+        """Rows written in the current session."""
+        return self._row_count
+
     def end_session(self) -> int:
         """
-        Flushes and closes the active file handle.
+        Flushes and closes the active file.
 
-        TODO:
-        - Flush buffer and close self._file
-        - Reset writer handle to None
-        - Return total recorded row count
+        Safe to call when no session is open, and safe to call twice, so the
+        window's close handler does not have to track the state itself.
+
+        Returns:
+            Number of rows written in the session that just ended.
         """
         count = self._row_count
         if self._file:

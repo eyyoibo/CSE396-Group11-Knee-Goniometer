@@ -2,12 +2,15 @@
 Statistical Discrepancy Engine — RMSE, MAE & Bland-Altman Analytics
 
 Computes sliding-window and cumulative statistical discrepancy metrics
-between rotary encoder angular telemetry and optical pose estimation series.
+between rotary encoder angular telemetry and optical pose estimation series,
+and exports the publication-quality Bland-Altman figure (issue_09).
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
-from typing import Dict
+from pathlib import Path
+from typing import Dict, Optional, Union
+
 import numpy as np
 
 
@@ -81,3 +84,111 @@ class AnalysisEngine:
             "upper_loa": bias + 1.96 * sd,
             "lower_loa": bias - 1.96 * sd
         }
+
+    def compute_peak_discrepancy(self, encoder_series: np.ndarray,
+                                 camera_series: np.ndarray) -> Dict[str, float]:
+        """
+        Peak angle discrepancy at maximum flexion (issue_08).
+
+        The point of maximum flexion is where the encoder - the reference
+        measurement - reads its largest angle. Reported separately from the
+        mean error because a camera that tracks mid-range well can still be
+        several degrees off at the extreme of the movement, where the thigh
+        and shank foreshorten most in a single camera view.
+
+        Args:
+            encoder_series: Encoder angles in degrees; NaN where unavailable.
+            camera_series: Camera angles of the same pairs, same length.
+
+        Returns:
+            Dictionary with ``peak_flexion`` (the largest valid encoder
+            angle), ``discrepancy`` (signed camera - encoder there) and
+            ``abs_discrepancy``. All NaN when no valid pair exists.
+        """
+        nan = float("nan")
+        encoder_series = np.asarray(encoder_series, dtype=float)
+        camera_series = np.asarray(camera_series, dtype=float)
+        if encoder_series.size == 0 or encoder_series.size != camera_series.size:
+            return {"peak_flexion": nan, "discrepancy": nan, "abs_discrepancy": nan}
+
+        valid = np.isfinite(encoder_series) & np.isfinite(camera_series)
+        if not np.any(valid):
+            return {"peak_flexion": nan, "discrepancy": nan, "abs_discrepancy": nan}
+
+        enc_valid = encoder_series[valid]
+        cam_valid = camera_series[valid]
+        index = int(np.argmax(enc_valid))
+        difference = float(cam_valid[index] - enc_valid[index])
+        return {
+            "peak_flexion": float(enc_valid[index]),
+            "discrepancy": difference,
+            "abs_discrepancy": abs(difference),
+        }
+
+    def export_bland_altman_plot(self, encoder_series: np.ndarray,
+                                 camera_series: np.ndarray,
+                                 output_path: Union[str, Path],
+                                 title: Optional[str] = None,
+                                 dpi: int = 200) -> Optional[Path]:
+        """
+        Writes the Bland-Altman scatter plot to a PNG file (issue_09).
+
+        Mean of the two methods on x, their difference on y, with the bias
+        and the 95 % limits of agreement drawn and annotated. Matplotlib is
+        imported here, with the non-interactive Agg backend, so the module
+        stays importable (and unit-testable) without a display and so the
+        GUI's Qt event loop is never touched.
+
+        Args:
+            encoder_series: Encoder angles in degrees; NaN pairs are dropped.
+            camera_series: Camera angles of the same pairs.
+            output_path: Destination PNG; parent directories are created.
+            title: Figure title; a default naming the sample count is used.
+            dpi: Output resolution.
+
+        Returns:
+            The path written, or None if there was no valid pair to plot.
+        """
+        encoder_series = np.asarray(encoder_series, dtype=float)
+        camera_series = np.asarray(camera_series, dtype=float)
+        if encoder_series.size != camera_series.size or encoder_series.size == 0:
+            return None
+        valid = np.isfinite(encoder_series) & np.isfinite(camera_series)
+        if not np.any(valid):
+            return None
+
+        enc = encoder_series[valid]
+        cam = camera_series[valid]
+        stats = self.compute_bland_altman(enc, cam)
+        means = (enc + cam) / 2.0
+        differences = cam - enc
+
+        import matplotlib
+        matplotlib.use("Agg", force=False)
+        import matplotlib.pyplot as plt
+
+        figure, axes = plt.subplots(figsize=(7.5, 5.0))
+        axes.scatter(means, differences, s=8, alpha=0.35, color="#8E24AA",
+                     edgecolors="none", label="Measurement pairs")
+        for value, style, label in (
+            (stats["bias"], "-", f"Bias {stats['bias']:+.2f}°"),
+            (stats["upper_loa"], "--", f"+1.96 SD {stats['upper_loa']:+.2f}°"),
+            (stats["lower_loa"], "--", f"-1.96 SD {stats['lower_loa']:+.2f}°"),
+        ):
+            axes.axhline(value, linestyle=style, linewidth=1.4, color="#37474F")
+            # Annotate at the right edge so the labels never cover the data.
+            axes.annotate(label, xy=(1.0, value), xycoords=("axes fraction", "data"),
+                          xytext=(-6, 4), textcoords="offset points",
+                          ha="right", fontsize=9, color="#37474F")
+        axes.axhline(0.0, linewidth=0.8, color="#B0BEC5", zorder=0)
+        axes.set_xlabel("Mean of encoder and camera angle (°)")
+        axes.set_ylabel("Camera − encoder (°)")
+        axes.set_title(title or f"Bland–Altman agreement (n = {len(enc)})")
+        axes.grid(alpha=0.25)
+        figure.tight_layout()
+
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        figure.savefig(path, dpi=dpi)
+        plt.close(figure)
+        return path

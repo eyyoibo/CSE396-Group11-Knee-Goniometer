@@ -1,0 +1,164 @@
+"""
+Pose Stream — Frame-by-Frame Pose Angles for Other Applications
+
+Wraps camera capture, MediaPipe pose estimation, knee/ankle angle calculation,
+causal display filtering and overlay drawing behind one small interface, so
+other modules (e.g. the Module 2 desktop app) can use the camera pipeline
+without importing OpenCV or MediaPipe themselves.
+
+    stream = PoseStream(source=1)
+    info = stream.open()            # raises on failure
+    while running:
+        out = stream.read()         # (sample dict, preview RGB array) or None
+    stream.close()
+
+Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+"""
+
+import math
+from typing import Any, Dict, Optional, Tuple, Union
+
+import numpy as np
+
+from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .live_pipeline import FpsMeter, _draw, analyze_landmarks
+from .pose_detector import PoseDetector
+
+
+class PoseStream:
+    """Camera -> MediaPipe -> knee and ankle angles, one frame per read()."""
+
+    def __init__(
+        self,
+        source: Union[int, str] = 1,
+        side: str = "auto",
+        model_path: Optional[str] = None,
+        width: int = 1280,
+        height: int = 720,
+        fps: int = 30,
+        visibility: float = 0.6,
+        cutoff_hz: float = 3.0,
+        median_window: int = 5,
+        preview_width: int = 480,
+    ) -> None:
+        self.source = source
+        self.side = side
+        self.model_path = model_path
+        self.width, self.height, self.fps = width, height, fps
+        self.visibility = visibility
+        self.cutoff_hz = cutoff_hz
+        self.median_window = median_window
+        self._fs = float(fps)
+        self.preview_width = preview_width
+        self._camera: Any = None
+        self._detector: Optional[PoseDetector] = None
+        self._t0: Optional[float] = None
+
+    def open(self) -> str:
+        """
+        Loads the model and opens the camera.
+
+        Returns:
+            Description such as "1280x720 @ 30 FPS".
+
+        Raises:
+            FileNotFoundError: pose model missing (see download_pose_model.py).
+            RuntimeError: camera could not be opened.
+        """
+        from .camera_capture import CameraCapture
+        from .simulation_renderer import SimulationRenderer
+
+        self._detector = PoseDetector(model_path=self.model_path)
+        self._detector._ensure_landmarker()
+        self._camera = CameraCapture(self.source, self.width, self.height, self.fps)
+        if not self._camera.start():
+            self.close()
+            raise RuntimeError(f"Could not open camera {self.source}.")
+        self._fs = self._camera.fps or 30.0
+        fs = self._fs
+        self._make_filters()
+        self._calculator = AngleCalculator()
+        self._renderer = SimulationRenderer()
+        self._fps = FpsMeter()
+        self._t0 = None
+        return f"{self._camera.width}x{self._camera.height} @ {fs:.0f} FPS"
+
+    def _make_filters(self) -> None:
+        def chain() -> list:
+            stages: list = []
+            if self.median_window > 1:
+                stages.append(OnlineMedianFilter(self.median_window))
+            if self.cutoff_hz and 0 < self.cutoff_hz < self._fs / 2:
+                stages.append(OnlineButterworthFilter(cutoff_hz=self.cutoff_hz, fs=self._fs))
+            return stages
+        self._knee_chain = chain()
+        self._ankle_chain = chain()
+
+    def set_smoothing(self, cutoff_hz: float, median_window: int = 5) -> None:
+        """
+        Changes the display smoothing (0 Hz cutoff = no low-pass filter,
+        median_window 1 = no spike removal). Safe to call between reads.
+        """
+        self.cutoff_hz, self.median_window = cutoff_hz, median_window
+        if self._camera is not None:
+            self._make_filters()
+
+    @staticmethod
+    def _run(chain: list, value: float) -> float:
+        for stage in chain:
+            value = stage.update(value)
+        return value
+
+    def read(self) -> Optional[Tuple[Dict[str, Any], np.ndarray]]:
+        """
+        Grabs and processes one frame.
+
+        Returns:
+            (sample, preview) or None if no frame was available.
+            sample keys: t (PC perf_counter time of the frame; file position
+            for a video), side, knee, knee_filtered, ankle, ankle_filtered,
+            valid, ankle_valid, visibility, fps. Angles are NaN when invalid.
+            preview: annotated RGB uint8 image, ``preview_width`` wide.
+        """
+        import cv2
+
+        if self._camera is None or self._detector is None:
+            return None
+        ok, frame, ts = self._camera.read_frame()
+        if not ok or frame is None:
+            return None
+        if self._t0 is None:
+            self._t0 = ts
+        h, w = frame.shape[:2]
+        landmarks = self._detector.detect_landmarks(frame, int(round((ts - self._t0) * 1000)))
+        result = analyze_landmarks(landmarks, self._detector, self._calculator, w, h,
+                                   self.side, self.visibility)
+        knee = result.angle_deg if result else math.nan
+        ankle = result.ankle_deg if result else math.nan
+        knee_f = self._run(self._knee_chain, knee)
+        ankle_f = self._run(self._ankle_chain, ankle)
+        fps = self._fps.tick()
+        sample = {
+            "t": ts,
+            "side": result.side if result else "",
+            "knee": knee,
+            "knee_filtered": knee_f,
+            "ankle": ankle,
+            "ankle_filtered": ankle_f,
+            "valid": bool(result and result.valid),
+            "ankle_valid": bool(result and result.ankle_valid),
+            "visibility": result.visibility if result else 0.0,
+            "fps": fps,
+        }
+        _draw(frame, self._renderer, result, knee_f, fps, ankle_f)
+        scale = self.preview_width / w
+        small = cv2.resize(frame, (self.preview_width, max(1, int(h * scale))))
+        return sample, cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+
+    def close(self) -> None:
+        if self._camera is not None:
+            self._camera.stop()
+            self._camera = None
+        if self._detector is not None:
+            self._detector.close()
+            self._detector = None

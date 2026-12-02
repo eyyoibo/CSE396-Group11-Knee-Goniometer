@@ -5,6 +5,7 @@ Tests 2D vector dot-product angle calculations, Butterworth low-pass filtering,
 and temporal sample interpolation.
 """
 
+import math
 import pytest
 import numpy as np
 
@@ -34,10 +35,10 @@ class TestAngleCalculator:
         angle = self.calculator.compute_angle((-1, 0), (0, 0), (1, 1))
         assert angle == pytest.approx(45.0, abs=0.1)
 
-    def test_degenerate_input_returns_zero(self) -> None:
-        """Verify a zero-length hip-to-knee vector returns zero flexion."""
+    def test_degenerate_input_returns_nan(self) -> None:
+        """A zero-length hip-to-knee vector must return NaN, not 0 (full extension)."""
         angle = self.calculator.compute_angle((0, 0), (0, 0), (1, 0))
-        assert angle == pytest.approx(0.0, abs=0.1)
+        assert math.isnan(angle)
 
     def test_butterworth_filter_smooths_noise(self) -> None:
         """Verify the filter reduces frame-to-frame variation in a noisy signal."""

@@ -51,7 +51,7 @@ Create a project board titled **"Knee Goniometer & Pose Estimation — Engineeri
 * **Verification:** Validated using synthetic packet stream generator at 50 Hz.
 
 ### Milestone 3: M3-Camera Pipeline
-* **Focus:** 1080p @ 30 FPS OpenCV capture, MediaPipe Pose lower-limb landmark extraction, 2D vector trigonometry, and Butterworth filtering.
+* **Focus:** 720p @ 30 FPS OpenCV capture, MediaPipe Pose lower-limb landmark extraction, 2D vector trigonometry, and Butterworth filtering.
 * **Verification:** Angular accuracy verified against known reference angle calibration templates.
 
 ### Milestone 4: M4-Mobile App
