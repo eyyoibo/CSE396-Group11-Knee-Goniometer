@@ -11,6 +11,15 @@
  * If the real wiring ends up different, this is the ONLY file that should
  * need editing - do not hardcode GPIO numbers anywhere else.
  *
+ * POWER-ON DEFAULTS vs LIVE SETTINGS: the GPIO pin map is fixed at build
+ * time, but the five measurement settings marked [runtime] below are only
+ * the values the firmware boots with. A connected host (the Module 2
+ * desktop app, "Device settings" panel) can change them while the device
+ * is running with the R / F / G / D / C commands documented in
+ * telemetry_packet.h, without a reflash. Nothing is stored in flash, so a
+ * power cycle restores the defaults in this file - put the values that
+ * worked on the bench here so they survive a restart.
+ *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
@@ -32,7 +41,7 @@ extern "C" {
 #define GPIO_RIGHT_ENCODER_B     23   /* AM26LV32 pin 13 (4Y) - Channel B, 3.3 V logic */
 
 /* ===================== Mechanical Configuration ===================== */
-/* Counting direction of each encoder. The two encoders are mounted as mirror
+/* [runtime: D<left>,<right>] Counting direction of each encoder. The two encoders are mounted as mirror
  * images on the left and right knee, so one of them normally counts negative
  * during flexion. Set to +1 or -1 during bench calibration so that knee
  * flexion produces a POSITIVE angle on both sides.
@@ -41,14 +50,14 @@ extern "C" {
 #define LEFT_ENCODER_DIRECTION   (+1)
 #define RIGHT_ENCODER_DIRECTION  (+1)
 
-/* Knee angle per encoder shaft angle.
+/* [runtime: G<ratio>] Knee angle per encoder shaft angle.
  *   1.0f -> single-axis hinge brace: the encoder shaft turns with the knee.
  *   2.0f -> geared two-joint (polycentric) brace with the encoder on one
  *           joint: the knee angle is twice the encoder shaft angle.
  * TODO(team): set this once the brace type is decided. */
 #define KNEE_ANGLE_PER_ENCODER_ANGLE   1.0f
 
-/* Clamp the transmitted angle to [ANGLE_MIN_DEG, ANGLE_MAX_DEG]
+/* [runtime: C<0|1>] Clamp the transmitted angle to [ANGLE_MIN_DEG, ANGLE_MAX_DEG]
  * (telemetry_packet.h). Disabled by default: small negative angles
  * (hyperextension, zero drift) must stay visible when the encoder is used
  * as the reference for the camera comparison. The raw counts are never
@@ -56,8 +65,17 @@ extern "C" {
 #define ANGLE_CLAMP_ENABLE       0
 
 /* ===================== PCNT Hardware Settings ===================== */
-/* Glitch filter width in nanoseconds (~1 us, as required by issue_01) */
+/* [runtime: F<nanoseconds>] Glitch filter width in nanoseconds (~1 us, as
+ * required by issue_01). Pulses shorter than this are rejected by the
+ * counter hardware itself, which kills contact bounce and HF noise. 0
+ * disables the filter. The ESP32 counts APB (80 MHz) cycles in a 10-bit
+ * field here, so about 12.7 us is the hardware ceiling; the host is limited
+ * to 10 us (see PCNT_GLITCH_FILTER_MAX_NS). */
 #define PCNT_GLITCH_FILTER_NS    1000
+
+/* Upper bound accepted from a runtime F command, with margin to the ~12.7 us
+ * hardware limit. Must match FILTER_MAX_NS in shared/device_commands.py. */
+#define PCNT_GLITCH_FILTER_MAX_NS 10000
 
 /* The ESP32 classic PCNT register is 16-bit signed. With accum_count
  * enabled the driver itself adds the limit to an internal accumulator
@@ -66,6 +84,15 @@ extern "C" {
  * Large limits keep the number of overflow interrupts low. */
 #define PCNT_HIGH_LIMIT          30000
 #define PCNT_LOW_LIMIT           (-30000)
+
+/* ===================== Streaming Settings ===================== */
+/* [runtime: R<hz>] Packet rate the device boots with. The actual constant
+ * lives in telemetry_packet.h (TX_FREQ_HZ = 50 Hz) because the host and the
+ * packet documentation share it; the bounds below are what a runtime R
+ * command may ask for and must match RATE_MIN_HZ / RATE_MAX_HZ in
+ * shared/device_commands.py. */
+#define TX_FREQ_MIN_HZ           1
+#define TX_FREQ_MAX_HZ           200
 
 /* ===================== Bluetooth Classic SPP Settings ===================== */
 #define BT_DEVICE_NAME           "ESP32_GONIOMETER"
@@ -85,7 +112,7 @@ extern "C" {
  * soldering them), set this to 1 and reflash. The firmware will then
  * bit-bang a fake quadrature signal on GPIO_SELFTEST_A/B that you jumper
  * into an encoder's input pins INSTEAD of the real AM26LV32 output - see
- * docs/NEXT_STEPS.md section 1b. Leave at 0 for normal operation with the
+ * docs/BREADBOARD_ASSEMBLY.md section 2. Leave at 0 for normal operation with
  * real encoders connected. */
 #define ENABLE_QUADRATURE_SELF_TEST   0
 

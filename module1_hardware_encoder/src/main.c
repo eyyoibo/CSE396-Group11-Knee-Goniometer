@@ -16,6 +16,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h> /* strtol / strtof for the settings command parser */
 #include <string.h>
 #include <stdint.h>
 #include <inttypes.h>
@@ -58,6 +59,27 @@ static uint32_t g_seq_num = 0;
 static int32_t g_left_offset = 0;
 static int32_t g_right_offset = 0;
 static portMUX_TYPE s_offset_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* ----------------------------------------------------------------
+ * Live measurement settings
+ * ----------------------------------------------------------------
+ * These start from the config.h defaults and can be changed while the
+ * device is running by the host's settings commands (R / F / G / D / C,
+ * see telemetry_packet.h and shared/device_commands.py). They are kept in
+ * RAM only: a power cycle restores the config.h values, so whatever the
+ * bench proves should be written back into config.h.
+ *
+ * The four angle parameters are read together by counts_to_angles() under
+ * s_config_lock, so a packet can never mix an old direction with a new
+ * ratio. g_tx_period_ms is a single 32-bit word read once per loop by
+ * telemetry_task(), which needs no lock. */
+static uint32_t g_tx_period_ms = TX_PERIOD_MS;
+static int32_t g_left_direction = LEFT_ENCODER_DIRECTION;
+static int32_t g_right_direction = RIGHT_ENCODER_DIRECTION;
+static float g_knee_per_encoder = KNEE_ANGLE_PER_ENCODER_ANGLE;
+static bool g_angle_clamp = (ANGLE_CLAMP_ENABLE != 0);
+static uint32_t g_glitch_filter_ns = PCNT_GLITCH_FILTER_NS;
+static portMUX_TYPE s_config_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* PCNT unit handles for the left/right encoders (new pulse_cnt.h driver) */
 static pcnt_unit_handle_t s_pcnt_unit_left = NULL;
@@ -192,14 +214,76 @@ static void counts_to_angles(int32_t left_count, int32_t right_count,
     right_offset = g_right_offset;
     taskEXIT_CRITICAL(&s_offset_lock);
 
+    /* Snapshot the live settings so both knees use the same values even if
+     * a settings command arrives between the two conversions. */
+    int32_t left_dir;
+    int32_t right_dir;
+    float knee_per_encoder;
+    bool clamp;
+    taskENTER_CRITICAL(&s_config_lock);
+    left_dir = g_left_direction;
+    right_dir = g_right_direction;
+    knee_per_encoder = g_knee_per_encoder;
+    clamp = g_angle_clamp;
+    taskEXIT_CRITICAL(&s_config_lock);
+
     *left_angle = calculate_angle_from_counts(left_count, left_offset,
-                                              LEFT_ENCODER_DIRECTION,
-                                              KNEE_ANGLE_PER_ENCODER_ANGLE,
-                                              ANGLE_CLAMP_ENABLE != 0);
+                                              left_dir, knee_per_encoder, clamp);
     *right_angle = calculate_angle_from_counts(right_count, right_offset,
-                                               RIGHT_ENCODER_DIRECTION,
-                                               KNEE_ANGLE_PER_ENCODER_ANGLE,
-                                               ANGLE_CLAMP_ENABLE != 0);
+                                               right_dir, knee_per_encoder, clamp);
+}
+
+/* ----------------------------------------------------------------
+ * pcnt_apply_glitch_filter
+ * ----------------------------------------------------------------
+ * Changes the hardware glitch filter width of both PCNT units while the
+ * firmware is running (host command 'F'). A unit only accepts a new filter
+ * configuration in the "init" state, so each one is stopped, reconfigured,
+ * then enabled and started again.
+ *
+ * TODO(bench): the driver's overflow accumulator (flags.accum_count) is
+ * reset when a unit is disabled, so the raw count - and with it the angle -
+ * can jump if the encoder has already passed a limit this session. Press
+ * 'Z' after changing the filter, and prefer setting the final value in
+ * config.h once the bench has decided on it.
+ *
+ * @param nanoseconds New filter width; 0 disables filtering entirely.
+ * @return ESP_OK, or the first driver error. Counting is always restarted,
+ *         even when the new width was refused.
+ * ---------------------------------------------------------------- */
+static esp_err_t pcnt_apply_glitch_filter(uint32_t nanoseconds)
+{
+    pcnt_unit_handle_t units[2] = { s_pcnt_unit_left, s_pcnt_unit_right };
+    pcnt_glitch_filter_config_t filter_config = {
+        .max_glitch_ns = nanoseconds,
+    };
+
+    for (int i = 0; i < 2; i++) {
+        if (units[i] == NULL) {
+            continue;
+        }
+        esp_err_t err = pcnt_unit_disable(units[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+        /* A NULL config pointer is how the driver spells "no filter". */
+        esp_err_t set_err = pcnt_unit_set_glitch_filter(
+            units[i], nanoseconds > 0 ? &filter_config : NULL);
+        /* Re-enable and restart even if the new width was refused, so the
+         * encoder never stops being counted because of a bad command. */
+        esp_err_t enable_err = pcnt_unit_enable(units[i]);
+        esp_err_t start_err = pcnt_unit_start(units[i]);
+        if (set_err != ESP_OK) {
+            return set_err;
+        }
+        if (enable_err != ESP_OK) {
+            return enable_err;
+        }
+        if (start_err != ESP_OK) {
+            return start_err;
+        }
+    }
+    return ESP_OK;
 }
 
 /* NOTE: CRC-16, angle conversion and packet building used to be defined
@@ -273,8 +357,9 @@ static void send_telemetry_packet(const telemetry_packet_t *pkt)
  * handle_command
  * ----------------------------------------------------------------
  * Processes single-byte ASCII commands from host ('Z', 'S', 'P').
+ * Returns true if the byte was one of them.
  * ---------------------------------------------------------------- */
-static void handle_command(uint8_t cmd)
+static bool handle_command(uint8_t cmd)
 {
     switch (cmd) {
         case CMD_ZERO:
@@ -288,19 +373,164 @@ static void handle_command(uint8_t cmd)
                 g_right_offset = right;
                 taskEXIT_CRITICAL(&s_offset_lock);
             }
-            break;
+            return true;
         case CMD_START:
-            ESP_LOGI(TAG, "Command [S]: Starting 50 Hz telemetry stream");
+            ESP_LOGI(TAG, "Command [S]: Starting telemetry stream at %" PRIu32 " ms period",
+                     g_tx_period_ms);
             g_device_state = STATE_STREAMING;
-            break;
+            return true;
         case CMD_PAUSE:
             ESP_LOGI(TAG, "Command [P]: Pausing telemetry stream");
             g_device_state = STATE_IDLE;
-            break;
+            return true;
         default:
-            ESP_LOGW(TAG, "Unrecognized command received: 0x%02X ('%c')", cmd, cmd);
+            return false;
+    }
+}
+
+/* ----------------------------------------------------------------
+ * handle_config_line
+ * ----------------------------------------------------------------
+ * Applies one complete settings line (see config_command_t in
+ * telemetry_packet.h): a letter plus its value, e.g. "R50" or "D1,-1".
+ * Out-of-range or malformed values are logged and ignored, so a typo on
+ * the host can never leave the device in an unusable state.
+ *
+ * @param line NUL-terminated line without its newline terminator.
+ * ---------------------------------------------------------------- */
+static void handle_config_line(const char *line)
+{
+    const char *value = line + 1;
+    char *end = NULL;
+
+    switch (line[0]) {
+        case CFG_RATE: {
+            long hz = strtol(value, &end, 10);
+            if (end == value || hz < TX_FREQ_MIN_HZ || hz > TX_FREQ_MAX_HZ) {
+                ESP_LOGW(TAG, "Command [R]: rejected rate '%s' (allowed %d-%d Hz)",
+                         value, TX_FREQ_MIN_HZ, TX_FREQ_MAX_HZ);
+                return;
+            }
+            /* Rounded to whole FreeRTOS ticks (1 ms): 50 Hz -> 20 ms. */
+            uint32_t period_ms = (uint32_t)((1000 + hz / 2) / hz);
+            if (period_ms == 0) {
+                period_ms = 1;
+            }
+            g_tx_period_ms = period_ms;
+            ESP_LOGI(TAG, "Command [R]: stream rate %ld Hz (%" PRIu32 " ms period)",
+                     hz, period_ms);
+            break;
+        }
+        case CFG_FILTER: {
+            long ns = strtol(value, &end, 10);
+            if (end == value || ns < 0 || ns > PCNT_GLITCH_FILTER_MAX_NS) {
+                ESP_LOGW(TAG, "Command [F]: rejected filter '%s' (allowed 0-%d ns)",
+                         value, PCNT_GLITCH_FILTER_MAX_NS);
+                return;
+            }
+            esp_err_t err = pcnt_apply_glitch_filter((uint32_t)ns);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "Command [F]: driver refused %ld ns: %s",
+                         ns, esp_err_to_name(err));
+                return;
+            }
+            g_glitch_filter_ns = (uint32_t)ns;
+            ESP_LOGI(TAG, "Command [F]: glitch filter %ld ns%s", ns,
+                     ns == 0 ? " (disabled)" : "");
+            break;
+        }
+        case CFG_RATIO: {
+            float ratio = strtof(value, &end);
+            if (end == value || !(ratio >= 0.1f && ratio <= 10.0f)) {
+                ESP_LOGW(TAG, "Command [G]: rejected ratio '%s' (allowed 0.1-10.0)", value);
+                return;
+            }
+            taskENTER_CRITICAL(&s_config_lock);
+            g_knee_per_encoder = ratio;
+            taskEXIT_CRITICAL(&s_config_lock);
+            ESP_LOGI(TAG, "Command [G]: knee angle per encoder angle %.3f", ratio);
+            break;
+        }
+        case CFG_DIRECTION: {
+            long left = strtol(value, &end, 10);
+            if (end == value || *end != ',') {
+                ESP_LOGW(TAG, "Command [D]: expected '<left>,<right>', got '%s'", value);
+                return;
+            }
+            const char *right_text = end + 1;
+            long right = strtol(right_text, &end, 10);
+            if (end == right_text || (left != 1 && left != -1) ||
+                (right != 1 && right != -1)) {
+                ESP_LOGW(TAG, "Command [D]: directions must be +1 or -1, got '%s'", value);
+                return;
+            }
+            taskENTER_CRITICAL(&s_config_lock);
+            g_left_direction = (int32_t)left;
+            g_right_direction = (int32_t)right;
+            taskEXIT_CRITICAL(&s_config_lock);
+            ESP_LOGI(TAG, "Command [D]: direction left %+ld, right %+ld", left, right);
+            break;
+        }
+        case CFG_CLAMP: {
+            if (value[0] != '0' && value[0] != '1') {
+                ESP_LOGW(TAG, "Command [C]: expected 0 or 1, got '%s'", value);
+                return;
+            }
+            bool clamp = (value[0] == '1');
+            taskENTER_CRITICAL(&s_config_lock);
+            g_angle_clamp = clamp;
+            taskEXIT_CRITICAL(&s_config_lock);
+            ESP_LOGI(TAG, "Command [C]: angle clamping %s", clamp ? "on" : "off");
+            break;
+        }
+        default:
+            ESP_LOGW(TAG, "Unrecognized settings line: '%s'", line);
             break;
     }
+}
+
+/* ----------------------------------------------------------------
+ * feed_command_byte
+ * ----------------------------------------------------------------
+ * Byte-level demultiplexer for everything the host sends.
+ *
+ * 'Z' / 'S' / 'P' act immediately, with no terminator, so hosts that only
+ * know the original single-byte protocol (including the Module 4 mobile
+ * app) are unaffected. Any other printable byte is collected into a line
+ * buffer and handed to handle_config_line() on CR or LF. An over-long line
+ * is dropped rather than truncated, so a half-received value is never
+ * applied.
+ * ---------------------------------------------------------------- */
+static void feed_command_byte(uint8_t byte)
+{
+    static char line[CONFIG_LINE_MAX];
+    static size_t length = 0;
+    static bool overflow = false;
+
+    if (byte == '\n' || byte == '\r') {
+        line[length] = '\0';
+        if (overflow) {
+            ESP_LOGW(TAG, "Settings line longer than %d bytes, ignored", CONFIG_LINE_MAX - 1);
+        } else if (length > 0) {
+            handle_config_line(line);
+        }
+        length = 0;
+        overflow = false;
+        return;
+    }
+
+    if (handle_command(byte)) {
+        return; /* Z / S / P: immediate, never part of a settings line */
+    }
+
+    if (byte < 0x20 || byte > 0x7E) {
+        return; /* ignore stray control bytes from the serial link */
+    }
+    if (length + 1 >= sizeof(line)) {
+        overflow = true;
+        return;
+    }
+    line[length++] = (char)byte;
 }
 
 /* ----------------------------------------------------------------
@@ -341,7 +571,7 @@ static void spp_event_handler(esp_spp_cb_event_t event, esp_spp_cb_param_t *para
             break;
         case ESP_SPP_DATA_IND_EVT:
             for (int i = 0; i < param->data_ind.len; i++) {
-                handle_command(param->data_ind.data[i]);
+                feed_command_byte(param->data_ind.data[i]);
             }
             break;
         default:
@@ -414,9 +644,10 @@ static void bluetooth_spp_init(void)
 /* ----------------------------------------------------------------
  * telemetry_task
  * ----------------------------------------------------------------
- * FreeRTOS task running at a steady TX_PERIOD_MS (20 ms / 50 Hz)
- * cadence. Reads encoder counts, converts to angles, builds a
- * packet and ships it over SPP while in STATE_STREAMING.
+ * FreeRTOS task running at a steady g_tx_period_ms cadence (20 ms /
+ * 50 Hz by default, changed live by the host's 'R' command). Reads encoder
+ * counts, converts to angles, builds a packet and ships it over SPP while
+ * in STATE_STREAMING.
  *
  * TODO(bench): measure sustained rate over a 5-minute run and
  * confirm >=48 Hz average with <1% packet loss (issue_03).
@@ -426,7 +657,8 @@ static void telemetry_task(void *arg)
     TickType_t last_wake_time = xTaskGetTickCount();
 
     while (1) {
-        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(TX_PERIOD_MS));
+        /* Re-read the period every cycle: an 'R' command changes it live. */
+        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(g_tx_period_ms));
 
         if (g_device_state != STATE_STREAMING) {
             continue;
@@ -502,7 +734,11 @@ void app_main(void)
 #endif
 
     ESP_LOGI(TAG, "Firmware initialized. Rotate an encoder by hand and watch this console.");
-    ESP_LOGI(TAG, "Waiting for Bluetooth host connection to stream 50 Hz packets...");
+    ESP_LOGI(TAG, "Settings: %" PRIu32 " ms period, glitch filter %" PRIu32 " ns, "
+                  "direction L%+ld/R%+ld, ratio %.2f, clamp %s",
+             g_tx_period_ms, g_glitch_filter_ns, (long)g_left_direction,
+             (long)g_right_direction, g_knee_per_encoder, g_angle_clamp ? "on" : "off");
+    ESP_LOGI(TAG, "Waiting for a Bluetooth host; it may change these with R/F/G/D/C.");
 
     /* app_main can return on ESP-IDF (the task is deleted automatically),
      * but we keep it alive for easy future additions (watchdog, battery

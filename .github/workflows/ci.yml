@@ -7,6 +7,25 @@ on:
     branches: [ main, develop ]
 
 jobs:
+  firmware-tests:
+    name: Module 1 Firmware Unit Tests (host gcc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # packet_core.c has no ESP-IDF dependency on purpose, so the firmware's
+      # CRC-16, pulse-to-angle conversion and 28-byte packet framing are
+      # compiled and tested with the host compiler - no ESP32 in CI.
+      - name: Build and run the Module 1 test suite
+        run: |
+          mkdir -p build
+          gcc -std=c11 -Wall -Wextra -Werror \
+            -I module1_hardware_encoder/include \
+            -o build/test_packet_core \
+            tests/module1_hardware_encoder/test_packet_core.c \
+            module1_hardware_encoder/src/packet_core.c -lm
+          ./build/test_packet_core
+
   python-lint-test:
     name: Python Lint & Tests (M2, M3, Shared)
     runs-on: ubuntu-latest
