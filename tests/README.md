@@ -1,8 +1,8 @@
 # Test Infrastructure
 
-Every module has its own test suite, in its own folder, runnable on its own
-and without hardware. The folder names mirror the module folders at the
-repository root.
+Modules 1–3, the shared utilities and scripts have test suites under `tests/`,
+runnable on their own and without hardware. Module 4's Jest suites are
+co-located with the code they test under `module4_mobile_app/`.
 
 ```text
 tests/
@@ -14,7 +14,7 @@ tests/
 ```
 
 Module 4 keeps its Jest suites next to the code they test, as is usual for
-React Native: `module4_mobile_app/src/**/__tests__/`.
+React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 
 ## Test Suites
 

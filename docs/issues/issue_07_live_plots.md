@@ -12,10 +12,10 @@ Implement high-performance hardware-accelerated time-series plots using the PyQt
 3. **Inter-Sample Count Delta ($\Delta N(t) = N(t) - N(t-1)$):** Instantaneous angular velocity indicator.
 
 ## 🎯 Acceptance Criteria
-- [ ] Embed PyQtGraph `PlotWidget` instances maintaining a smooth 30-50 FPS UI refresh rate.
-- [ ] Implement a trailing 10-second sliding time window on the X-axis; scale Y-axis from 0° to 150°.
-- [ ] Decouple rendering from data acquisition using a dedicated `QTimer` at ~30 Hz.
-- [ ] Include clear axis labels, physical units, dynamic legends, and grid lines.
+- [ ] Embed PyQtGraph `PlotWidget` instances maintaining a smooth 30-50 FPS UI refresh rate. `module2_interface_rmse/src/main_window.py` has a 30 Hz refresh timer, but rendered FPS has not been measured.
+- [ ] Implement a trailing 10-second sliding time window on the X-axis; scale Y-axis from 0° to 150°. `module2_interface_rmse/src/main_window.py::_refresh_view()` applies the 10-second X range, but does not set the requested Y range.
+- [x] Decouple rendering from data acquisition using a dedicated `QTimer` at ~30 Hz. The separate plot timer is configured in `module2_interface_rmse/src/main_window.py`.
+- [ ] Include clear axis labels, physical units, dynamic legends, and grid lines. Labels and grids are present, but not every plot has a legend in `module2_interface_rmse/src/main_window.py`.
 
 ## 📋 Subtasks
 - [ ] Embed 3 plot panels into the central area of `main_window.py`.

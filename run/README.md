@@ -56,8 +56,10 @@ None of these need hardware to start:
 Extra arguments are forwarded, so `run\test_module2.bat -k rmse` and
 `run\test_module4.bat --coverage` work.
 
-The test sources live beside each other in [`../tests/`](../tests/), one
-folder per module; see [`../tests/README.md`](../tests/README.md).
+The Module 1–3, shared and script test sources live in [`../tests/`](../tests/).
+Module 4's Jest tests are co-located under
+`../module4_mobile_app/{plugins,src/**}/__tests__/`;
+see [`../tests/README.md`](../tests/README.md) for the suite layout.
 
 ## Troubleshooting
 

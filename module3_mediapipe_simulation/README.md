@@ -156,7 +156,7 @@ pip install -r requirements.txt
 - [x] OpenCV capture (camera or video file, MJPG, 1-frame buffer) in `camera_capture.py`
 - [x] MediaPipe Pose Landmarker wrapper, pixel conversion and camera-facing leg selection in `pose_detector.py`
 - [x] Live pipeline with overlay, FPS and CSV log in `live_pipeline.py`
-- [ ] First run with a real camera and the downloaded model; confirm >= 25 FPS (team)
-- [ ] Validate angular accuracy against known reference angle templates (requires a camera)
+- [ ] First run with a real camera and the downloaded model; confirm >= 25 FPS (needs a real camera)
+- [ ] Validate angular accuracy against known reference angle templates (needs a real camera)
 - [x] Ankle angle from knee - ankle - foot index (`AngleCalculator.compute_ankle_angle`)
-- [ ] Validate the ankle angle against a goniometer / inclinometer (team)
+- [ ] Validate the ankle angle against a goniometer / inclinometer (needs bench validation)

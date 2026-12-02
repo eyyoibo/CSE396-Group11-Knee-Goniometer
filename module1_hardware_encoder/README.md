@@ -2,7 +2,7 @@
 
 ## Overview
 
-This module encapsulates the embedded systems layer responsible for high-precision knee joint flexion angle measurement. Running on an ESP32 microcontroller, the firmware decodes quadrature signals from two 5000 PPR incremental rotary encoders (left and right knees) using dedicated hardware Pulse Counter (PCNT) peripherals. Angle telemetry is packetized and transmitted at $50\text{ Hz}$ over Bluetooth Classic SPP to desktop and mobile hosts.
+This module encapsulates the embedded systems layer responsible for high-precision knee joint flexion angle measurement. Running on an ESP32 microcontroller, the firmware decodes quadrature signals from two 5000 PPR incremental rotary encoders (left and right knees) using dedicated hardware Pulse Counter (PCNT) peripherals. Angle telemetry is packetized and transmitted at a default rate of $50\text{ Hz}$ over Bluetooth Classic SPP to desktop and mobile hosts.
 
 ## Hardware Components
 
@@ -74,7 +74,7 @@ The raw `left_count` / `right_count` fields are never clamped.
 ```
 
 * **IDLE:** Connected (or not yet connected), waiting for commands; telemetry halted. This is also the state entered on client disconnect.
-* **STREAMING:** Telemetry packets transmitted at a steady 50 Hz.
+* **STREAMING:** Telemetry packets transmitted at a steady rate (50 Hz by default).
 * **CMD_ZERO (`'Z'`):** Handled as an *instantaneous action*, not a state — the
   current PCNT counts are latched into $N_{offset}$ and the device stays in
   whichever state it was already in. A `'Z'` sent mid-stream therefore re-zeroes
@@ -101,13 +101,24 @@ All multi-byte fields are little-endian. The layout is defined once in
 [`include/telemetry_packet.h`](include/telemetry_packet.h) and mirrored by
 `shared/packet_parser.py` (`<2sIIiiffH`) and `module4_mobile_app/src/config/protocol.ts`.
 
-### Control Protocol (Single-Byte ASCII)
+### Control Protocol
 
 | Command | Character | Description |
 |---|---|---|
 | **Zero** | `'Z'` | Calibrates current position as $0.0^\circ$ baseline |
-| **Start** | `'S'` | Begins periodic 50 Hz telemetry streaming |
+| **Start** | `'S'` | Begins telemetry streaming (50 Hz default) |
 | **Pause** | `'P'` | Halts telemetry streaming |
+
+Settings are sent as newline-terminated lines; their limits match
+`shared/device_commands.py` and `handle_config_line()` in `src/main.c`:
+
+| Command | Setting | Accepted range |
+|---|---|---|
+| `R<hz>` | Telemetry stream rate | 1–200 Hz |
+| `F<ns>` | PCNT glitch filter width; 0 disables it | 0–10,000 ns |
+| `G<ratio>` | Knee angle per encoder shaft angle | 0.1–10.0 |
+| `D<l>,<r>` | Counting direction for each encoder | +1 or -1 |
+| `C<0\|1>` | Clamp angle to 0°–180° | 0 or 1 |
 
 ## Source Code Layout
 
@@ -116,7 +127,7 @@ All multi-byte fields are little-endian. The layout is defined once in
 | `include/config.h` | **All** GPIO pin numbers, PCNT limits, Bluetooth names, self-test switch. The only file to edit if the physical wiring changes. |
 | `include/telemetry_packet.h` | Packet struct, command/state enums, resolution and angle-limit constants. Data layout only, no functions. |
 | `include/packet_core.h` / `src/packet_core.c` | CRC-16, counts-to-angle conversion, 28-byte packet framing. |
-| `src/main.c` | PCNT quadrature setup, overflow ISR, Bluetooth SPP server, `Z`/`S`/`P` handling, 50 Hz telemetry task, serial debug task. |
+| `src/main.c` | PCNT quadrature setup and driver-managed overflow accumulation, Bluetooth SPP server, `Z`/`S`/`P` and `R`/`F`/`G`/`D`/`C` handling, 50 Hz-default telemetry task, serial debug task. |
 | `src/CMakeLists.txt` | ESP-IDF component registration (source list + include dirs). |
 | `sdkconfig.defaults` | Kconfig options that actually enable Bluetooth Classic + SPP. |
 
@@ -197,15 +208,15 @@ goniometer; the mean absolute error must stay within 2°.
 
 ## TODO Checklist
 
-- [x] Configure PCNT Unit 0 and Unit 1 for dual quadrature decoding (draft in `src/main.c`)
+- [x] Configure two PCNT units for dual quadrature decoding (`src/main.c::pcnt_init_encoders()`)
 - [x] Implement hardware glitch filtering on PCNT inputs
-- [x] Implement 16-bit PCNT overflow/underflow interrupt handler for 32-bit tracking
+- [x] Enable driver-managed 16-bit PCNT overflow/underflow accumulation for 32-bit tracking
 - [x] Initialize Bluetooth Classic SPP server with name `ESP32_GONIOMETER`
-- [x] Implement 50 Hz FreeRTOS periodic timer task
+- [x] Implement a FreeRTOS telemetry task with a 50 Hz default period
 - [x] Implement CRC-16/CCITT calculation function
-- [x] Implement ASCII command parser (`'Z'`, `'S'`, `'P'`)
+- [x] Implement ASCII command parser (`'Z'`, `'S'`, `'P'`, plus settings lines `'R'`, `'F'`, `'G'`, `'D'`, `'C'`)
 - [ ] **Bench validation** (requires real hardware, see `TODO(bench)` comments in `src/main.c`):
-  - [ ] Confirm 20,000 counts per mechanical revolution per encoder
-  - [ ] Confirm device is discoverable/connectable over Bluetooth as `ESP32_GONIOMETER`
-  - [ ] Confirm sustained >=48 Hz telemetry rate with <1% packet loss over 5 minutes
-  - [ ] Confirm angle readings at 0/30/60/90/120 degree reference positions (MAE <= 2 degrees)
+  - [ ] Confirm 20,000 counts per mechanical revolution per encoder (needs bench validation)
+  - [ ] Confirm device is discoverable/connectable over Bluetooth as `ESP32_GONIOMETER` (needs bench validation)
+  - [ ] Confirm sustained >=48 Hz telemetry rate with <1% packet loss over 5 minutes (needs bench validation)
+  - [ ] Confirm angle readings at 0/30/60/90/120 degree reference positions (MAE <= 2 degrees) (needs bench validation)

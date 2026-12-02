@@ -2,7 +2,7 @@
 
 ## Overview
 
-This module provides a responsive PyQt6 desktop application designed to acquire, visualize, and statistically analyze multi-modal joint kinematics in real time. It receives the 50 Hz Bluetooth SPP telemetry stream from the ESP32 hardware, aligns it with optical angles from the computer vision pipeline (Module 3), computes sliding-window RMSE/MAE metrics, visualizes Bland-Altman agreement curves, and exports synchronized CSV sessions.
+This module provides a responsive PyQt6 desktop application designed to acquire, visualize, and statistically analyze multi-modal joint kinematics in real time. It receives the ESP32 Bluetooth SPP telemetry stream (50 Hz by default), aligns it with optical angles from the computer vision pipeline (Module 3), computes sliding-window RMSE/MAE metrics, visualizes Bland-Altman agreement curves, and exports synchronized CSV sessions.
 
 ## Core Features
 
@@ -220,9 +220,9 @@ the driver reported, found by probing indices 0–5 in a background thread
 - [x] Stick figure driven by encoder knees and camera knee + ankle (stick_figure.py)
 - [x] Live device settings panel: stream rate, glitch filter, brace ratio, direction and clamping over the R / F / G / D / C commands (`shared/device_commands.py`)
 - [x] Camera discovery that lists only the indices which really deliver frames (`camera_worker.CameraScanner`)
-- [ ] First run with the real ESP32 and camera together; tune *Latency* (team)
+- [ ] First run with the real ESP32 and camera together; tune *Latency* (needs bench validation and a real camera)
 - [x] Matplotlib Bland–Altman PNG export with annotated bias and limits of agreement (`analysis_engine.export_bland_altman_plot`, #14)
 - [x] Peak angle discrepancy at maximum flexion (`analysis_engine.compute_peak_discrepancy`)
 - [x] Inter-sample count delta dN(t) plot, the angular velocity indicator of issue_07
 - [x] Status-bar indicators: link state, packet rate, elapsed session time, recording state (issue_05)
-- [ ] Repeated-measures Bland–Altman adjustment across subjects (needs the recorded sessions, issue_09)
+- [ ] Repeated-measures Bland–Altman adjustment across subjects (not implemented; needs the recorded sessions, issue_09)

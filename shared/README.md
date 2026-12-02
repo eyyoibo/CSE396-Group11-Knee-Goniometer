@@ -43,8 +43,11 @@ built-in ESP32 simulator and the tests all speak one protocol.
   | `C<0\|1>` | `C1` | Clamp the angle to 0–180° | 0 or 1 |
 
 - `build_*()` refuses an out-of-range value before it reaches the serial
-  link; `parse()` is the inverse and mirrors the firmware's C parser in
-  `main.c` (`handle_config_line`), including rejecting malformed lines.
+  link; `parse()` is the inverse for the command families and value limits
+  enforced by the firmware's C parser in `main.c`
+  (`handle_config_line`). The host and firmware parsers differ on some
+  malformed lines: the host rejects trailing characters that the firmware
+  numeric parser may accept.
 - Nothing is written to the ESP32's flash: a power cycle restores the
   `config.h` defaults.
 

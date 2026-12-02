@@ -11,7 +11,10 @@
 ## 📌 Project Overview
 
 This repository hosts a multi-modal biomechanical joint kinematics measurement platform that performs real-time cross-validation between:
-1. **A Wearable Dual-Encoder Wireless Goniometer:** An untethered, battery-powered ESP32 system reading two 5000 PPR incremental rotary encoders via hardware pulse counters (PCNT) and streaming telemetry at $50\text{ Hz}$ over Bluetooth Serial (SPP).
+1. **A Wearable Dual-Encoder Wireless Goniometer:** An untethered,
+   battery-powered ESP32 system reading two 5000 PPR incremental rotary
+   encoders via hardware pulse counters (PCNT) and streaming telemetry at a
+   default $50\text{ Hz}$ over Bluetooth Serial (SPP).
 2. **A Markerless Optical Pose Estimation Pipeline:** A monocular 720p (1280x720) @ 30 FPS RGB camera tracking lower-limb landmarks using Google MediaPipe Pose (BlazePose) and calculating knee flexion/extension angles via 2D vector kinematics.
 3. **A Real-Time Desktop Dashboard & Analytics Engine:** Synchronizes both data streams, computes sliding-window RMSE/MAE metrics, visualizes 2D schematic kinematics, plots live angle curves, and logs standardized CSV data.
 4. **A Companion Mobile Application:** Provides remote wireless monitoring, calibration controls, and field assessment capabilities.
@@ -62,7 +65,7 @@ flowchart TD
         E1["Left Knee Encoder (5000 PPR)"] -->|Diff Signal| DR["Differential Line Receiver (AM26LV32)"]
         E2["Right Knee Encoder (5000 PPR)"] -->|Diff Signal| DR
         DR -->|3.3V Logic| ESP["ESP32 Microcontroller (PCNT 4x Hardware Counter)"]
-        ESP -->|Angle Math & Framing| BT["Bluetooth Classic SPP Stream (50 Hz)"]
+        ESP -->|Angle Math & Framing| BT["Bluetooth Classic SPP Stream (50 Hz default)"]
     end
 
     subgraph M3["MODULE 3: Simulation & MediaPipe Pose Estimation"]
@@ -96,11 +99,11 @@ CSE396-Group11-Knee-Goniometer/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/        # Standardized issue templates (bug, feature, task)
 │   ├── workflows/             # GitHub Actions CI workflow (flake8, pytest)
-│   ├── copilot-instructions.md# AI agent & contributor code standards
-│   └── pull_request_template.md# Pull request review checklist
+│   ├── copilot-instructions.md # AI agent & contributor code standards
+│   └── pull_request_template.md # Pull request review checklist
 │
 ├── module1_hardware_encoder/  # MODULE 1: ESP32 Firmware & Signal Hardware
-│   ├── README.md              # Hardware specs, 4x PCNT decoding, Z/S/P protocol
+│   ├── README.md              # Hardware specs, 4x PCNT decoding, controls and settings protocol
 │   ├── platformio.ini         # PlatformIO ESP-IDF build configuration
 │   ├── sdkconfig.defaults     # ESP-IDF Kconfig defaults (Bluetooth Classic + SPP)
 │   ├── include/               # config.h (pin map), telemetry_packet.h, packet_core.h
@@ -123,9 +126,22 @@ CSE396-Group11-Knee-Goniometer/
 │
 ├── module4_mobile_app/        # MODULE 4: Cross-Platform Mobile Application
 │   ├── README.md              # React Native / Expo architecture & field testing
-│   ├── package.json & app.json# Mobile dependencies and permissions
+│   ├── package.json           # Mobile dependencies
+│   ├── app.json               # Expo app configuration and permissions
 │   ├── docs/SCREENS.md        # UI/UX specifications for 5 primary app screens
-│   └── src/                   # Screens, gauges, Bluetooth service, Jest test suites
+│   ├── plugins/__tests__/     # Expo plugin Jest tests
+│   └── src/                   # Screens, gauges, Bluetooth service
+│       ├── components/__tests__/
+│       ├── data/__tests__/
+│       ├── protocol/__tests__/
+│       ├── recording/__tests__/
+│       ├── screens/__tests__/
+│       ├── services/__tests__/
+│       ├── settings/__tests__/
+│       ├── state/__tests__/
+│       ├── storage/__tests__/
+│       ├── telemetry/__tests__/
+│       └── utils/__tests__/   # Jest tests co-located with the source they test
 │
 ├── shared/                    # Shared Cross-Module Utilities
 │   ├── packet_parser.py       # Binary 28-byte packet unpacker and CRC-16 validator
@@ -133,17 +149,22 @@ CSE396-Group11-Knee-Goniometer/
 │   └── synthetic_data_generator.py # Hardware-free 28-byte stream generator
 │
 ├── run/                       # Launch & test scripts, one per module (Windows .bat)
+│   ├── README.md              # Script usage and test-suite details
+│   ├── _common.bat            # Shared interpreter and path setup
 │   ├── setup.bat              # One-time: .venv, module packages, pose model
 │   ├── module1_monitor.bat    # M1 serial console (PlatformIO or pyserial)
 │   ├── module1_build.bat      # M1 firmware build / upload (PlatformIO)
 │   ├── module2_desktop.bat    # M2 desktop application
 │   ├── module3_camera.bat     # M3 standalone camera application
 │   ├── module4_mobile.bat     # M4 Expo development server
-│   ├── test_module1..4.bat    # Each module's own test suite
+│   ├── test_module1.bat       # Module 1 host C tests
+│   ├── test_module2.bat       # Module 2 pytest suite
+│   ├── test_module3.bat       # Module 3 pytest suite
+│   ├── test_module4.bat       # Module 4 Jest suite
 │   ├── test_all.bat           # Every suite + summary table
 │   └── demo_all.bat           # Every module at once, each in its own window
 │
-├── tests/                     # Automated Test Suites, one folder per module
+├── tests/                     # Host C and Python automated test suites
 │   ├── module1_hardware_encoder/ # C tests for packet_core.c, compiled with gcc
 │   ├── module2_interface_rmse/   # RMSE/MAE/Bland-Altman, pairing, simulator
 │   ├── module3_mediapipe_simulation/ # Angle maths, filters, pose pipeline
@@ -163,7 +184,6 @@ CSE396-Group11-Knee-Goniometer/
 │
 ├── ARCHITECTURE.md            # Comprehensive system architecture & data contract
 ├── CONTRIBUTING.md            # Git branching, commit conventions, and PR workflow
-├── PROJECT_BOARD.md           # GitHub Projects Kanban board setup & sprint guide
 ├── AGENTS.md                  # Autonomous agent & contributor operational guide
 ├── LICENSE                    # MIT License
 ├── pyproject.toml             # Pytest configuration (testpaths, pythonpath)
@@ -177,7 +197,8 @@ CSE396-Group11-Knee-Goniometer/
 
 ## 📡 Telemetry Protocol Specification
 
-The ESP32 firmware streams fixed 28-byte binary packets at $50\text{ Hz}$ over Bluetooth SPP:
+The ESP32 firmware streams fixed 28-byte binary packets at a default rate of
+$50\text{ Hz}$ over Bluetooth SPP:
 
 | Offset | Field | Type | Size | Description |
 |:---:|:---|:---:|:---:|:---|
@@ -193,7 +214,7 @@ The ESP32 firmware streams fixed 28-byte binary packets at $50\text{ Hz}$ over B
 ### Remote Control Commands
 Host devices (desktop or mobile) transmit single-byte ASCII control characters to the ESP32:
 * **`'Z'` (Zero):** Records current encoder positions as the zero-extension baseline reference ($0.0^\circ$).
-* **`'S'` (Start):** Initiates periodic $50\text{ Hz}$ telemetry transmission and logging.
+* **`'S'` (Start):** Initiates telemetry transmission and logging at the default $50\text{ Hz}$ rate.
 * **`'P'` (Pause):** Halts telemetry streaming while maintaining current calibration offsets.
 
 ### Live Device Settings
@@ -315,12 +336,12 @@ phone ([`tests/README.md`](tests/README.md)):
 
 | Component | Status |
 |:---|:---|
-| `module1_hardware_encoder/` | Firmware complete: PCNT 4x decoding, CRC-16 framing, Bluetooth SPP, Z/S/P plus live R/F/G/D/C settings. **Awaiting bench validation on real hardware** (counts/revolution, 5-minute rate test, calibrated angles) |
-| `module2_interface_rmse/` | Complete: receiver thread, live angle / count / velocity plots, 5 s MAE/RMSE/bias with tolerance bands, session Bland-Altman with PNG export, peak discrepancy at maximum flexion, stick figure, camera pairing, CSV recording, device settings panel, built-in ESP32 simulator |
-| `module3_mediapipe_simulation/` | Complete: capture with camera discovery, MediaPipe Tasks pose landmarker, knee and ankle angles, causal and zero-phase filters, overlay + HUD, CSV log. **Awaiting a real-camera accuracy run** against a goniometer |
-| `module4_mobile_app/` | Complete: Bluetooth SPP, dial gauge, Z/S/P control, history and CSV export; runs in mock mode without hardware. Sends the three single-byte commands only, not the new settings lines |
-| `shared/` | Complete: packet parser and stream decoder, synthetic 28-byte generator (serial / TCP), device command codec |
-| Tests | 5 suites, one per module plus shared; all hardware-free and run in CI |
+| `module1_hardware_encoder/` | Implemented: PCNT 4x decoding, CRC-16 framing, Bluetooth SPP, Z/S/P plus live R/F/G/D/C settings. **Not yet bench-validated** (counts/revolution, 5-minute rate test, calibrated angles) |
+| `module2_interface_rmse/` | Implemented: receiver thread, live angle / count / velocity plots, 5 s MAE/RMSE/bias with tolerance bands, session Bland-Altman with PNG export, peak discrepancy at maximum flexion, stick figure, camera pairing, CSV recording, device settings panel, built-in ESP32 simulator. Hardware/camera integration and measured latency remain unvalidated |
+| `module3_mediapipe_simulation/` | Implemented: capture with camera discovery, MediaPipe Tasks pose landmarker, knee and ankle angles, causal and zero-phase filters, overlay + HUD, CSV log. **Real-camera performance and accuracy remain unvalidated** |
+| `module4_mobile_app/` | Implemented: Bluetooth SPP, dial gauge, Z/S/P control, history and CSV export; runs in mock mode without hardware. **Physical Android-device validation remains uncompleted.** Sends the three single-byte commands only, not the new settings lines |
+| `shared/` | Implemented: packet parser and stream decoder, synthetic 28-byte generator (serial / TCP), device command codec |
+| Tests | Module 1–3, shared and script tests under `tests/`, plus Module 4 Jest tests co-located under `module4_mobile_app/`. CI runs the firmware C and Python suites; Module 4 Jest runs through `run/test_module4.bat` or `npm test` |
 | Experimental results | Open: the 15-participant protocol in `docs/experiment_protocol.md` has not been run yet |
 
 The whole desktop path can be demonstrated today without an ESP32 or a
@@ -331,7 +352,6 @@ camera, through the simulator and the simulated camera source.
 ## 📋 Project Management & Development Guidelines
 
 * **System Architecture & Data Contracts:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
-* **GitHub Projects Kanban Guide:** [`PROJECT_BOARD.md`](PROJECT_BOARD.md)
 * **Contribution & Branching Rules:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
 * **Agent & Developer Guidelines:** [`AGENTS.md`](AGENTS.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md)
 * **Pre-Written Issue Catalog:** [`docs/issues/`](docs/issues/) (16 issues ready for GitHub Projects)
