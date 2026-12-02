@@ -4,18 +4,20 @@ Main Window Module — Desktop GUI Application
 PyQt6-based main application window for real-time knee goniometer telemetry
 acquisition, live angular waveform plotting and session recording.
 
-Current scope: everything needed to bench-test Module 1 (ESP32 firmware,
-encoders and Bluetooth link) on its own:
+Features:
 
-* connect to the ESP32's Bluetooth SPP COM port (or the built-in simulator),
-* send the 'S' (start), 'P' (pause) and 'Z' (zero) commands,
-* live left/right knee angle and raw count plots,
-* link health: packet rate, lost packets, CRC errors, device restarts,
-  device timestamp spacing, time since the last packet,
-* CSV recording through CSVLogger.
-
-The camera overlay and the live RMSE/MAE panel (Module 3 data) are added
-later.
+* Encoder side (Module 1): connect to the ESP32's Bluetooth SPP COM port (or
+  the built-in simulator), Z / S / P commands, live knee angles and raw
+  counts, link health (rate, lost packets, CRC errors, restarts, timing).
+* Camera side (Module 3): runs the MediaPipe pose stream in a background
+  thread, with a live annotated preview, knee and ankle angles.
+* Comparison: the camera knee angle is paired with the encoder angle of the
+  same leg at the same moment (comparison.py); live 5 s MAE / RMSE / bias,
+  session Bland–Altman bias and limits of agreement, difference plot.
+* Stick figure: side-view figure animated by the encoder knees, with the
+  camera leg (knee + ankle) drawn dashed on top.
+* CSV recording through CSVLogger (one row per encoder packet, latest
+  camera sample attached).
 
 Launch from the repository root:
     python -m module2_interface_rmse.src.main_window
@@ -23,14 +25,16 @@ Launch from the repository root:
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import math
 import sys
 import time
 from collections import deque
 from typing import Deque, Optional
 
+import numpy as np
 import pyqtgraph as pg
-from PyQt6.QtCore import QTimer, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor, QFont, QPalette
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor, QFont, QImage, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -43,14 +47,20 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QPushButton,
+    QScrollArea,
+    QSpinBox,
     QStatusBar,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from .bluetooth_receiver import SIMULATOR_PORT, BluetoothReceiver
+from .camera_worker import CameraWorker
+from .comparison import CameraPairer, EncoderHistory, LiveComparison
 from .csv_logger import CSVLogger
 from .link_stats import LinkStats
+from .stick_figure import StickFigureWidget
 
 PLOT_WINDOW_S = 10.0
 BUFFER_LEN = int(PLOT_WINDOW_S * 50 * 1.5)
@@ -63,6 +73,11 @@ COLOR_RIGHT = "#FFB74D"
 COLOR_OK = "#81C784"
 COLOR_WARN = "#FFD54F"
 COLOR_BAD = "#E57373"
+COLOR_CAMERA = "#E040FB"
+COLOR_ANKLE = "#26C6DA"
+NAN = float("nan")
+SIM_CAMERA = "sim"
+CAMERA_MATCH_S = 0.05  # max age of the camera sample attached to a CSV row
 
 
 def list_serial_ports() -> list:
@@ -89,8 +104,8 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Knee Goniometer — Module 1 Test Console")
-        self.resize(1280, 760)
+        self.setWindowTitle("Knee Goniometer — Encoder vs Camera")
+        self.resize(1440, 900)
 
         self._receiver: Optional[BluetoothReceiver] = None
         self._stats = LinkStats()
@@ -104,6 +119,21 @@ class MainWindow(QMainWindow):
         self._ra: Deque[float] = deque(maxlen=BUFFER_LEN)
         self._lc: Deque[int] = deque(maxlen=BUFFER_LEN)
         self._rc: Deque[int] = deque(maxlen=BUFFER_LEN)
+
+        # camera + comparison state
+        self._camera: Optional[CameraWorker] = None
+        self._sim_camera_timer: Optional[QTimer] = None
+        self._sim_rng = np.random.default_rng(7)
+        self._enc_hist = EncoderHistory()
+        self._cmp = LiveComparison(window_s=5.0)
+        self._pairer = CameraPairer(self._enc_hist, self._cmp)
+        self._dt: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._last_cam: Optional[dict] = None
+        self._ct: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._ck: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._ca: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._cd: Deque[float] = deque(maxlen=BUFFER_LEN)  # differences, times in _dt
+        self._tick = 0
 
         self._init_ui()
         self.refresh_ports()
@@ -125,14 +155,27 @@ class MainWindow(QMainWindow):
         side.addWidget(self._build_connection_box())
         side.addWidget(self._build_command_box())
         side.addWidget(self._build_values_box())
+        side.addWidget(self._build_camera_box())
+        side.addWidget(self._build_compare_box())
         side.addWidget(self._build_health_box())
         side.addWidget(self._build_record_box())
         side.addStretch(1)
         side_widget = QWidget()
         side_widget.setLayout(side)
-        side_widget.setFixedWidth(330)
-        main_layout.addWidget(side_widget)
-        main_layout.addWidget(self._build_plots(), 1)
+        scroll = QScrollArea()
+        scroll.setWidget(side_widget)
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFixedWidth(350)
+        main_layout.addWidget(scroll)
+
+        right = QVBoxLayout()
+        top = QHBoxLayout()
+        top.addWidget(self._build_figure_box(), 1)
+        top.addWidget(self._build_preview_box(), 1)
+        right.addLayout(top, 4)
+        right.addWidget(self._build_plots(), 5)
+        main_layout.addLayout(right, 1)
 
         self.setStatusBar(QStatusBar(self))
         self.statusBar().showMessage("Ready. Select the ESP32 port (or Simulator) and connect.")
@@ -193,6 +236,93 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.right_count_label, 2, 1)
         return box
 
+    def _build_camera_box(self) -> QGroupBox:
+        box = QGroupBox("Camera (Module 3)")
+        form = QFormLayout(box)
+        self.camera_combo = QComboBox()
+        for i in range(4):
+            self.camera_combo.addItem(f"Camera {i}", i)
+        self.camera_combo.addItem("Simulated (encoder + noise)", SIM_CAMERA)
+        self.camera_combo.setCurrentIndex(1)
+        self.camera_combo.setToolTip("Built-in laptop camera is usually 0, an external one 1.")
+        self.side_combo = QComboBox()
+        for label, data in (("Auto (facing camera)", "auto"), ("Left", "left"), ("Right", "right")):
+            self.side_combo.addItem(label, data)
+        self.side_combo.currentIndexChanged.connect(self._on_side_changed)
+        self.latency_spin = QSpinBox()
+        self.latency_spin.setRange(0, 300)
+        self.latency_spin.setSingleStep(10)
+        self.latency_spin.setSuffix(" ms")
+        self.latency_spin.setToolTip(
+            "Camera delay compensation: shifts camera samples earlier before pairing\n"
+            "them with the encoder. Increase it until the RMSE is lowest.")
+        self.camera_button = QPushButton("Start camera")
+        self.camera_button.clicked.connect(self._toggle_camera)
+        self.camera_status = QLabel("Camera off")
+        self.camera_status.setWordWrap(True)
+        form.addRow("Source", self.camera_combo)
+        form.addRow("Leg", self.side_combo)
+        form.addRow("Latency", self.latency_spin)
+        form.addRow(self.camera_button)
+        form.addRow(self.camera_status)
+        return box
+
+    def _build_compare_box(self) -> QGroupBox:
+        box = QGroupBox("Encoder vs camera")
+        form = QFormLayout(box)
+        big = QFont()
+        big.setPointSize(16)
+        big.setBold(True)
+        self.cmp = {}
+        rows = (
+            ("leg", "Leg", ""),
+            ("enc", "Encoder", "Encoder knee angle of the camera leg"),
+            ("cam", "Camera", "Camera knee angle (causal-filtered)"),
+            ("diff", "Difference", "Camera - encoder, current frame (raw camera)"),
+            ("mae", "MAE (5 s)", "Mean absolute difference over the last 5 s"),
+            ("rmse", "RMSE (5 s)", "Root mean square difference over the last 5 s"),
+            ("bias", "Bias (5 s)", "Mean of camera - encoder over the last 5 s"),
+            ("valid", "Valid pairs (5 s)", "Frames where both angles were available"),
+            ("loa", "Session bias ± LoA", "Bland–Altman bias and 95 % limits of agreement"),
+            ("ankle", "Ankle (camera)", "+ dorsiflexion / - plantarflexion"),
+        )
+        for key, label, tip in rows:
+            value = QLabel("—")
+            value.setToolTip(tip)
+            name = QLabel(label)
+            name.setToolTip(tip)
+            if key in ("mae", "rmse"):
+                value.setFont(big)
+            form.addRow(name, value)
+            self.cmp[key] = value
+        reset = QPushButton("Reset comparison")
+        reset.clicked.connect(self._reset_comparison)
+        form.addRow(reset)
+        return box
+
+    def _build_figure_box(self) -> QGroupBox:
+        box = QGroupBox("Stick figure")
+        lay = QVBoxLayout(box)
+        self.posture_combo = QComboBox()
+        self.posture_combo.addItem("Standing", False)
+        self.posture_combo.addItem("Sitting", True)
+        self.figure = StickFigureWidget()
+        self.posture_combo.currentIndexChanged.connect(
+            lambda: self.figure.set_sitting(bool(self.posture_combo.currentData())))
+        lay.addWidget(self.posture_combo)
+        lay.addWidget(self.figure, 1)
+        return box
+
+    def _build_preview_box(self) -> QGroupBox:
+        box = QGroupBox("Camera preview")
+        lay = QVBoxLayout(box)
+        self.preview_label = QLabel("Camera off")
+        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_label.setMinimumSize(320, 180)
+        self.preview_label.setStyleSheet("background: #15171a; color: #8a93a1;")
+        lay.addWidget(self.preview_label, 1)
+        return box
+
     def _build_health_box(self) -> QGroupBox:
         box = QGroupBox("Link health")
         form = QFormLayout(box)
@@ -236,25 +366,60 @@ class MainWindow(QMainWindow):
         form.addRow(self.record_label)
         return box
 
+    def _new_plot(self, title: str, y_label: str) -> "pg.PlotWidget":
+        w = pg.PlotWidget(title=title)
+        w.showGrid(x=True, y=True, alpha=0.3)
+        w.setLabel("bottom", "time", units="s")
+        w.setLabel("left", y_label)
+        return w
+
     def _build_plots(self) -> QWidget:
         pg.setConfigOptions(antialias=True)
-        layout = pg.GraphicsLayoutWidget()
-        self.angle_plot = layout.addPlot(row=0, col=0, title="Knee angle (°)")
-        self.angle_plot.addLegend(offset=(10, 10))
-        self.angle_plot.showGrid(x=True, y=True, alpha=0.3)
-        self.angle_plot.setLabel("bottom", "time", units="s")
-        self.left_curve = self.angle_plot.plot(name="Left", pen=pg.mkPen(COLOR_LEFT, width=2))
-        self.right_curve = self.angle_plot.plot(name="Right", pen=pg.mkPen(COLOR_RIGHT, width=2))
+        tabs = QTabWidget()
 
-        self.count_plot = layout.addPlot(row=1, col=0, title="Raw encoder counts")
-        self.count_plot.showGrid(x=True, y=True, alpha=0.3)
-        self.count_plot.setLabel("bottom", "time", units="s")
-        self.count_plot.setXLink(self.angle_plot)
+        self.angle_widget = self._new_plot("Knee angle", "°")
+        self.angle_plot = self.angle_widget.getPlotItem()
+        self.angle_plot.addLegend(offset=(10, 10))
+        self.left_curve = self.angle_plot.plot(name="Encoder L", pen=pg.mkPen(COLOR_LEFT, width=2))
+        self.right_curve = self.angle_plot.plot(name="Encoder R",
+                                                pen=pg.mkPen(COLOR_RIGHT, width=2))
+        self.cam_curve = self.angle_plot.plot(
+            name="Camera", pen=pg.mkPen(COLOR_CAMERA, width=2, style=Qt.PenStyle.DashLine))
+        tabs.addTab(self.angle_widget, "Knee angles")
+
+        self.diff_widget = self._new_plot("Camera − encoder (camera leg)", "°")
+        self.diff_widget.addLine(y=0, pen=pg.mkPen("#8a93a1", width=1))
+        self.diff_curve = self.diff_widget.plot(pen=pg.mkPen(COLOR_CAMERA, width=1.5))
+        tabs.addTab(self.diff_widget, "Difference")
+
+        self.ankle_widget = self._new_plot(
+            "Ankle angle (camera, + dorsiflexion / − plantarflexion)", "°")
+        self.ankle_widget.addLine(y=0, pen=pg.mkPen("#8a93a1", width=1))
+        self.ankle_curve = self.ankle_widget.plot(pen=pg.mkPen(COLOR_ANKLE, width=2))
+        tabs.addTab(self.ankle_widget, "Ankle")
+
+        self.count_widget = self._new_plot("Raw encoder counts", "counts")
+        self.count_plot = self.count_widget.getPlotItem()
         self.left_count_curve = self.count_plot.plot(pen=pg.mkPen(COLOR_LEFT, width=1.5))
         self.right_count_curve = self.count_plot.plot(pen=pg.mkPen(COLOR_RIGHT, width=1.5))
-        layout.ci.layout.setRowStretchFactor(0, 3)
-        layout.ci.layout.setRowStretchFactor(1, 2)
-        return layout
+        tabs.addTab(self.count_widget, "Encoder counts")
+
+        for w in (self.diff_widget, self.ankle_widget, self.count_widget):
+            w.setXLink(self.angle_widget)
+
+        self.ba_widget = pg.PlotWidget(title="Bland–Altman (session)")
+        self.ba_widget.showGrid(x=True, y=True, alpha=0.3)
+        self.ba_widget.setLabel("bottom", "Mean of encoder and camera (°)")
+        self.ba_widget.setLabel("left", "Camera − encoder (°)")
+        self.ba_scatter = pg.ScatterPlotItem(size=4, pen=None,
+                                             brush=pg.mkBrush(224, 64, 251, 90))
+        self.ba_widget.addItem(self.ba_scatter)
+        self.ba_bias = self.ba_widget.addLine(y=0, pen=pg.mkPen(COLOR_CAMERA, width=2))
+        dash = pg.mkPen("#8a93a1", width=1.5, style=Qt.PenStyle.DashLine)
+        self.ba_hi = self.ba_widget.addLine(y=0, pen=dash)
+        self.ba_lo = self.ba_widget.addLine(y=0, pen=dash)
+        tabs.addTab(self.ba_widget, "Bland–Altman")
+        return tabs
 
     # ------------------------------------------------------------------
     # Connection
@@ -286,6 +451,7 @@ class MainWindow(QMainWindow):
             return
         self._clear_buffers()
         self._reset_stats()
+        self._enc_hist.reset()
         self._receiver = BluetoothReceiver(port)
         self._receiver.connected.connect(self._on_connected)
         self._receiver.packet_received.connect(self.on_new_packet_received)
@@ -398,11 +564,12 @@ class MainWindow(QMainWindow):
     def on_new_packet_received(self, packet: dict) -> None:
         """Buffers a validated packet, updates statistics and the CSV."""
         now = packet["host_time"]
-        if self._t0 is None:
-            self._t0 = now
         self._stats.update(packet["seq"], packet["timestamp_ms"], now)
+        self._enc_hist.add(now, packet["timestamp_ms"], packet["left_angle"],
+                           packet["right_angle"])
+        self._pair_pending(now)
         self._last_packet = packet
-        t = now - self._t0
+        t = self._rel(now)
         if self._t and t - self._t[-1] > GAP_BREAK_S:
             # NaN point: the curves are drawn with connect="finite", so a
             # pause or a link drop shows up as a visible gap.
@@ -416,21 +583,147 @@ class MainWindow(QMainWindow):
         self._lc.append(packet["left_count"])
         self._rc.append(packet["right_count"])
         if self._logger is not None:
-            self._logger.log_row({
+            row = {
                 "timestamp_ms": packet["timestamp_ms"],
                 "seq": packet["seq"],
                 "left_count": packet["left_count"],
                 "right_count": packet["right_count"],
                 "left_angle": f"{packet['left_angle']:.4f}",
                 "right_angle": f"{packet['right_angle']:.4f}",
-                "valid_flag": 1,
-            })
+                "valid_flag": 0,
+            }
+            cam = self._last_cam
+            if cam is not None and abs(now - cam["t"]) <= CAMERA_MATCH_S:
+                row.update({
+                    "camera_side": cam["side"],
+                    "camera_angle": _fmt_or_blank(cam["knee"]),
+                    "camera_ankle": _fmt_or_blank(cam["ankle"]),
+                    "visibility": f"{cam['visibility']:.3f}",
+                    "valid_flag": int(cam["valid"]),
+                })
+            self._logger.log_row(row)
+
+    def _rel(self, t: float) -> float:
+        """PC time -> seconds since the first sample (shared plot time axis)."""
+        if self._t0 is None:
+            self._t0 = t
+        return t - self._t0
 
     def _clear_buffers(self) -> None:
-        for d in (self._t, self._la, self._ra, self._lc, self._rc):
+        for d in (self._t, self._la, self._ra, self._lc, self._rc,
+                  self._ct, self._ck, self._ca, self._cd, self._dt):
             d.clear()
         self._t0 = None
         self._last_packet = None
+
+    # ------------------------------------------------------------------
+    # Camera
+    # ------------------------------------------------------------------
+    @pyqtSlot()
+    def _toggle_camera(self) -> None:
+        if self._camera is None and self._sim_camera_timer is None:
+            self.start_camera()
+        else:
+            self.stop_camera()
+
+    def start_camera(self) -> None:
+        source = self.camera_combo.currentData()
+        self._cmp.reset()
+        self._pairer.reset()
+        self.camera_combo.setEnabled(False)
+        self.camera_button.setText("Stop camera")
+        if source == SIM_CAMERA:
+            self._sim_camera_timer = QTimer(self)
+            self._sim_camera_timer.timeout.connect(self._simulated_camera_frame)
+            self._sim_camera_timer.start(33)
+            self.camera_status.setText("Simulated camera: left encoder + 2° bias + noise")
+            self.preview_label.setText("Simulated camera — no image")
+            return
+        self._camera = CameraWorker(camera_index=int(source),
+                                    side=self.side_combo.currentData())
+        self._camera.started_ok.connect(
+            lambda info: self.camera_status.setText(f"Camera on: {info}"))
+        self._camera.failed.connect(self._on_camera_failed)
+        self._camera.sample.connect(self.on_camera_sample)
+        self._camera.preview.connect(self._on_preview)
+        self.camera_status.setText("Opening camera and loading the pose model…")
+        self._camera.start()
+
+    def stop_camera(self) -> None:
+        if self._sim_camera_timer is not None:
+            self._sim_camera_timer.stop()
+            self._sim_camera_timer = None
+        if self._camera is not None:
+            self._camera.stop()
+            self._camera = None
+        self.camera_combo.setEnabled(True)
+        self.camera_button.setText("Start camera")
+        self.camera_status.setText("Camera off")
+        self.preview_label.setPixmap(QPixmap())
+        self.preview_label.setText("Camera off")
+
+    @pyqtSlot(str)
+    def _on_camera_failed(self, message: str) -> None:
+        self.stop_camera()
+        self.camera_status.setText(message)
+        self.statusBar().showMessage(f"Camera: {message}", 8000)
+
+    @pyqtSlot(int)
+    def _on_side_changed(self, _index: int) -> None:
+        if self._camera is not None:
+            self._camera.set_side(self.side_combo.currentData())
+        self._cmp.reset()
+        self._pairer.reset()
+
+    @pyqtSlot(QImage)
+    def _on_preview(self, img: QImage) -> None:
+        pix = QPixmap.fromImage(img).scaled(
+            self.preview_label.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+        self.preview_label.setPixmap(pix)
+
+    def _simulated_camera_frame(self) -> None:
+        """Fake camera sample from the left encoder, for trying the UI without a camera."""
+        now = time.perf_counter()
+        enc = self._enc_hist.value_at(now - 0.04, "left")
+        knee = enc + 2.0 + self._sim_rng.normal(0, 1.5) if math.isfinite(enc) else NAN
+        ankle = 8.0 * math.sin(now * 1.3) + self._sim_rng.normal(0, 1.0)
+        self.on_camera_sample({
+            "t": now, "side": "left", "knee": knee, "knee_filtered": knee,
+            "ankle": ankle, "ankle_filtered": ankle, "valid": math.isfinite(knee),
+            "ankle_valid": True, "visibility": 0.95, "fps": 30.0,
+        })
+
+    @pyqtSlot(dict)
+    def on_camera_sample(self, sample: dict) -> None:
+        """Pairs a camera frame with the encoder and buffers it for display."""
+        self._last_cam = sample
+        side = sample["side"]
+        t_meas = sample["t"] - self.latency_spin.value() / 1000.0
+        if self._receiver is not None:
+            self._pairer.push(t_meas, side, sample["knee"])
+        self._ct.append(self._rel(t_meas))
+        self._ck.append(sample["knee_filtered"])
+        self._ca.append(sample["ankle_filtered"])
+        if self._sim_camera_timer is None:
+            self.camera_status.setText(
+                f"Camera on · {sample['fps']:.0f} FPS · leg {side or '—'} · "
+                f"visibility {sample['visibility']:.2f}")
+
+    def _pair_pending(self, now: float) -> None:
+        """Pairs queued camera samples with the encoder (see CameraPairer)."""
+        for t, diff in self._pairer.process(now):
+            self._dt.append(self._rel(t))
+            self._cd.append(diff)
+
+    @pyqtSlot()
+    def _reset_comparison(self) -> None:
+        self._cmp.reset()
+        self._pairer.reset()
+        self._cd.clear()
+        self._dt.clear()
+        for d in (self._ct, self._ck, self._ca):
+            d.clear()
 
     @pyqtSlot()
     def _reset_stats(self) -> None:
@@ -445,8 +738,16 @@ class MainWindow(QMainWindow):
             self.right_curve.setData(t, list(self._ra), connect="finite")
             self.left_count_curve.setData(t, list(self._lc), connect="finite")
             self.right_count_curve.setData(t, list(self._rc), connect="finite")
-            self.angle_plot.setXRange(max(0.0, t[-1] - PLOT_WINDOW_S), max(PLOT_WINDOW_S, t[-1]),
-                                      padding=0)
+        if self._ct:
+            ct = list(self._ct)
+            self.cam_curve.setData(ct, list(self._ck), connect="finite")
+            self.ankle_curve.setData(ct, list(self._ca), connect="finite")
+        if self._dt:
+            self.diff_curve.setData(list(self._dt), list(self._cd), connect="finite")
+        latest = max(self._t[-1] if self._t else 0.0, self._ct[-1] if self._ct else 0.0)
+        if self._t or self._ct:
+            self.angle_plot.setXRange(max(0.0, latest - PLOT_WINDOW_S),
+                                      max(PLOT_WINDOW_S, latest), padding=0)
         pkt = self._last_packet
         if pkt is not None:
             self.left_angle_label.setText(f"{pkt['left_angle']:7.2f}°")
@@ -454,9 +755,57 @@ class MainWindow(QMainWindow):
             self.left_count_label.setText(f"counts {pkt['left_count']:,}")
             self.right_count_label.setText(f"counts {pkt['right_count']:,}")
         self._refresh_health()
+        self._pair_pending(time.perf_counter())
+        self._refresh_comparison()
         if self._logger is not None:
             self.record_label.setText(
                 f"Recording → {self._record_path}  ({self._logger.row_count} rows)")
+
+    def _refresh_comparison(self) -> None:
+        pkt, cam = self._last_packet, self._last_cam
+        side = cam["side"] if cam else ""
+        enc_l = pkt["left_angle"] if pkt else NAN
+        enc_r = pkt["right_angle"] if pkt else NAN
+        cam_knee = cam["knee_filtered"] if cam else NAN
+        cam_ankle = cam["ankle_filtered"] if cam else NAN
+        self.figure.set_values(enc_l, enc_r, side, cam_knee, cam_ankle)
+
+        enc = {"left": enc_l, "right": enc_r}.get(side, NAN)
+        w = self._cmp.window_stats()
+        sess = self._cmp.session_stats()
+        last_diff = self._cd[-1] if self._cd else NAN
+        values = {
+            "leg": side or "—",
+            "enc": _deg(enc),
+            "cam": _deg(cam_knee),
+            "diff": _deg(last_diff, signed=True),
+            "mae": _deg(w["mae"]),
+            "rmse": _deg(w["rmse"]),
+            "bias": _deg(w["bias"], signed=True),
+            "valid": f"{w['n']}  ({100 * w['valid_fraction']:.0f} %)" if w["n"] else "—",
+            "loa": (f"{sess['bias']:+.1f}° [{sess['lower_loa']:+.1f}, {sess['upper_loa']:+.1f}]"
+                    f"  n={sess['n']}") if sess["n"] > 1 else "—",
+            "ankle": _deg(cam_ankle, signed=True),
+        }
+        for key, text in values.items():
+            self.cmp[key].setText(text)
+        mae = w["mae"]
+        color = None
+        if math.isfinite(mae):
+            color = COLOR_OK if mae < 5 else COLOR_WARN if mae < 10 else COLOR_BAD
+        for key in ("mae", "rmse"):
+            self.cmp[key].setStyleSheet(f"color: {color}" if color else "")
+
+        self._tick += 1
+        if self._tick % 15 == 0 and sess["n"] > 1:  # Bland–Altman at ~2 Hz
+            enc_a, cam_a = self._cmp.session_arrays()
+            if len(enc_a) > 3000:
+                idx = np.linspace(0, len(enc_a) - 1, 3000).astype(int)
+                enc_a, cam_a = enc_a[idx], cam_a[idx]
+            self.ba_scatter.setData((enc_a + cam_a) / 2, cam_a - enc_a)
+            self.ba_bias.setValue(sess["bias"])
+            self.ba_hi.setValue(sess["upper_loa"])
+            self.ba_lo.setValue(sess["lower_loa"])
 
     def _refresh_health(self) -> None:
         s = self._stats.snapshot(time.perf_counter())
@@ -496,8 +845,19 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         if self.record_button.isChecked():
             self.record_button.setChecked(False)
+        self.stop_camera()
         self.disconnect_bluetooth()
         super().closeEvent(event)
+
+
+def _deg(value: float, signed: bool = False) -> str:
+    if value is None or not math.isfinite(value):
+        return "—"
+    return f"{value:+.1f}°" if signed else f"{value:.1f}°"
+
+
+def _fmt_or_blank(value: float) -> str:
+    return f"{value:.3f}" if value is not None and math.isfinite(value) else ""
 
 
 def apply_dark_theme(app: QApplication) -> None:

@@ -19,7 +19,14 @@ class CSVLogger:
 
     Output schema:
         timestamp_ms, seq, left_count, right_count,
-        left_angle, right_angle, camera_angle, visibility, valid_flag
+        left_angle, right_angle, camera_side, camera_angle, camera_ankle,
+        visibility, valid_flag
+
+    One row per encoder packet (50 Hz). The camera columns hold the most
+    recent camera sample if it is at most 50 ms old (empty otherwise);
+    valid_flag is 1 when that camera knee angle is valid. camera_side is the
+    leg the camera measured ('left' / 'right'); camera_ankle is the ankle
+    angle (+ dorsiflexion / - plantarflexion).
     """
 
     FIELDNAMES = [
@@ -29,7 +36,9 @@ class CSVLogger:
         "right_count",
         "left_angle",
         "right_angle",
+        "camera_side",
         "camera_angle",
+        "camera_ankle",
         "visibility",
         "valid_flag",
     ]

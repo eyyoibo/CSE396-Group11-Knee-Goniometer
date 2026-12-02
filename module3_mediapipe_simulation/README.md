@@ -16,7 +16,7 @@ Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and
    - Hip: `LEFT_HIP (23)` or `RIGHT_HIP (24)`
    - Knee: `LEFT_KNEE (25)` or `RIGHT_KNEE (26)`
    - Ankle: `LEFT_ANKLE (27)` or `RIGHT_ANKLE (28)`
-   - Foot index: `LEFT_FOOT_INDEX (31)` or `RIGHT_FOOT_INDEX (32)` (for a later ankle angle)
+   - Foot index: `LEFT_FOOT_INDEX (31)` or `RIGHT_FOOT_INDEX (32)` (for the ankle angle)
 4. **Camera-facing leg selection:** with a single side camera the far leg is partly hidden, so the leg with the higher mean hip/knee/ankle visibility is measured (`--side auto`). A 0.1 hysteresis margin prevents flickering between legs. The subject turns around to record the other knee.
 5. **Pixel conversion:** MediaPipe coordinates are normalized separately on each axis (x / width, y / height). They are converted to pixels **before** the angle is computed; on a 16:9 frame, angles from normalized coordinates are wrong.
 6. **Visibility & Occlusion Screening:** Frames with visibility below $0.6$ on any key joint are flagged as invalid (`valid = 0`, angle `NaN`) and excluded from discrepancy calculations. Degenerate geometry (two landmarks on the same pixel) also returns `NaN`, never $0^\circ$.
@@ -35,6 +35,11 @@ $$\alpha = \arccos(\cos(\alpha)) \cdot \frac{180^\circ}{\pi}$$
 $$\theta_{camera} = 180^\circ - \alpha$$
 
 *(Anatomical straight-leg standing position corresponds to approximately $0^\circ$ flexion).*
+
+### 1b. Ankle Angle
+From knee, ankle and foot index (toe) points, with the same function:
+$$\theta_{ankle} = \text{compute\_angle}(P_{knee}, P_{ankle}, P_{foot}) - 90^\circ = 90^\circ - \beta$$
+where $\beta$ is the interior angle between shank and foot. Positive = dorsiflexion (toes towards the shin), negative = plantarflexion. MediaPipe's ankle and foot-index points are not exactly on the anatomical foot axis, so a neutral stance usually reads a few degrees off zero: compare changes, or subtract the neutral-stance value. The ankle is valid only when knee, ankle and foot index are all above the visibility threshold.
 
 ### 2. Jitter Attenuation (Butterworth Low-Pass Filter)
 Human joint kinematics typically operate below 6 Hz. A 2nd-order digital Butterworth filter is applied:
@@ -82,7 +87,9 @@ python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --s
 
 Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 6.0`, `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
 
-CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid`. Invalid frames leave the angle columns empty.
+CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
+
+Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
 
 ### Static accuracy test
 
@@ -123,4 +130,5 @@ pip install -r requirements.txt
 - [x] Live pipeline with overlay, FPS and CSV log in `live_pipeline.py`
 - [ ] First run with a real camera and the downloaded model; confirm >= 25 FPS (team)
 - [ ] Validate angular accuracy against known reference angle templates (requires a camera)
-- [ ] Ankle angle from knee - ankle - foot index
+- [x] Ankle angle from knee - ankle - foot index (`AngleCalculator.compute_ankle_angle`)
+- [ ] Validate the ankle angle against a goniometer / inclinometer (team)

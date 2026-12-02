@@ -174,3 +174,45 @@ def test_fps_meter():
     vals = [m.tick(t / 30.0) for t in range(5)]
     assert vals[0] == 0.0
     assert vals[-1] == pytest.approx(30.0)
+
+
+class TestAnkleAngle:
+    calc = AngleCalculator()
+
+    def test_neutral_foot_is_zero(self):
+        # shank vertical, foot horizontal forward
+        assert self.calc.compute_ankle_angle((0, 0), (0, 100), (50, 100)) == pytest.approx(0.0)
+
+    def test_dorsiflexion_positive(self):
+        # toes 20 deg up towards the shin
+        foot = (50 * np.cos(np.radians(20)), 100 - 50 * np.sin(np.radians(20)))
+        assert self.calc.compute_ankle_angle((0, 0), (0, 100), foot) == pytest.approx(20.0)
+
+    def test_plantarflexion_negative(self):
+        foot = (50 * np.cos(np.radians(30)), 100 + 50 * np.sin(np.radians(30)))
+        assert self.calc.compute_ankle_angle((0, 0), (0, 100), foot) == pytest.approx(-30.0)
+
+    def test_degenerate_is_nan(self):
+        assert math.isnan(self.calc.compute_ankle_angle((0, 0), (0, 100), (0, 100)))
+
+    def test_analyze_landmarks_reports_ankle(self):
+        W, H = 1280, 720
+        lms = make_landmarks({
+            23: (0.5, 0.2, 0.95), 25: (0.5, 0.5, 0.95), 27: (0.5, 0.8, 0.95),
+            31: (0.5 + 100 / W, 0.8, 0.95),
+            24: (0.4, 0.2, 0.3), 26: (0.4, 0.5, 0.3), 28: (0.4, 0.8, 0.3),
+        })
+        r = analyze_landmarks(lms, PoseDetector(), AngleCalculator(), W, H)
+        assert r.side == "left" and r.ankle_valid
+        assert r.ankle_deg == pytest.approx(0.0, abs=0.01)
+        assert r.pixels["foot"] == pytest.approx((740.0, 576.0))
+
+    def test_hidden_foot_makes_only_ankle_invalid(self):
+        W, H = 1280, 720
+        lms = make_landmarks({
+            23: (0.5, 0.2, 0.95), 25: (0.5, 0.5, 0.95), 27: (0.5, 0.8, 0.95),
+            31: (0.55, 0.8, 0.2),
+            24: (0.4, 0.2, 0.3), 26: (0.4, 0.5, 0.3), 28: (0.4, 0.8, 0.3),
+        })
+        r = analyze_landmarks(lms, PoseDetector(), AngleCalculator(), W, H, side="left")
+        assert r.valid and not r.ankle_valid and math.isnan(r.ankle_deg)

@@ -57,6 +57,33 @@ class AngleCalculator:
         alpha_deg = float(np.degrees(np.arccos(cos_alpha_clamped)))
         return float(180.0 - alpha_deg)
 
+    def compute_ankle_angle(
+        self,
+        knee_point: Tuple[float, float],
+        ankle_point: Tuple[float, float],
+        foot_point: Tuple[float, float],
+    ) -> float:
+        """
+        Sagittal ankle angle from knee, ankle and foot index (toe) points.
+
+        The interior angle between the shank (ankle -> knee) and the foot
+        (ankle -> foot index) is about 90 degrees in a neutral stance:
+
+            ankle = interior - 90  -> rewritten with compute_angle():
+            ankle = (180 - interior) - 90 = compute_angle(knee, ankle, foot) - 90
+
+        Sign: positive = dorsiflexion (toes towards the shin), negative =
+        plantarflexion (toes pointing down). Because MediaPipe's foot index
+        and ankle points are not exactly on the anatomical foot axis, the
+        neutral reading is usually a few degrees off zero; compare changes,
+        or subtract the value measured in a neutral standing pose.
+
+        Returns:
+            Ankle angle in degrees, or NaN for degenerate geometry.
+        """
+        flex = self.compute_angle(knee_point, ankle_point, foot_point)
+        return flex - 90.0 if np.isfinite(flex) else float("nan")
+
     def apply_butterworth_filter(
         self,
         signal: np.ndarray,

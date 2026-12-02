@@ -45,6 +45,9 @@ CSV_COLUMNS = (
     "angle_raw_deg",
     "angle_filtered_deg",
     "valid",
+    "ankle_raw_deg",
+    "ankle_filtered_deg",
+    "ankle_valid",
 )
 
 
@@ -56,7 +59,9 @@ class FrameAnalysis:
     visibility: float  # minimum visibility of hip, knee, ankle
     angle_deg: float  # NaN if not computable
     valid: bool  # all three landmarks above the visibility threshold
-    pixels: Dict[str, Tuple[float, float]]  # 'hip', 'knee', 'ankle' -> (x_px, y_px)
+    pixels: Dict[str, Tuple[float, float]]  # 'hip', 'knee', 'ankle', 'foot' -> (x_px, y_px)
+    ankle_deg: float = float("nan")  # + dorsiflexion / - plantarflexion, NaN if invalid
+    ankle_valid: bool = False  # knee, ankle and foot index above the threshold
 
 
 def analyze_landmarks(
@@ -69,7 +74,7 @@ def analyze_landmarks(
     visibility_threshold: float = 0.6,
 ) -> Optional[FrameAnalysis]:
     """
-    Turns one frame's MediaPipe landmarks into a knee angle.
+    Turns one frame's MediaPipe landmarks into knee and ankle angles.
 
     Pure function of its inputs (apart from the detector's side-selection
     hysteresis), so it is unit-tested without a camera or a model.
@@ -87,20 +92,27 @@ def analyze_landmarks(
 
     chosen = detector.select_camera_facing_side(landmarks) if side == "auto" else side
     hip, knee, ankle = detector.get_knee_landmarks(landmarks, chosen)
+    foot = detector.get_foot_index_landmark(landmarks, chosen)
     pixels = {
         "hip": to_pixels(hip, width, height),
         "knee": to_pixels(knee, width, height),
         "ankle": to_pixels(ankle, width, height),
+        "foot": to_pixels(foot, width, height),
     }
     angle = calculator.compute_angle(pixels["hip"], pixels["knee"], pixels["ankle"])
     visible = detector.check_visibility((hip, knee, ankle), visibility_threshold)
     valid = visible and math.isfinite(angle)
+    ankle_angle = calculator.compute_ankle_angle(pixels["knee"], pixels["ankle"], pixels["foot"])
+    ankle_valid = detector.check_visibility((knee, ankle, foot), visibility_threshold) \
+        and math.isfinite(ankle_angle)
     return FrameAnalysis(
         side=chosen,
         visibility=min(hip.visibility, knee.visibility, ankle.visibility),
         angle_deg=angle if valid else float("nan"),
         valid=valid,
         pixels=pixels,
+        ankle_deg=ankle_angle if ankle_valid else float("nan"),
+        ankle_valid=ankle_valid,
     )
 
 
@@ -123,7 +135,8 @@ def _fmt(value: float) -> str:
 
 
 def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
-             raw: float, filtered: float) -> list:
+             raw: float, filtered: float, ankle_filtered: float = float("nan")) -> list:
+    ankle_raw = result.ankle_deg if result else float("nan")
     return [
         f"{rel_ts:.4f}",
         frame_idx,
@@ -132,16 +145,26 @@ def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
         _fmt(raw),
         _fmt(filtered),
         int(bool(result and result.valid)),
+        _fmt(ankle_raw),
+        _fmt(ankle_filtered),
+        int(bool(result and result.ankle_valid)),
     ]
 
 
 def _draw(frame: Any, renderer: Any, result: Optional[FrameAnalysis],
-          filtered: float, fps: float) -> None:
+          filtered: float, fps: float, ankle_filtered: float = float("nan")) -> None:
     import cv2
 
     if result:
         px = {k: (int(round(x)), int(round(y))) for k, (x, y) in result.pixels.items()}
         renderer.draw_skeleton_overlay(frame, px)
+        if result.ankle_valid:
+            cv2.line(frame, px["ankle"], px["foot"], (0, 200, 255), 3)
+            cv2.circle(frame, px["foot"], 6, (0, 200, 255), -1)
+            if math.isfinite(ankle_filtered):
+                cv2.putText(frame, f"Ankle: {ankle_filtered:+.1f} deg",
+                            (px["ankle"][0] + 12, px["ankle"][1] + 28),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 200, 255), 2)
         if result.valid:
             renderer.draw_angle_arc(frame, px["hip"], px["knee"], px["ankle"], filtered)
         cv2.putText(frame, f"Side: {result.side}", (20, 40),
@@ -173,6 +196,7 @@ def run(args: argparse.Namespace) -> int:
     )
     calculator = AngleCalculator()
     online_filter = OnlineButterworthFilter(cutoff_hz=args.cutoff, fs=camera.fps or 30.0)
+    ankle_filter = OnlineButterworthFilter(cutoff_hz=args.cutoff, fs=camera.fps or 30.0)
     renderer = SimulationRenderer()
     fps_meter = FpsMeter()
 
@@ -200,13 +224,14 @@ def run(args: argparse.Namespace) -> int:
             )
             raw = result.angle_deg if result else float("nan")
             filtered = online_filter.update(raw)
+            ankle_filtered = ankle_filter.update(result.ankle_deg if result else float("nan"))
             fps = fps_meter.tick()
 
             if writer:
-                writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered))
+                writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered, ankle_filtered))
 
             if not args.no_display:
-                _draw(frame, renderer, result, filtered, fps)
+                _draw(frame, renderer, result, filtered, fps, ankle_filtered)
                 cv2.imshow("Knee Goniometer - MediaPipe", frame)
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
