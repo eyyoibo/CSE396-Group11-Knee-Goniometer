@@ -101,3 +101,7 @@ secrets.json
 
 # Session recordings written by the Module 2 app
 recordings/
+
+# MediaPipe model files (download with scripts/download_pose_model.py)
+module3_mediapipe_simulation/models/
+*.task
