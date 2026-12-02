@@ -9,15 +9,16 @@ assignees: ["Ibrahim Halil Dogan", "Cem Baygin"]
 Develop a cross-platform React Native / Expo companion mobile application allowing coaches, physiotherapists, and athletes to monitor live knee flexion angles, receive visual biofeedback, and issue Z/S/P commands untethered in field conditions without a laptop.
 
 ## 🎯 Acceptance Criteria
-- [ ] Bluetooth Classic SPP / BLE connection lifecycle management (device discovery, connect/disconnect, and drop recovery).
-- [ ] Dashboard Screen: Circular animated dial gauge showing instantaneous angle (0° to 150°) with numerical readout and color thresholds.
-- [ ] Control Screen:
+- [x] Bluetooth Classic SPP / BLE connection lifecycle management (device discovery, connect/disconnect, and drop recovery). Implemented in `module4_mobile_app/src/services/BluetoothService.ts`.
+- [x] Dashboard Screen: Circular animated dial gauge showing instantaneous angle (0° to 150°) with numerical readout and color thresholds. Implemented in `module4_mobile_app/src/components/AngleGauge.tsx`.
+- [x] Control Screen:
   - 'Z' Button (Zero calibration offset command)
   - 'S' Button (Start telemetry streaming)
   - 'P' Button (Pause telemetry streaming)
-- [ ] History Screen: Session duration, peak Range of Motion (ROM), and local CSV export/sharing.
+  Controls are implemented in `module4_mobile_app/src/screens/ControlScreen.tsx` and `module4_mobile_app/src/protocol/command.ts`.
+- [x] History Screen: Session duration, peak Range of Motion (ROM), and local CSV export/sharing. Implemented in `module4_mobile_app/src/screens/HistoryScreen.tsx`.
 
 ## 📋 Subtasks
 - [ ] Implement Bluetooth communication logic in `module4_mobile_app/src/services/BluetoothService.ts`.
 - [ ] Connect SVG needle rotation and angle bindings in `module4_mobile_app/src/components/AngleGauge.tsx`.
-- [ ] Validate packet decoding and UI responsiveness on a physical Android mobile device.
+- [ ] Validate packet decoding and UI responsiveness on a physical Android mobile device. (needs a physical Android phone)
