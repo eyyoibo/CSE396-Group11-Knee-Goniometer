@@ -71,6 +71,10 @@ extern "C" {
 #define BT_DEVICE_NAME           "ESP32_GONIOMETER"
 #define BT_SPP_SERVER_NAME       "GONIOMETER_SPP_SERVER"
 
+/* PIN for Bluetooth legacy pairing (SSP is disabled in sdkconfig.defaults).
+ * Windows asks for it once when the ESP32 is first paired. */
+#define BT_PAIRING_PIN           "1234"
+
 /* Limit the BR/EDR transmit power to about 0 dBm. The host is 2-3 m away;
  * lower power reduces current spikes on the battery/boost converter and
  * extends battery life. Set to 0 to keep the ESP-IDF default. */
