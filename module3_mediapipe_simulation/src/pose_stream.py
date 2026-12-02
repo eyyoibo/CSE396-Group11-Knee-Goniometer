@@ -20,7 +20,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 
-from .angle_calculator import AngleCalculator, OnlineButterworthFilter
+from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .live_pipeline import FpsMeter, _draw, analyze_landmarks
 from .pose_detector import PoseDetector
 
@@ -37,7 +37,8 @@ class PoseStream:
         height: int = 720,
         fps: int = 30,
         visibility: float = 0.6,
-        cutoff_hz: float = 6.0,
+        cutoff_hz: float = 3.0,
+        median_window: int = 5,
         preview_width: int = 480,
     ) -> None:
         self.source = source
@@ -46,6 +47,8 @@ class PoseStream:
         self.width, self.height, self.fps = width, height, fps
         self.visibility = visibility
         self.cutoff_hz = cutoff_hz
+        self.median_window = median_window
+        self._fs = float(fps)
         self.preview_width = preview_width
         self._camera: Any = None
         self._detector: Optional[PoseDetector] = None
@@ -71,14 +74,40 @@ class PoseStream:
         if not self._camera.start():
             self.close()
             raise RuntimeError(f"Could not open camera {self.source}.")
-        fs = self._camera.fps or 30.0
-        self._knee_filter = OnlineButterworthFilter(cutoff_hz=self.cutoff_hz, fs=fs)
-        self._ankle_filter = OnlineButterworthFilter(cutoff_hz=self.cutoff_hz, fs=fs)
+        self._fs = self._camera.fps or 30.0
+        fs = self._fs
+        self._make_filters()
         self._calculator = AngleCalculator()
         self._renderer = SimulationRenderer()
         self._fps = FpsMeter()
         self._t0 = None
         return f"{self._camera.width}x{self._camera.height} @ {fs:.0f} FPS"
+
+    def _make_filters(self) -> None:
+        def chain() -> list:
+            stages: list = []
+            if self.median_window > 1:
+                stages.append(OnlineMedianFilter(self.median_window))
+            if self.cutoff_hz and 0 < self.cutoff_hz < self._fs / 2:
+                stages.append(OnlineButterworthFilter(cutoff_hz=self.cutoff_hz, fs=self._fs))
+            return stages
+        self._knee_chain = chain()
+        self._ankle_chain = chain()
+
+    def set_smoothing(self, cutoff_hz: float, median_window: int = 5) -> None:
+        """
+        Changes the display smoothing (0 Hz cutoff = no low-pass filter,
+        median_window 1 = no spike removal). Safe to call between reads.
+        """
+        self.cutoff_hz, self.median_window = cutoff_hz, median_window
+        if self._camera is not None:
+            self._make_filters()
+
+    @staticmethod
+    def _run(chain: list, value: float) -> float:
+        for stage in chain:
+            value = stage.update(value)
+        return value
 
     def read(self) -> Optional[Tuple[Dict[str, Any], np.ndarray]]:
         """
@@ -106,8 +135,8 @@ class PoseStream:
                                    self.side, self.visibility)
         knee = result.angle_deg if result else math.nan
         ankle = result.ankle_deg if result else math.nan
-        knee_f = self._knee_filter.update(knee)
-        ankle_f = self._ankle_filter.update(ankle)
+        knee_f = self._run(self._knee_chain, knee)
+        ankle_f = self._run(self._ankle_chain, ankle)
         fps = self._fps.tick()
         sample = {
             "t": ts,

@@ -8,6 +8,7 @@ timestamps.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import sys
 import time
 from typing import Optional, Tuple, Union
 
@@ -54,7 +55,17 @@ class CameraCapture:
         Returns:
             True if the stream is open.
         """
-        self._capture = cv2.VideoCapture(self.camera_id)
+        self._capture = None
+        if not self.is_file and sys.platform.startswith("win"):
+            # DirectShow opens USB webcams in ~1 s; the default MSMF backend
+            # can take 5-10 s. Fall back to the default if it fails.
+            cap = cv2.VideoCapture(self.camera_id, cv2.CAP_DSHOW)
+            if cap.isOpened():
+                self._capture = cap
+            else:
+                cap.release()
+        if self._capture is None:
+            self._capture = cv2.VideoCapture(self.camera_id)
         if not self._capture.isOpened():
             self._capture = None
             return False

@@ -34,7 +34,7 @@ from typing import Deque, Optional
 import numpy as np
 import pyqtgraph as pg
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QColor, QFont, QImage, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QFont, QImage, QKeySequence, QPalette, QPixmap, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -122,6 +122,7 @@ class MainWindow(QMainWindow):
 
         # camera + comparison state
         self._camera: Optional[CameraWorker] = None
+        self._stopping_cameras: list = []  # workers still shutting down
         self._sim_camera_timer: Optional[QTimer] = None
         self._sim_rng = np.random.default_rng(7)
         self._enc_hist = EncoderHistory()
@@ -138,6 +139,7 @@ class MainWindow(QMainWindow):
         self._init_ui()
         self.refresh_ports()
         self._set_connected_ui(False)
+        self._init_shortcuts()
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh_view)
@@ -178,7 +180,33 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(right, 1)
 
         self.setStatusBar(QStatusBar(self))
-        self.statusBar().showMessage("Ready. Select the ESP32 port (or Simulator) and connect.")
+        self.statusBar().showMessage(
+            "Ready. Keys: S start · P pause · Z zero · C camera · R record · Esc stop camera")
+
+    def _init_shortcuts(self) -> None:
+        """
+        Single-key shortcuts (inactive while typing in a text field):
+        S start, P pause, Z zero, C camera on/off, R recording on/off,
+        Esc stop camera.
+        """
+        keys = (
+            ("S", lambda: self.send_command("S")),
+            ("P", lambda: self.send_command("P")),
+            ("Z", lambda: self.send_command("Z")),
+            ("C", self._toggle_camera),
+            ("R", self._shortcut_record),
+            ("Esc", self.stop_camera),
+        )
+        self._shortcuts = []
+        for key, fn in keys:
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(fn)
+            self._shortcuts.append(sc)
+
+    def _shortcut_record(self) -> None:
+        if self.record_button.isEnabled():
+            self.record_button.toggle()
 
     def _build_connection_box(self) -> QGroupBox:
         box = QGroupBox("Connection")
@@ -256,13 +284,31 @@ class MainWindow(QMainWindow):
         self.latency_spin.setToolTip(
             "Camera delay compensation: shifts camera samples earlier before pairing\n"
             "them with the encoder. Increase it until the RMSE is lowest.")
-        self.camera_button = QPushButton("Start camera")
+        self.smooth_combo = QComboBox()
+        for label, data in (("Off (raw)", (0.0, 1)), ("Light (6 Hz)", (6.0, 3)),
+                            ("Medium (3 Hz)", (3.0, 5)), ("Strong (1.5 Hz)", (1.5, 7))):
+            self.smooth_combo.addItem(label, data)
+        self.smooth_combo.setCurrentIndex(2)
+        self.smooth_combo.setToolTip(
+            "Camera display smoothing: a running median removes single-frame jumps,\n"
+            "then a low-pass filter calms the jitter. Stronger = smoother but more delay.")
+        self.smooth_combo.currentIndexChanged.connect(self._on_smoothing_changed)
+        self.metric_combo = QComboBox()
+        self.metric_combo.addItem("Raw camera", "raw")
+        self.metric_combo.addItem("Smoothed camera", "smooth")
+        self.metric_combo.setToolTip(
+            "Which camera angle the MAE / RMSE use. Raw = true camera accuracy.\n"
+            "Smoothed = less noise but delayed: raise Latency by ~100 ms.")
+        self.metric_combo.currentIndexChanged.connect(lambda _i: self._reset_comparison())
+        self.camera_button = QPushButton("Start camera [C]")
         self.camera_button.clicked.connect(self._toggle_camera)
         self.camera_status = QLabel("Camera off")
         self.camera_status.setWordWrap(True)
         form.addRow("Source", self.camera_combo)
         form.addRow("Leg", self.side_combo)
         form.addRow("Latency", self.latency_spin)
+        form.addRow("Smoothing", self.smooth_combo)
+        form.addRow("Metrics on", self.metric_combo)
         form.addRow(self.camera_button)
         form.addRow(self.camera_status)
         return box
@@ -355,7 +401,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(box)
         self.subject_edit = QLineEdit("SUBJ_01")
         self.task_edit = QLineEdit("BENCH")
-        self.record_button = QPushButton("Start recording")
+        self.record_button = QPushButton("Start recording [R]")
         self.record_button.setCheckable(True)
         self.record_button.toggled.connect(self._toggle_recording)
         self.record_label = QLabel("Not recording")
@@ -515,6 +561,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def send_command(self, cmd: str) -> None:
         if self._receiver is None:
+            self.statusBar().showMessage(f"'{cmd}' not sent: not connected to the ESP32.", 4000)
             return
         if self._receiver.send_command(cmd):
             if cmd == "S":
@@ -542,7 +589,7 @@ class MainWindow(QMainWindow):
             self.task_edit.text().strip() or "TASK",
         )
         self._record_path = path
-        self.record_button.setText("Stop recording")
+        self.record_button.setText("Stop recording [R]")
         self.record_label.setText(f"Recording → {path}")
         if self._receiver is not None and not self._streaming_requested:
             self.send_command("S")
@@ -554,7 +601,7 @@ class MainWindow(QMainWindow):
             return
         rows = self._logger.end_session()
         self._logger = None
-        self.record_button.setText("Start recording")
+        self.record_button.setText("Start recording [R]")
         self.record_label.setText(f"Saved {rows} rows → {self._record_path}")
 
     # ------------------------------------------------------------------
@@ -631,7 +678,7 @@ class MainWindow(QMainWindow):
         self._cmp.reset()
         self._pairer.reset()
         self.camera_combo.setEnabled(False)
-        self.camera_button.setText("Stop camera")
+        self.camera_button.setText("Stop camera [C]")
         if source == SIM_CAMERA:
             self._sim_camera_timer = QTimer(self)
             self._sim_camera_timer.timeout.connect(self._simulated_camera_frame)
@@ -639,8 +686,10 @@ class MainWindow(QMainWindow):
             self.camera_status.setText("Simulated camera: left encoder + 2° bias + noise")
             self.preview_label.setText("Simulated camera — no image")
             return
+        cutoff, median = self.smooth_combo.currentData()
         self._camera = CameraWorker(camera_index=int(source),
-                                    side=self.side_combo.currentData())
+                                    side=self.side_combo.currentData(),
+                                    cutoff_hz=cutoff, median_window=median)
         self._camera.started_ok.connect(
             lambda info: self.camera_status.setText(f"Camera on: {info}"))
         self._camera.failed.connect(self._on_camera_failed)
@@ -654,16 +703,38 @@ class MainWindow(QMainWindow):
             self._sim_camera_timer.stop()
             self._sim_camera_timer = None
         if self._camera is not None:
-            self._camera.stop()
-            self._camera = None
+            worker = self._camera
+            self._camera = None  # from now on its signals are ignored
+            worker.request_stop()
+            if not worker.wait(1500):
+                # still opening the camera: let it finish in the background
+                self._stopping_cameras.append(worker)
+                worker.finished.connect(self._forget_stopped_cameras)
+        self._last_cam = None
         self.camera_combo.setEnabled(True)
-        self.camera_button.setText("Start camera")
+        self.camera_button.setText("Start camera [C]")
         self.camera_status.setText("Camera off")
         self.preview_label.setPixmap(QPixmap())
         self.preview_label.setText("Camera off")
 
+    @pyqtSlot()
+    def _forget_stopped_cameras(self) -> None:
+        self._stopping_cameras = [w for w in self._stopping_cameras if not w.isFinished()]
+
+    def _from_old_camera(self) -> bool:
+        """True if the current slot was triggered by a camera that was stopped."""
+        src = self.sender()
+        return isinstance(src, CameraWorker) and src is not self._camera
+
+    @pyqtSlot(int)
+    def _on_smoothing_changed(self, _index: int) -> None:
+        if self._camera is not None:
+            self._camera.set_smoothing(*self.smooth_combo.currentData())
+
     @pyqtSlot(str)
     def _on_camera_failed(self, message: str) -> None:
+        if self._from_old_camera():
+            return
         self.stop_camera()
         self.camera_status.setText(message)
         self.statusBar().showMessage(f"Camera: {message}", 8000)
@@ -677,6 +748,8 @@ class MainWindow(QMainWindow):
 
     @pyqtSlot(QImage)
     def _on_preview(self, img: QImage) -> None:
+        if self._from_old_camera() or (self._camera is None and self._sim_camera_timer is None):
+            return
         pix = QPixmap.fromImage(img).scaled(
             self.preview_label.size(), Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation)
@@ -697,11 +770,14 @@ class MainWindow(QMainWindow):
     @pyqtSlot(dict)
     def on_camera_sample(self, sample: dict) -> None:
         """Pairs a camera frame with the encoder and buffers it for display."""
+        if self._from_old_camera() or (self._camera is None and self._sim_camera_timer is None):
+            return
         self._last_cam = sample
         side = sample["side"]
         t_meas = sample["t"] - self.latency_spin.value() / 1000.0
         if self._receiver is not None:
-            self._pairer.push(t_meas, side, sample["knee"])
+            key = "knee_filtered" if self.metric_combo.currentData() == "smooth" else "knee"
+            self._pairer.push(t_meas, side, sample[key])
         self._ct.append(self._rel(t_meas))
         self._ck.append(sample["knee_filtered"])
         self._ca.append(sample["ankle_filtered"])

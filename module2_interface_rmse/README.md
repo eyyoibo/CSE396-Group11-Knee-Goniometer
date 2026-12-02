@@ -86,6 +86,22 @@ Hardware-free try-out: pick **"Simulator (no hardware)"** as the port and
 copies the left encoder with a 2° bias, 1.5° noise and 40 ms delay, so the
 panel should show a bias near +2° once *Latency* is set to 40 ms.
 
+### Keyboard shortcuts
+
+`S` start · `P` pause · `Z` zero · `C` camera on/off · `R` recording on/off ·
+`Esc` stop camera. They do nothing while a text field (Subject / Task) has the
+cursor.
+
+### Camera smoothing
+
+*Smoothing* sets the display filter: a running median removes single-frame
+MediaPipe jumps, then a low-pass filter calms the jitter (Off / Light 6 Hz /
+Medium 3 Hz / Strong 1.5 Hz; default Medium). In *Auto* leg mode the measured
+leg only changes after the other leg has been clearly more visible for 15
+frames in a row. *Metrics on* chooses whether MAE / RMSE use the raw camera
+angle (true camera accuracy) or the smoothed one (less noise, but delayed:
+raise *Latency* by about 100 ms).
+
 ### How the two signals are paired
 
 * Encoder packets carry the ESP32 timestamp; they are mapped onto the PC

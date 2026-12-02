@@ -87,7 +87,8 @@ class PoseDetector:
         model_path: Optional[str] = None,
         min_detection_confidence: float = 0.5,
         min_tracking_confidence: float = 0.5,
-        side_switch_margin: float = 0.1,
+        side_switch_margin: float = 0.15,
+        side_switch_frames: int = 15,
     ) -> None:
         """
         Args:
@@ -98,11 +99,16 @@ class PoseDetector:
             side_switch_margin: Hysteresis for :meth:`select_camera_facing_side`;
                 the other leg must be this much more visible (mean visibility)
                 before the selected side changes.
+            side_switch_frames: ...and it must stay that much more visible for
+                this many consecutive frames (0.5 s at 30 FPS), so a single
+                noisy frame cannot flip the measured leg.
         """
         self.model_path = Path(model_path) if model_path else DEFAULT_MODEL_PATH
         self.min_detection_confidence = min_detection_confidence
         self.min_tracking_confidence = min_tracking_confidence
         self.side_switch_margin = side_switch_margin
+        self.side_switch_frames = max(1, side_switch_frames)
+        self._switch_votes = 0
         self._landmarker: Any = None
         self._last_timestamp_ms: int = -1
         self._current_side: Optional[str] = None
@@ -247,7 +253,8 @@ class PoseDetector:
         landmark visibility scores are lower. The side with the higher mean
         visibility of hip, knee and ankle is selected. To avoid flickering
         between sides from frame to frame, the current side is kept unless the
-        other side is more visible by at least ``side_switch_margin``.
+        other side is more visible by at least ``side_switch_margin`` for
+        ``side_switch_frames`` consecutive frames.
 
         Returns:
             'left' or 'right' (the subject's anatomical side).
@@ -260,9 +267,14 @@ class PoseDetector:
         best = "left" if scores["left"] >= scores["right"] else "right"
         if self._current_side is None:
             self._current_side = best
-        elif best != self._current_side:
-            if scores[best] - scores[self._current_side] >= self.side_switch_margin:
+        elif best != self._current_side and \
+                scores[best] - scores[self._current_side] >= self.side_switch_margin:
+            self._switch_votes += 1
+            if self._switch_votes >= self.side_switch_frames:
                 self._current_side = best
+                self._switch_votes = 0
+        else:
+            self._switch_votes = 0
         return self._current_side
 
     def check_visibility(

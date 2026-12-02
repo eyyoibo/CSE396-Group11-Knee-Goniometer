@@ -79,7 +79,7 @@ class TestPoseDetectorHelpers:
         assert det.select_camera_facing_side(lms) == "left"
 
     def test_side_hysteresis(self):
-        det = PoseDetector(side_switch_margin=0.1)
+        det = PoseDetector(side_switch_margin=0.1, side_switch_frames=1)
         first = make_landmarks({**leg("left", (0, 0), (0, 0), (0, 0), 0.9),
                                 **leg("right", (0, 0), (0, 0), (0, 0), 0.5)})
         assert det.select_camera_facing_side(first) == "left"
@@ -89,6 +89,22 @@ class TestPoseDetectorHelpers:
         clearly = make_landmarks({**leg("left", (0, 0), (0, 0), (0, 0), 0.5),
                                   **leg("right", (0, 0), (0, 0), (0, 0), 0.9)})
         assert det.select_camera_facing_side(clearly) == "right"
+
+    def test_side_switch_needs_consecutive_frames(self):
+        det = PoseDetector(side_switch_margin=0.1, side_switch_frames=3)
+        left = make_landmarks({**leg("left", (0, 0), (0, 0), (0, 0), 0.9),
+                               **leg("right", (0, 0), (0, 0), (0, 0), 0.5)})
+        right = make_landmarks({**leg("left", (0, 0), (0, 0), (0, 0), 0.5),
+                                **leg("right", (0, 0), (0, 0), (0, 0), 0.9)})
+        assert det.select_camera_facing_side(left) == "left"
+        # two noisy frames, then back: no switch
+        assert det.select_camera_facing_side(right) == "left"
+        assert det.select_camera_facing_side(right) == "left"
+        assert det.select_camera_facing_side(left) == "left"
+        # three in a row: switch
+        for _ in range(2):
+            assert det.select_camera_facing_side(right) == "left"
+        assert det.select_camera_facing_side(right) == "right"
 
     def test_missing_model_gives_clear_error(self, tmp_path):
         det = PoseDetector(model_path=str(tmp_path / "missing.task"))
@@ -216,3 +232,27 @@ class TestAnkleAngle:
         })
         r = analyze_landmarks(lms, PoseDetector(), AngleCalculator(), W, H, side="left")
         assert r.valid and not r.ankle_valid and math.isnan(r.ankle_deg)
+
+
+class TestMedianFilter:
+    def test_removes_single_frame_spike(self):
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineMedianFilter
+        f = OnlineMedianFilter(window=5)
+        out = [f.update(v) for v in [40, 41, 40, 95, 41, 40, 41]]
+        assert max(out) <= 41.0
+
+    def test_nan_skipped_and_gap_resets(self):
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineMedianFilter
+        f = OnlineMedianFilter(window=3, reset_after_gap=2)
+        f.update(10.0)
+        f.update(10.0)
+        assert math.isnan(f.update(float("nan")))
+        assert f.update(12.0) == pytest.approx(10.0)  # short gap: history kept
+        f.update(float("nan"))
+        f.update(float("nan"))
+        assert f.update(50.0) == pytest.approx(50.0)  # long gap: history cleared
+
+    def test_invalid_window(self):
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineMedianFilter
+        with pytest.raises(ValueError):
+            OnlineMedianFilter(window=0)

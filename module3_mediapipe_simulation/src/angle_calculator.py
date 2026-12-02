@@ -148,6 +148,41 @@ class AngleCalculator:
         return aligned_angles
 
 
+class OnlineMedianFilter:
+    """
+    Causal running median over the last ``window`` valid samples.
+
+    Removes single-frame spikes (MediaPipe occasionally puts a landmark in
+    the wrong place for one frame) before the Butterworth filter, which
+    would otherwise smear the spike over several frames. NaN samples are
+    skipped; after ``reset_after_gap`` NaN samples in a row the history is
+    cleared. Delay: (window - 1) / 2 frames.
+    """
+
+    def __init__(self, window: int = 5, reset_after_gap: int = 5) -> None:
+        if window < 1:
+            raise ValueError("window must be >= 1")
+        from collections import deque
+
+        self._buf: "deque[float]" = deque(maxlen=window)
+        self._gap = 0
+        self.reset_after_gap = reset_after_gap
+
+    def reset(self) -> None:
+        self._buf.clear()
+        self._gap = 0
+
+    def update(self, value: float) -> float:
+        if value is None or not math.isfinite(value):
+            self._gap += 1
+            if self._gap >= self.reset_after_gap:
+                self._buf.clear()
+            return float("nan")
+        self._gap = 0
+        self._buf.append(value)
+        return float(np.median(self._buf))
+
+
 class OnlineButterworthFilter:
     """
     Causal (real-time) low-pass Butterworth filter, one sample at a time.
