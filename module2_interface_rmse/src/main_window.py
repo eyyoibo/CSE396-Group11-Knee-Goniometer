@@ -35,6 +35,7 @@ import math
 import sys
 import time
 from collections import deque
+from pathlib import Path
 from typing import Deque, Optional
 
 import numpy as np
@@ -64,6 +65,7 @@ from PyQt6.QtWidgets import (
 
 from shared import device_commands
 
+from .analysis_engine import AnalysisEngine
 from .bluetooth_receiver import SIMULATOR_PORT, BluetoothReceiver
 from .camera_worker import CameraScanner, CameraWorker
 from .comparison import CameraPairer, EncoderHistory, LiveComparison
@@ -132,6 +134,11 @@ class MainWindow(QMainWindow):
         self._ra: Deque[float] = deque(maxlen=BUFFER_LEN)
         self._lc: Deque[int] = deque(maxlen=BUFFER_LEN)
         self._rc: Deque[int] = deque(maxlen=BUFFER_LEN)
+        # Inter-sample count deltas, the angular velocity indicator of
+        # issue_07; kept in lockstep with _t so they share the time axis.
+        self._ld: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._rd: Deque[float] = deque(maxlen=BUFFER_LEN)
+        self._session_t0: Optional[float] = None  # status-bar elapsed timer
 
         # camera + comparison state
         self._camera: Optional[CameraWorker] = None
@@ -196,6 +203,13 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(right, 1)
 
         self.setStatusBar(QStatusBar(self))
+        # Permanent indicators on the right of the status bar (issue_05):
+        # link state and throughput, session length, disk logging.
+        self.session_label = QLabel("")
+        self.session_label.setToolTip(
+            "Link state and packet rate · time since connecting · recording state")
+        self.statusBar().addPermanentWidget(self.session_label)
+        self._refresh_status_indicators()
         self.statusBar().showMessage(
             "Ready. Keys: S start · P pause · Z zero · C camera · R record · Esc stop camera")
 
@@ -465,6 +479,9 @@ class MainWindow(QMainWindow):
             ("bias", "Bias (5 s)", "Mean of camera - encoder over the last 5 s"),
             ("valid", "Valid pairs (5 s)", "Frames where both angles were available"),
             ("loa", "Session bias ± LoA", "Bland–Altman bias and 95 % limits of agreement"),
+            ("peak", "Peak Δ at max flexion",
+             "Camera - encoder at the session's largest encoder angle,\n"
+             "i.e. the error at the extreme of the movement (issue_08)"),
             ("ankle", "Ankle (camera)", "+ dorsiflexion / - plantarflexion"),
         )
         for key, label, tip in rows:
@@ -585,7 +602,21 @@ class MainWindow(QMainWindow):
         self.right_count_curve = self.count_plot.plot(pen=pg.mkPen(COLOR_RIGHT, width=1.5))
         tabs.addTab(self.count_widget, "Encoder counts")
 
-        for w in (self.diff_widget, self.ankle_widget, self.count_widget):
+        # Inter-sample count delta: the angular velocity indicator of
+        # issue_07. One sample is 0.018 deg, one interval 20 ms at 50 Hz,
+        # so 100 counts/sample is about 90 deg/s.
+        self.delta_widget = self._new_plot(
+            "Inter-sample count delta  dN(t) = N(t) - N(t-1)", "counts / sample")
+        self.delta_plot = self.delta_widget.getPlotItem()
+        self.delta_plot.addLegend(offset=(10, 10))
+        self.delta_widget.addLine(y=0, pen=pg.mkPen("#8a93a1", width=1))
+        self.left_delta_curve = self.delta_plot.plot(
+            name="Left dN", pen=pg.mkPen(COLOR_LEFT, width=1.5))
+        self.right_delta_curve = self.delta_plot.plot(
+            name="Right dN", pen=pg.mkPen(COLOR_RIGHT, width=1.5))
+        tabs.addTab(self.delta_widget, "Velocity (dN)")
+
+        for w in (self.diff_widget, self.ankle_widget, self.count_widget, self.delta_widget):
             w.setXLink(self.angle_widget)
 
         self.ba_widget = pg.PlotWidget(title="Bland–Altman (session)")
@@ -599,8 +630,49 @@ class MainWindow(QMainWindow):
         dash = pg.mkPen("#8a93a1", width=1.5, style=Qt.PenStyle.DashLine)
         self.ba_hi = self.ba_widget.addLine(y=0, pen=dash)
         self.ba_lo = self.ba_widget.addLine(y=0, pen=dash)
-        tabs.addTab(self.ba_widget, "Bland–Altman")
+
+        # The live scatter is for watching the session; the PNG export is the
+        # figure that goes into the report (issue_09).
+        ba_page = QWidget()
+        ba_layout = QVBoxLayout(ba_page)
+        ba_layout.setContentsMargins(0, 0, 0, 0)
+        ba_layout.addWidget(self.ba_widget, 1)
+        export_row = QHBoxLayout()
+        self.export_ba_button = QPushButton("Export Bland–Altman PNG")
+        self.export_ba_button.setToolTip(
+            "Writes a Matplotlib figure of the whole session (bias and 95 % limits\n"
+            "of agreement annotated) to the recordings folder.")
+        self.export_ba_button.clicked.connect(self.export_bland_altman)
+        self.export_ba_label = QLabel("")
+        self.export_ba_label.setWordWrap(True)
+        export_row.addWidget(self.export_ba_button)
+        export_row.addWidget(self.export_ba_label, 1)
+        ba_layout.addLayout(export_row)
+        tabs.addTab(ba_page, "Bland–Altman")
         return tabs
+
+    @pyqtSlot()
+    def export_bland_altman(self) -> None:
+        """Saves the session's Bland-Altman figure as a PNG (issue_09)."""
+        enc, cam = self._cmp.session_arrays()
+        if len(enc) < 2:
+            self.export_ba_label.setText("Nothing to export yet: no paired samples.")
+            return
+        subject = self.subject_edit.text().strip() or "SUBJ"
+        task = self.task_edit.text().strip() or "TASK"
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        path = Path("recordings") / f"bland_altman_{stamp}_{subject}_{task}.png"
+        try:
+            written = AnalysisEngine().export_bland_altman_plot(
+                enc, cam, path, title=f"Bland–Altman — {subject} / {task} (n = {len(enc)})")
+        except Exception as exc:  # matplotlib missing or the path is not writable
+            self.export_ba_label.setText(f"Export failed: {exc}")
+            return
+        if written is None:
+            self.export_ba_label.setText("Nothing to export yet: no valid pairs.")
+            return
+        self.export_ba_label.setText(f"Saved {written}")
+        self.statusBar().showMessage(f"Bland–Altman figure saved to {written}", 6000)
 
     # ------------------------------------------------------------------
     # Connection
@@ -633,6 +705,7 @@ class MainWindow(QMainWindow):
         self._clear_buffers()
         self._reset_stats()
         self._enc_hist.reset()
+        self._session_t0 = time.perf_counter()  # status-bar elapsed timer
         self._receiver = BluetoothReceiver(port)
         self._receiver.connected.connect(self._on_connected)
         self._receiver.packet_received.connect(self.on_new_packet_received)
@@ -653,6 +726,7 @@ class MainWindow(QMainWindow):
         self._receiver.stop()
         self._receiver = None
         self._streaming_requested = False
+        self._session_t0 = None
         if self.record_button.isChecked():
             self.record_button.setChecked(False)
         self._set_connected_ui(False)
@@ -678,6 +752,7 @@ class MainWindow(QMainWindow):
             self._receiver.wait(2000)
         self._receiver = None
         self._streaming_requested = False
+        self._session_t0 = None
         if self.record_button.isChecked():
             self.record_button.setChecked(False)
         self._set_connected_ui(False)
@@ -753,18 +828,27 @@ class MainWindow(QMainWindow):
         self._enc_hist.add(now, packet["timestamp_ms"], packet["left_angle"],
                            packet["right_angle"])
         self._pair_pending(now)
-        self._last_packet = packet
+        previous, self._last_packet = self._last_packet, packet
         t = self._rel(now)
-        if self._t and t - self._t[-1] > GAP_BREAK_S:
+        gap = bool(self._t) and t - self._t[-1] > GAP_BREAK_S
+        if gap:
             # NaN point: the curves are drawn with connect="finite", so a
             # pause or a link drop shows up as a visible gap.
             nan = float("nan")
-            for d in (self._la, self._ra, self._lc, self._rc):
+            for d in (self._la, self._ra, self._lc, self._rc, self._ld, self._rd):
                 d.append(nan)
             self._t.append(self._t[-1] + GAP_BREAK_S / 2)
         self._t.append(t)
         self._la.append(packet["left_angle"])
         self._ra.append(packet["right_angle"])
+        # Count delta against the previous packet; NaN for the first packet
+        # and across a gap, where the difference would span unknown time.
+        if previous is None or gap:
+            self._ld.append(NAN)
+            self._rd.append(NAN)
+        else:
+            self._ld.append(float(packet["left_count"] - previous["left_count"]))
+            self._rd.append(float(packet["right_count"] - previous["right_count"]))
         self._lc.append(packet["left_count"])
         self._rc.append(packet["right_count"])
         if self._logger is not None:
@@ -795,7 +879,7 @@ class MainWindow(QMainWindow):
         return t - self._t0
 
     def _clear_buffers(self) -> None:
-        for d in (self._t, self._la, self._ra, self._lc, self._rc,
+        for d in (self._t, self._la, self._ra, self._lc, self._rc, self._ld, self._rd,
                   self._ct, self._ck, self._ca, self._cd, self._dt):
             d.clear()
         self._t0 = None
@@ -1018,6 +1102,8 @@ class MainWindow(QMainWindow):
             self.right_curve.setData(t, list(self._ra), connect="finite")
             self.left_count_curve.setData(t, list(self._lc), connect="finite")
             self.right_count_curve.setData(t, list(self._rc), connect="finite")
+            self.left_delta_curve.setData(t, list(self._ld), connect="finite")
+            self.right_delta_curve.setData(t, list(self._rd), connect="finite")
         if self._ct:
             ct = list(self._ct)
             self.cam_curve.setData(ct, list(self._ck), connect="finite")
@@ -1035,6 +1121,7 @@ class MainWindow(QMainWindow):
             self.left_count_label.setText(f"counts {pkt['left_count']:,}")
             self.right_count_label.setText(f"counts {pkt['right_count']:,}")
         self._refresh_health()
+        self._refresh_status_indicators()
         self._pair_pending(time.perf_counter())
         self._refresh_comparison()
         if self._logger is not None:
@@ -1065,6 +1152,8 @@ class MainWindow(QMainWindow):
             "valid": f"{w['n']}  ({100 * w['valid_fraction']:.0f} %)" if w["n"] else "—",
             "loa": (f"{sess['bias']:+.1f}° [{sess['lower_loa']:+.1f}, {sess['upper_loa']:+.1f}]"
                     f"  n={sess['n']}") if sess["n"] > 1 else "—",
+            "peak": (f"{sess['peak_discrepancy']:+.1f}° @ {sess['peak_flexion']:.1f}°"
+                     if math.isfinite(sess["peak_flexion"]) else "—"),
             "ankle": _deg(cam_ankle, signed=True),
         }
         for key, text in values.items():
@@ -1072,7 +1161,8 @@ class MainWindow(QMainWindow):
         mae = w["mae"]
         color = None
         if math.isfinite(mae):
-            color = COLOR_OK if mae < 5 else COLOR_WARN if mae < 10 else COLOR_BAD
+            # issue_08 tolerance bands: green < 3 deg, amber 3-6 deg, red > 6.
+            color = COLOR_OK if mae < 3 else COLOR_WARN if mae <= 6 else COLOR_BAD
         for key in ("mae", "rmse"):
             self.cmp[key].setStyleSheet(f"color: {color}" if color else "")
 
@@ -1086,6 +1176,33 @@ class MainWindow(QMainWindow):
             self.ba_bias.setValue(sess["bias"])
             self.ba_hi.setValue(sess["upper_loa"])
             self.ba_lo.setValue(sess["lower_loa"])
+
+    def _refresh_status_indicators(self) -> None:
+        """
+        Keeps the permanent status-bar block current: connection state and
+        throughput, elapsed session time and the disk logging indicator
+        (issue_05). Called from the same ~30 Hz timer as the plots.
+        """
+        if self._receiver is None:
+            state = "Disconnected"
+        elif self._streaming_requested:
+            state = f"Streaming {self._stats.rate_hz(time.perf_counter()):.0f} Hz"
+        else:
+            state = "Connected (paused)"
+        parts = [state]
+        if self._session_t0 is not None:
+            elapsed = int(time.perf_counter() - self._session_t0)
+            parts.append(f"session {elapsed // 60:02d}:{elapsed % 60:02d}")
+        if self._logger is not None:
+            parts.append(f"REC {self._logger.row_count:,} rows")
+        self.session_label.setText("   ·   ".join(parts))
+        if self._logger is not None:
+            color = COLOR_BAD  # recording: the same red as a video recorder
+        elif self._receiver is None:
+            color = None
+        else:
+            color = COLOR_OK if self._streaming_requested else COLOR_WARN
+        self.session_label.setStyleSheet(f"color: {color}" if color else "")
 
     def _refresh_health(self) -> None:
         s = self._stats.snapshot(time.perf_counter())

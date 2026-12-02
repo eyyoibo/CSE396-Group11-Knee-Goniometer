@@ -21,8 +21,8 @@ React Native: `module4_mobile_app/src/**/__tests__/`.
 | File | Target | Scope |
 |---|---|---|
 | `module1_hardware_encoder/test_packet_core.c` | Module 1 | CRC-16/CCITT-FALSE (reference vector `0x29B1`), pulse-to-angle conversion at the issue_04 bench angles, zero offset, direction and brace ratio, clamping, the 28-byte packet layout, `config.h` / `telemetry_packet.h` consistency |
-| `module2_interface_rmse/test_analysis_engine.py` | Module 2 | Sliding-window RMSE / MAE, Bland-Altman bias, SD and limits of agreement, NaN masking |
-| `module2_interface_rmse/test_comparison.py` | Module 2 | Encoder history on the PC clock, linear interpolation, camera pairing, window and session statistics |
+| `module2_interface_rmse/test_analysis_engine.py` | Module 2 | Sliding-window RMSE / MAE, Bland-Altman bias, SD and limits of agreement, NaN masking, peak discrepancy at maximum flexion, PNG export of the figure |
+| `module2_interface_rmse/test_comparison.py` | Module 2 | Encoder history on the PC clock, linear interpolation, camera pairing, window and session statistics, peak discrepancy |
 | `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
 | `module2_interface_rmse/test_stick_figure.py` | Module 2 | Pure leg geometry of the stick figure (no Qt widget is shown) |
 | `module2_interface_rmse/test_simulated_link.py` | Module 2 | Built-in ESP32 simulator: idle until `S`, valid packets, `Z` zeroing, and the `R` / `F` / `G` / `D` / `C` settings commands |

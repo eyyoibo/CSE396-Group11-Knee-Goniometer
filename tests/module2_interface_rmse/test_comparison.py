@@ -114,3 +114,37 @@ class TestCameraPairer:
         p = CameraPairer(EncoderHistory(), LiveComparison())
         p.push(1.0, "", 10.0)
         assert p.process(now=9.0) == []
+
+
+class TestSessionPeakDiscrepancy:
+    """LiveComparison surfaces the error at maximum flexion (issue_08)."""
+
+    def test_peak_is_reported_from_the_session_pairs(self):
+        cmp_ = LiveComparison(window_s=5.0)
+        # A squat: the deepest flexion is 90 deg, where the camera is 5 low.
+        for t, (enc, cam) in enumerate([(10.0, 11.0), (45.0, 46.0),
+                                        (90.0, 85.0), (30.0, 31.0)]):
+            cmp_.add(t * 0.02, "left", enc, cam)
+
+        stats = cmp_.session_stats()
+
+        assert stats["peak_flexion"] == pytest.approx(90.0)
+        assert stats["peak_discrepancy"] == pytest.approx(-5.0)
+        assert stats["peak_abs_discrepancy"] == pytest.approx(5.0)
+
+    def test_unpaired_samples_do_not_create_a_peak(self):
+        cmp_ = LiveComparison(window_s=5.0)
+        cmp_.add(0.0, "left", float("nan"), 50.0)
+        cmp_.add(0.02, "left", 40.0, float("nan"))
+
+        stats = cmp_.session_stats()
+
+        assert stats["n"] == 0
+        assert math.isnan(stats["peak_flexion"])
+
+    def test_reset_clears_the_peak(self):
+        cmp_ = LiveComparison(window_s=5.0)
+        cmp_.add(0.0, "left", 90.0, 80.0)
+        cmp_.reset()
+
+        assert math.isnan(cmp_.session_stats()["peak_flexion"])

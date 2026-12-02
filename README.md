@@ -316,7 +316,7 @@ phone ([`tests/README.md`](tests/README.md)):
 | Component | Status |
 |:---|:---|
 | `module1_hardware_encoder/` | Firmware complete: PCNT 4x decoding, CRC-16 framing, Bluetooth SPP, Z/S/P plus live R/F/G/D/C settings. **Awaiting bench validation on real hardware** (counts/revolution, 5-minute rate test, calibrated angles) |
-| `module2_interface_rmse/` | Complete: receiver thread, live plots, 5 s MAE/RMSE/bias, session Bland-Altman, stick figure, camera pairing, CSV recording, device settings panel, built-in ESP32 simulator |
+| `module2_interface_rmse/` | Complete: receiver thread, live angle / count / velocity plots, 5 s MAE/RMSE/bias with tolerance bands, session Bland-Altman with PNG export, peak discrepancy at maximum flexion, stick figure, camera pairing, CSV recording, device settings panel, built-in ESP32 simulator |
 | `module3_mediapipe_simulation/` | Complete: capture with camera discovery, MediaPipe Tasks pose landmarker, knee and ankle angles, causal and zero-phase filters, overlay + HUD, CSV log. **Awaiting a real-camera accuracy run** against a goniometer |
 | `module4_mobile_app/` | Complete: Bluetooth SPP, dial gauge, Z/S/P control, history and CSV export; runs in mock mode without hardware. Sends the three single-byte commands only, not the new settings lines |
 | `shared/` | Complete: packet parser and stream decoder, synthetic 28-byte generator (serial / TCP), device command codec |

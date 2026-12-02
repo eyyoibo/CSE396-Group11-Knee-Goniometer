@@ -89,10 +89,10 @@ The window combines both measurement chains:
 | Connection / Device commands / Live values / Link health | Encoder side (Module 1): port, Z / S / P, both knee angles and counts, packet rate, loss, CRC errors, restarts, timing |
 | Device settings (Module 1) | Changes the firmware's encoder settings live: stream rate, PCNT glitch filter, brace ratio, per-encoder direction, angle clamping |
 | Camera (Module 3) | Camera source, measured leg (auto = the leg facing the camera), latency compensation, start / stop |
-| Encoder vs camera | Current encoder and camera angle of the camera leg, their difference, **MAE / RMSE / bias over the last 5 s**, valid pair ratio, **session Bland–Altman bias and 95 % limits of agreement**, camera ankle angle |
+| Encoder vs camera | Current encoder and camera angle of the camera leg, their difference, **MAE / RMSE / bias over the last 5 s** (green < 3°, amber 3–6°, red > 6°), valid pair ratio, **session Bland–Altman bias and 95 % limits of agreement**, **peak discrepancy at maximum flexion**, camera ankle angle |
 | Stick figure | Side-view figure: both knees follow the encoders, the camera leg (knee + ankle) is drawn dashed on top. Standing or sitting posture |
 | Camera preview | Live annotated camera image (skeleton, knee arc, foot segment and ankle angle) |
-| Tabs | Knee angles (encoders + camera), Difference (camera − encoder), Ankle, Encoder counts, Bland–Altman scatter |
+| Tabs | Knee angles (encoders + camera), Difference (camera − encoder), Ankle, Encoder counts, Velocity (dN per sample), Bland–Altman scatter with PNG export |
 
 Hardware-free try-out: pick **"Simulator (no hardware)"** as the port and
 **"Simulated (encoder + noise)"** as the camera source. The simulated camera
@@ -221,4 +221,8 @@ the driver reported, found by probing indices 0–5 in a background thread
 - [x] Live device settings panel: stream rate, glitch filter, brace ratio, direction and clamping over the R / F / G / D / C commands (`shared/device_commands.py`)
 - [x] Camera discovery that lists only the indices which really deliver frames (`camera_worker.CameraScanner`)
 - [ ] First run with the real ESP32 and camera together; tune *Latency* (team)
-- [ ] Implement Matplotlib Bland-Altman plot export in `analysis_engine.py` (#14)
+- [x] Matplotlib Bland–Altman PNG export with annotated bias and limits of agreement (`analysis_engine.export_bland_altman_plot`, #14)
+- [x] Peak angle discrepancy at maximum flexion (`analysis_engine.compute_peak_discrepancy`)
+- [x] Inter-sample count delta dN(t) plot, the angular velocity indicator of issue_07
+- [x] Status-bar indicators: link state, packet rate, elapsed session time, recording state (issue_05)
+- [ ] Repeated-measures Bland–Altman adjustment across subjects (needs the recorded sessions, issue_09)

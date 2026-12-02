@@ -158,20 +158,30 @@ class LiveComparison:
         }
 
     def session_stats(self) -> Dict[str, float]:
-        """Whole-session Bland–Altman bias, SD and 95 % limits of agreement."""
+        """
+        Whole-session agreement: Bland–Altman bias, SD and 95 % limits of
+        agreement, MAE, RMSE, and the peak discrepancy at maximum flexion
+        (``peak_flexion`` / ``peak_discrepancy`` / ``peak_abs_discrepancy``,
+        issue_08).
+        """
         n = len(self._session_enc)
         if n == 0:
             return {"n": 0, "bias": NAN, "sd": NAN, "upper_loa": NAN, "lower_loa": NAN,
-                    "mae": NAN, "rmse": NAN}
+                    "mae": NAN, "rmse": NAN, "peak_flexion": NAN,
+                    "peak_discrepancy": NAN, "peak_abs_discrepancy": NAN}
         enc = np.asarray(self._session_enc)
         cam = np.asarray(self._session_cam)
         ba = self._engine.compute_bland_altman(enc, cam)
+        peak = self._engine.compute_peak_discrepancy(enc, cam)
         diff = cam - enc
         return {
             "n": n,
             **ba,
             "mae": float(np.mean(np.abs(diff))),
             "rmse": float(np.sqrt(np.mean(diff ** 2))),
+            "peak_flexion": peak["peak_flexion"],
+            "peak_discrepancy": peak["discrepancy"],
+            "peak_abs_discrepancy": peak["abs_discrepancy"],
         }
 
     def session_arrays(self) -> Tuple[np.ndarray, np.ndarray]:
