@@ -411,7 +411,8 @@ static void handle_config_line(const char *line)
                          value, TX_FREQ_MIN_HZ, TX_FREQ_MAX_HZ);
                 return;
             }
-            /* Rounded to whole FreeRTOS ticks (1 ms): 50 Hz -> 20 ms. */
+            /* Rounded to whole milliseconds (1 ms tick, see CONFIG_FREERTOS_HZ
+             * in sdkconfig.defaults): 50 Hz -> 20 ms. */
             uint32_t period_ms = (uint32_t)((1000 + hz / 2) / hz);
             if (period_ms == 0) {
                 period_ms = 1;
@@ -658,7 +659,11 @@ static void telemetry_task(void *arg)
 
     while (1) {
         /* Re-read the period every cycle: an 'R' command changes it live. */
-        vTaskDelayUntil(&last_wake_time, pdMS_TO_TICKS(g_tx_period_ms));
+        TickType_t period_ticks = pdMS_TO_TICKS(g_tx_period_ms);
+        if (period_ticks == 0) {
+            period_ticks = 1; /* a zero increment would trip configASSERT */
+        }
+        vTaskDelayUntil(&last_wake_time, period_ticks);
 
         if (g_device_state != STATE_STREAMING) {
             continue;
