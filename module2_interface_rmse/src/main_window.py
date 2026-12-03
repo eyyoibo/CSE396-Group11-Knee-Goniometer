@@ -511,6 +511,8 @@ class MainWindow(QMainWindow):
         self.figure = StickFigureWidget()
         self.posture_combo.currentIndexChanged.connect(
             lambda: self.figure.set_sitting(bool(self.posture_combo.currentData())))
+        self.figure.knee_dragged.connect(self._on_figure_dragged)
+        self.figure.auto_requested.connect(self._on_figure_auto)
         lay.addWidget(self.posture_combo)
         lay.addWidget(self.figure, 1)
         return box
@@ -736,10 +738,23 @@ class MainWindow(QMainWindow):
         self._set_connected_ui(False)
         self.statusBar().showMessage("Disconnected.")
 
+    @pyqtSlot(float)
+    def _on_figure_dragged(self, angle: float) -> None:
+        """The simulated knees follow the leg the user drags on the stick figure."""
+        if self._receiver is not None:
+            self._receiver.set_manual_knee(angle)
+
+    @pyqtSlot()
+    def _on_figure_auto(self) -> None:
+        """Double click on the figure: back to the automatic squat motion."""
+        if self._receiver is not None:
+            self._receiver.set_manual_knee(None)
+
     @pyqtSlot()
     def _on_connected(self) -> None:
         self._set_connected_ui(True)
         port = self._receiver.port_name if self._receiver else ""
+        self.figure.set_drag_enabled(port == SIMULATOR_PORT)
         self.statusBar().showMessage(f"Connected to {port}.")
         if self.autostart_check.isChecked():
             self.send_command("S")
@@ -772,6 +787,7 @@ class MainWindow(QMainWindow):
             b.setEnabled(connected)
         if not connected:
             self.settings_status.setText("Not connected")
+            self.figure.set_drag_enabled(False)
 
     # ------------------------------------------------------------------
     # Commands and recording

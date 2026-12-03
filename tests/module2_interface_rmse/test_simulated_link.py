@@ -11,7 +11,11 @@ No QApplication is created: SimulatedLink is a plain object, not a QObject.
 
 import pytest
 
-from module2_interface_rmse.src.bluetooth_receiver import DEG_PER_COUNT, SimulatedLink
+from module2_interface_rmse.src.bluetooth_receiver import (
+    DEG_PER_COUNT,
+    BluetoothReceiver,
+    SimulatedLink,
+)
 from shared import device_commands as dc
 from shared.packet_parser import PacketParser
 
@@ -146,3 +150,39 @@ class TestCountsAndAngles:
 
     def test_resolution_constant_matches_the_firmware(self):
         assert DEG_PER_COUNT == pytest.approx(0.018)
+
+
+class TestManualKnee:
+    """The stick figure can hold the simulated knees at a dragged angle."""
+
+    def test_holds_the_requested_displayed_angle(self, link):
+        link.write(b"S")
+        link.set_manual_knee(60.0)
+        packet = read_packet(link)
+        assert packet.left_angle == pytest.approx(60.0, abs=0.05)
+        right = 60.0 + link._gen.config.left_right_offset
+        assert packet.right_angle == pytest.approx(right, abs=0.05)
+
+    def test_stays_put_between_packets(self, link):
+        link.write(b"S")
+        link.set_manual_knee(45.0)
+        first, second = read_packet(link), read_packet(link)
+        assert first.left_count == second.left_count
+
+    def test_zero_command_zeroes_the_held_leg(self, link):
+        link.write(b"S")
+        link.set_manual_knee(60.0)
+        read_packet(link)
+        link.write(b"Z")
+        assert read_packet(link).left_angle == pytest.approx(0.0, abs=0.05)
+
+    def test_none_resumes_automatic_motion(self, link):
+        link.write(b"S")
+        link.set_manual_knee(90.0)
+        read_packet(link)
+        link.set_manual_knee(None)
+        # The automatic cycle starts near its minimum, far from the 90 degrees held.
+        assert abs(read_packet(link).left_angle - 90.0) > 20.0
+
+    def test_receiver_ignores_the_request_without_a_simulator(self):
+        assert BluetoothReceiver("COM99").set_manual_knee(30.0) is False
