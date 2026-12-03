@@ -191,7 +191,11 @@ class MainWindow(QMainWindow):
         scroll.setWidget(side_widget)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(350)
+        # Size the column to its content instead of a hard-coded 350 px: with the
+        # horizontal scroll bar off, anything wider than that was clipped on the right.
+        scroll.setFixedWidth(max(350, side_widget.minimumSizeHint().width()
+                                 + scroll.verticalScrollBar().sizeHint().width()
+                                 + 2 * scroll.frameWidth()))
         main_layout.addWidget(scroll)
 
         right = QVBoxLayout()
