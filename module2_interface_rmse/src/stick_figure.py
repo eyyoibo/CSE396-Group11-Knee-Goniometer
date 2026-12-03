@@ -52,16 +52,62 @@ def leg_points(hip: Point, thigh: float, shank: float, foot: float, knee_deg: fl
     return {"hip": hip, "knee": knee, "ankle": ankle, "toe": toe}
 
 
+MAX_DRAG_KNEE_DEG = 140.0  # a dragged knee cannot be bent further than this
+GRAB_RADIUS_PX = 14.0  # how close a click must be to the leg to grab it
+
+
+def knee_angle_from_point(hip: Point, thigh: float, point: Point, sitting: bool = False) -> float:
+    """
+    Knee flexion that makes the shank point at ``point`` (inverse of leg_points).
+
+    The result is limited to 0 .. MAX_DRAG_KNEE_DEG. A point in front of the knee
+    (hyperextension) gives a straight leg; a point high above the knee gives the
+    maximum bend, so the angle does not jump while the pointer swings around.
+    """
+    d = (1.0, 0.0) if sitting else (0.0, 1.0)
+    knee = (hip[0] + thigh * d[0], hip[1] + thigh * d[1])
+    v = (point[0] - knee[0], point[1] - knee[1])
+    cross = d[0] * v[1] - d[1] * v[0]
+    dot = d[0] * v[0] + d[1] * v[1]
+    angle = math.degrees(math.atan2(cross, dot))
+    if angle < -110.0:  # above the knee: nearer to fully bent than to straight
+        return MAX_DRAG_KNEE_DEG
+    return min(MAX_DRAG_KNEE_DEG, max(0.0, angle))
+
+
+def distance_to_segment(p: Point, a: Point, b: Point) -> float:
+    """Shortest distance from point ``p`` to the segment ``a``-``b``."""
+    abx, aby = b[0] - a[0], b[1] - a[1]
+    length_sq = abx * abx + aby * aby
+    if length_sq == 0.0:
+        return math.hypot(p[0] - a[0], p[1] - a[1])
+    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / length_sq
+    t = min(1.0, max(0.0, t))
+    return math.hypot(p[0] - (a[0] + t * abx), p[1] - (a[1] + t * aby))
+
+
 try:  # the widget needs Qt; the geometry above does not
-    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtCore import QPointF, Qt, pyqtSignal
     from PyQt6.QtGui import QColor, QFont, QPainter, QPen
     from PyQt6.QtWidgets import QWidget
 except ImportError:  # pragma: no cover
     QWidget = object  # type: ignore
 
+    def pyqtSignal(*_args):  # type: ignore  # noqa: N802
+        return None
+
 
 class StickFigureWidget(QWidget):  # type: ignore[misc]
-    """Side-view stick figure driven by encoder and camera angles."""
+    """
+    Side-view stick figure driven by encoder and camera angles.
+
+    With the built-in simulator connected, the near (left) leg can be dragged with
+    the mouse: ``knee_dragged`` carries the requested knee angle, and a double
+    click emits ``auto_requested`` to return to the automatic squat motion.
+    """
+
+    knee_dragged = pyqtSignal(float)
+    auto_requested = pyqtSignal()
 
     COLOR_LEFT = "#4FC3F7"
     COLOR_RIGHT = "#FFB74D"
@@ -76,6 +122,18 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         self.cam_side = ""
         self.cam_knee = math.nan
         self.cam_ankle = math.nan
+        self._drag_enabled = False
+        self._dragging = False
+
+    def set_drag_enabled(self, enabled: bool) -> None:
+        """Turns mouse control of the leg on or off (simulator only)."""
+        self._drag_enabled = enabled
+        self._dragging = False
+        if enabled:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
+        self.update()
 
     def set_values(self, enc_left: float, enc_right: float, cam_side: str,
                    cam_knee: float, cam_ankle: float) -> None:
@@ -104,9 +162,8 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         for key in ("knee", "ankle"):
             p.drawEllipse(QPointF(*pts[key]), 4.5, 4.5)
 
-    def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    def _layout(self) -> Tuple[float, float, float, float, float, float, float]:
+        """Scale and positions shared by painting and mouse picking."""
         w, h = self.width(), self.height()
         top, bottom = 56.0, 12.0  # room for the labels / margin
         avail = max(60.0, h - top - bottom)
@@ -117,6 +174,54 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         torso = 0.95 * unit
         cx = w * (0.36 if self.sitting else 0.5)
         hip_y = top + (avail - height_units * unit) / 2 + 0.44 * unit + torso
+        return unit, thigh, shank, foot, torso, cx, hip_y
+
+    # The near (left) leg is drawn 3 px to the right of the body line.
+    NEAR_LEG_DX = 3.0
+
+    def _near_leg_points(self) -> Dict[str, Point]:
+        _unit, thigh, shank, foot, _torso, cx, hip_y = self._layout()
+        return leg_points((cx + self.NEAR_LEG_DX, hip_y), thigh, shank, foot, self.enc_left,
+                          0.0, self.sitting)
+
+    def _near_leg_hit(self, point: Point) -> bool:
+        pts = self._near_leg_points()
+        seq = [pts["hip"], pts["knee"], pts["ankle"], pts["toe"]]
+        return any(distance_to_segment(point, a, b) <= GRAB_RADIUS_PX
+                   for a, b in zip(seq, seq[1:]))
+
+    def _emit_drag(self, point: Point) -> None:
+        _unit, thigh, _shank, _foot, _torso, cx, hip_y = self._layout()
+        self.knee_dragged.emit(knee_angle_from_point(
+            (cx + self.NEAR_LEG_DX, hip_y), thigh, point, self.sitting))
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if not self._drag_enabled or event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        pos = event.position()
+        if self._near_leg_hit((pos.x(), pos.y())):
+            self._dragging = True
+            self._emit_drag((pos.x(), pos.y()))
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if self._dragging:
+            pos = event.position()
+            self._emit_drag((pos.x(), pos.y()))
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._dragging = False
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if self._drag_enabled:
+            self._dragging = False
+            self.auto_requested.emit()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height()
+        unit, thigh, shank, foot, torso, cx, hip_y = self._layout()
         hip = (cx, hip_y)
         ink = self.palette().windowText().color()
 
@@ -137,7 +242,7 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
 
         # legs: far leg (right) first, near leg (left) on top
         legs = (("right", self.enc_right, self.COLOR_RIGHT, -3.0),
-                ("left", self.enc_left, self.COLOR_LEFT, 3.0))
+                ("left", self.enc_left, self.COLOR_LEFT, self.NEAR_LEG_DX))
         for side, knee, color, dx in legs:
             ankle = self.cam_ankle if side == self.cam_side else 0.0
             pts = leg_points((hip[0] + dx, hip[1]), thigh, shank, foot, knee, ankle, self.sitting)
@@ -161,6 +266,11 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
             p.setPen(QColor(color))
             p.drawText(8, y, text)
             y += 16
+        if self._drag_enabled:
+            f.setPointSize(9)
+            p.setFont(f)
+            p.setPen(QColor("#8a93a1"))
+            p.drawText(8, h - 6, "Drag the leg to move it · double-click: auto motion")
         p.end()
 
     @staticmethod
