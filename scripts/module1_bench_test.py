@@ -1,11 +1,15 @@
 """
-Module 1 Bench Test — Guided Encoder Test Over the USB Serial Console
+Module 1 Bench Test — Guided Encoder Test (USB Console or Bluetooth)
 
 Walks the user through the Module 1 hardware checks with a real ESP32 and
-encoders, using only the USB cable (no Bluetooth, no GUI). The firmware's
-``debug_print_task`` prints both encoders' raw counts five times per second;
-this script reads those lines, asks the user to turn the shafts at each step
-and grades every step PASS / WARN / FAIL.
+encoders, in a terminal, and grades every step PASS / WARN / FAIL. Two links:
+
+* USB (``--port COM7``): reads the firmware's ``debug_print_task`` console
+  lines (both encoders' raw counts, 5 per second). No pairing needed.
+* Bluetooth (``--bluetooth COM6``, the paired ESP32's *Outgoing* port):
+  sends 'S' (start) and 'Z' (zero), decodes the 28-byte telemetry packets
+  (50 Hz) with shared/packet_parser.py and also grades packet rate, lost
+  packets (sequence gaps) and CRC errors. Sends 'P' (pause) at the end.
 
 Steps (per tested encoder):
     1. Link        - console lines arrive at ~5 Hz, no reboot
@@ -16,14 +20,14 @@ Steps (per tested encoder):
     6. Cable       - wiggle the cable without turning the shaft: no counts
     7. Crosstalk   - turning one encoder does not move the other (both only)
 
-The firmware does not take commands over USB, so the zero point is the
-script's own: each step measures the change from the count at its start.
+Each step measures the change from the count at its start, so the result
+does not depend on where the shafts were at power-up.
 
-Usage (repository root, ESP32 on USB, battery switch OFF):
-    python scripts/module1_bench_test.py --port COM7
-    python scripts/module1_bench_test.py --port COM7 --side left
+Usage (repository root):
+    python scripts/module1_bench_test.py --port COM7               # USB console
+    python scripts/module1_bench_test.py --bluetooth COM6 --side both
     python scripts/module1_bench_test.py --list
-    run\\module1_bench_test.bat --port COM7
+    run\\module1_bench_test.bat --bluetooth COM6
 
 Close any other serial monitor on the port first.
 
@@ -43,6 +47,7 @@ from typing import Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.serial_monitor import list_ports, pick_port  # noqa: E402
+from shared.packet_parser import PacketStreamDecoder  # noqa: E402
 
 COUNTS_PER_REV = 20000
 DEG_PER_COUNT = 360.0 / COUNTS_PER_REV
@@ -125,8 +130,31 @@ def grade_quiet(spread: int, what: str) -> Tuple[str, str]:
 # ---------------------------------------------------------------------------
 # Serial reader
 # ---------------------------------------------------------------------------
+def grade_link(rate: float, expected: float, unit: str) -> Tuple[str, str]:
+    """Measured rate within +/-30 % of the expected one."""
+    grade = "PASS" if 0.7 * expected <= rate <= 1.3 * expected else "FAIL"
+    return grade, f"{rate:.1f} {unit} (expected ~{expected:g})"
+
+
+def grade_loss(received: int, lost: int, crc_errors: int) -> List[Tuple[str, str, str]]:
+    """Bluetooth link quality: lost packets (<1 % PASS, <5 % WARN) and CRC errors."""
+    total = received + lost
+    pct = 100.0 * lost / total if total else 100.0
+    g = "PASS" if pct < 1.0 else "WARN" if pct < 5.0 else "FAIL"
+    c = "PASS" if crc_errors == 0 else "WARN"
+    return [("Lost packets", g, f"{lost} of {total} ({pct:.2f} %)"),
+            ("CRC errors", c, f"{crc_errors}")]
+
+
 class ConsoleReader:
-    """Reads the ESP32 console in a background thread."""
+    """Reads the ESP32 USB console in a background thread."""
+
+    expected_rate = 5.0
+    unit = "console lines/s"
+
+    def link_results(self) -> List[Tuple[str, str, str]]:
+        """Extra link checks (none for the console)."""
+        return []
 
     def __init__(self, port: str, baud: int, log_path: Optional[str]) -> None:
         import serial
@@ -186,6 +214,74 @@ class ConsoleReader:
             self._log.close()
 
 
+class BluetoothReader(ConsoleReader):
+    """Reads 28-byte telemetry packets from the paired ESP32's SPP port."""
+
+    expected_rate = 50.0
+    unit = "packets/s"
+
+    def __init__(self, port: str, log_path: Optional[str]) -> None:  # noqa: D107
+        import serial
+
+        print(f"Opening {port} (Bluetooth can take up to ~10 s)...")
+        self._serial = serial.Serial(port, 115200, timeout=0.1, write_timeout=2)
+        self._lock = threading.Lock()
+        self.samples: List[Sample] = []
+        self.reboots = 0
+        self.lost = 0
+        self._last_seq: Optional[int] = None
+        self._decoder = PacketStreamDecoder()
+        self._stop = False
+        self._log = open(log_path, "w", newline="") if log_path else None
+        self._writer = csv.writer(self._log) if self._log else None
+        if self._writer:
+            self._writer.writerow(["t_s", "seq", "left_count", "right_count",
+                                   "left_deg", "right_deg"])
+        self._t0 = time.monotonic()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        self._serial.write(b"S")  # start streaming
+        time.sleep(0.3)
+        self._serial.write(b"Z")  # zero both angles at the current position
+
+    def _run(self) -> None:
+        while not self._stop:
+            try:
+                data = self._serial.read(self._serial.in_waiting or 1)
+            except Exception:
+                break
+            if not data:
+                continue
+            t = time.monotonic() - self._t0
+            for pkt in self._decoder.feed(data):
+                seq = pkt.sequence_number
+                with self._lock:
+                    if self._last_seq is not None:
+                        gap = (seq - self._last_seq) % (1 << 32)
+                        if gap == 0 or gap > (1 << 31):
+                            self.reboots += 1
+                        elif gap > 1:
+                            self.lost += gap - 1
+                    self._last_seq = seq
+                    self.samples.append(Sample(t, pkt.left_count, pkt.right_count,
+                                               pkt.left_angle, pkt.right_angle, 0))
+                if self._writer:
+                    self._writer.writerow([f"{t:.3f}", seq, pkt.left_count, pkt.right_count,
+                                           f"{pkt.left_angle:.3f}", f"{pkt.right_angle:.3f}"])
+
+    def link_results(self) -> List[Tuple[str, str, str]]:
+        with self._lock:
+            received, lost = len(self.samples), self.lost
+        return grade_loss(received, lost, self._decoder.crc_errors)
+
+    def close(self) -> None:
+        try:
+            self._serial.write(b"P")  # pause streaming
+        except Exception:
+            pass
+        super().close()
+
+
 # ---------------------------------------------------------------------------
 # Interactive steps
 # ---------------------------------------------------------------------------
@@ -237,16 +333,16 @@ def run_steps(reader: ConsoleReader, sides: List[str]) -> List[Tuple[str, str, s
     results: List[Tuple[str, str, str]] = []
 
     # 1. Link
+    time.sleep(1.0)  # let the stream start
     t0 = reader.now()
     time.sleep(3.0)
     n = len(reader.since(t0))
-    rate = n / 3.0
-    grade = "PASS" if 3.5 <= rate <= 6.5 else "FAIL"
-    results.append(("Link", grade, f"{rate:.1f} lines/s (expected ~5)"))
-    print(f"\n[1] Link: {grade} - {rate:.1f} lines/s")
+    grade, detail = grade_link(n / 3.0, reader.expected_rate, reader.unit)
+    results.append(("Link", grade, detail))
+    print(f"\n[1] Link: {grade} - {detail}")
     if n == 0:
-        print("    No encoder lines. Wrong port, firmware not flashed, or another "
-              "program holds the port.")
+        print("    No data. Wrong port (USB: CP210x port; Bluetooth: the paired ESP32's\n"
+              "    Outgoing port), firmware not flashed, or another program holds the port.")
         return results
 
     for side in sides:
@@ -305,6 +401,7 @@ def run_steps(reader: ConsoleReader, sides: List[str]) -> List[Tuple[str, str, s
         results.append((f"{side} cable wiggle", g, d))
         print(f"  Cable: {g} - {d}")
 
+    results.extend(reader.link_results())
     if reader.reboots:
         results.append(("Reboots", "FAIL", f"ESP32 restarted {reader.reboots} time(s)"))
     else:
@@ -330,7 +427,9 @@ def print_summary(results: List[Tuple[str, str, str]]) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Guided Module 1 encoder bench test (USB console)")
-    p.add_argument("--port", help="serial port, e.g. COM7 (auto-detected if omitted)")
+    p.add_argument("--port", help="USB serial port, e.g. COM7 (auto-detected if omitted)")
+    p.add_argument("--bluetooth", metavar="PORT",
+                   help="test over Bluetooth instead: the ESP32's Outgoing SPP port, e.g. COM6")
     p.add_argument("--baud", type=int, default=115200)
     p.add_argument("--side", choices=("left", "right", "both"), default="left",
                    help="encoder(s) to test (default: left)")
@@ -344,16 +443,22 @@ def main(argv: Optional[List[str]] = None) -> int:
         for dev, desc in ports:
             print(f"{dev:10s} {desc}")
         return 0
-    port = args.port or pick_port(ports)
-    if not port:
-        print("Could not pick a port automatically; pass --port (see --list).")
-        return 1
-
-    print(f"Module 1 bench test on {port}. Battery switch OFF, ESP32 on USB.")
     try:
-        reader = ConsoleReader(port, args.baud, args.log or None)
+        if args.bluetooth:
+            port = args.bluetooth
+            print(f"Module 1 bench test over Bluetooth on {port}.\n"
+                  "ESP32 powered (battery OR USB, not both), paired, and not connected to\n"
+                  "another app (close the Module 2 window / phone app first).")
+            reader: ConsoleReader = BluetoothReader(port, args.log or None)
+        else:
+            port = args.port or pick_port(ports)
+            if not port:
+                print("Could not pick a port automatically; pass --port (see --list).")
+                return 1
+            print(f"Module 1 bench test on {port} (USB console). Battery switch OFF.")
+            reader = ConsoleReader(port, args.baud, args.log or None)
     except Exception as exc:
-        print(f"Could not open {port}: {exc}\nClose any other serial monitor first.")
+        print(f"Could not open the port: {exc}\nClose any other program using it first.")
         return 1
     sides = ["left", "right"] if args.side == "both" else [args.side]
     try:

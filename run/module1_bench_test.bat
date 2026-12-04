@@ -9,9 +9,11 @@ rem  prints a PASS / WARN / FAIL summary. No Bluetooth or GUI needed.
 rem
 rem      run\module1_bench_test.bat --port COM7
 rem      run\module1_bench_test.bat --port COM7 --side both
+rem      run\module1_bench_test.bat --bluetooth COM6 --side both
 rem      run\module1_bench_test.bat --list
 rem
-rem  Close any other serial monitor on the port first. Battery switch OFF.
+rem  USB: close any other serial monitor, battery switch OFF.
+rem  Bluetooth: use the paired ESP32's Outgoing COM port; close Module 2.
 rem  Manual command: python scripts\module1_bench_test.py --port COM7
 rem =====================================================================
 setlocal

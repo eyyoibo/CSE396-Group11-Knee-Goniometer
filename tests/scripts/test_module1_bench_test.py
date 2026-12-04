@@ -51,3 +51,16 @@ def test_return_and_quiet():
     assert bt.grade_return(200)[0] == "FAIL"
     assert bt.grade_quiet(0, "x")[0] == "PASS"
     assert bt.grade_quiet(25, "x")[0] == "FAIL"
+
+
+def test_link_rate():
+    assert bt.grade_link(49.0, 50.0, "packets/s")[0] == "PASS"
+    assert bt.grade_link(5.1, 5.0, "lines/s")[0] == "PASS"
+    assert bt.grade_link(20.0, 50.0, "packets/s")[0] == "FAIL"
+
+
+def test_bluetooth_loss_and_crc():
+    (lost_row, crc_row) = bt.grade_loss(received=995, lost=5, crc_errors=0)
+    assert lost_row[1] == "PASS" and crc_row[1] == "PASS"
+    assert bt.grade_loss(900, 100, 2)[0][1] == "FAIL"
+    assert bt.grade_loss(970, 30, 2)[1][1] == "WARN"
