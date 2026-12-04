@@ -2,10 +2,11 @@
 rem =====================================================================
 rem  module1_bench_test.bat - MODULE 1: guided encoder test with the board.
 rem
-rem  Reads the ESP32's USB serial console and walks through the hardware
+rem  Reads the ESP32's USB serial console (or its Bluetooth packets) and
+rem  walks through the hardware
 rem  checks step by step (link, noise while still, direction, one full
 rem  turn = 20000 counts, return to a mark, cable wiggle, crosstalk), then
-rem  prints a PASS / WARN / FAIL summary. No Bluetooth or GUI needed.
+rem  prints a PASS / WARN / FAIL summary. No GUI needed.
 rem
 rem      run\module1_bench_test.bat --port COM7
 rem      run\module1_bench_test.bat --port COM7 --side both
