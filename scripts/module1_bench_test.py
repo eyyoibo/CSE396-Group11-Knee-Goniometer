@@ -264,8 +264,8 @@ def run_steps(reader: ConsoleReader, sides: List[str]) -> List[Tuple[str, str, s
         # 3. Direction
         fwd = _track_until_enter(
             reader, side, f"Turn the {side} shaft about a QUARTER TURN one way (forward).")
-        bwd = _track_until_enter(reader, side,
-                                 "Now turn it back the OTHER way, past the start, about half a turn.")
+        bwd = _track_until_enter(
+            reader, side, "Now turn it back the OTHER way, past the start, about half a turn.")
         g, d = grade_direction(fwd, bwd)
         results.append((f"{side} direction", g, d))
         print(f"  Direction: {g} - {d}")
