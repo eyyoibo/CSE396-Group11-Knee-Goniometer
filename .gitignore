@@ -105,3 +105,6 @@ recordings/
 # MediaPipe model files (download with scripts/download_pose_model.py)
 module3_mediapipe_simulation/models/
 *.task
+
+# Output of scripts/module1_bench_test.py
+module1_bench_log.csv

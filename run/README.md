@@ -26,6 +26,7 @@ Python only if it is absent.
 | Script | Module | What starts |
 |---|---|---|
 | `module1_monitor.bat` | 1 | ESP32 serial console: counts and angles at 5 Hz over USB. Uses `pio device monitor` when PlatformIO is installed, otherwise `scripts/serial_monitor.py` (pyserial). |
+| `module1_bench_test.bat` | 1 | Guided hardware test over the USB console: link, noise, direction, one full turn = 20 000 counts, return to a mark, cable wiggle, crosstalk; PASS / WARN / FAIL summary. `--port COM7 --side both` |
 | `module1_build.bat` | 1 | Compiles the firmware (`pio run`); `module1_build.bat upload` also flashes it. Needs PlatformIO. |
 | `module2_desktop.bat` | 2 | PyQt6 dashboard: Bluetooth telemetry, camera pipeline, live MAE/RMSE/Bland–Altman, stick figure, CSV recording, device settings. |
 | `module3_camera.bat` | 3 | Standalone camera window: skeleton overlay, knee angle arc, HUD, measured-leg indicator. Extra arguments go to the pipeline (`--camera 1`, `--video file.mp4`, `--csv out.csv`). |

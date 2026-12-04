@@ -161,6 +161,30 @@ The suite checks the CRC reference vector `0x29B1`, the issue_04 bench angles
 28-byte layout and the consistency of `config.h` with
 `telemetry_packet.h`. It runs in CI on every push.
 
+## Guided Bench Test (real board, USB only)
+
+```bat
+run\module1_bench_test.bat --port COM7 --side both
+```
+
+`scripts/module1_bench_test.py` reads the same console lines and walks
+through the hardware checks step by step, asking you to turn each shaft:
+
+| Step | Pass criterion |
+|---|---|
+| Link | Console lines at ~5 Hz |
+| Still (10 s) | Count spread ≤ 2 |
+| Direction | Forward and backward turns count with opposite signs |
+| Full turn (marked) | 20 000 counts ± 1 % |
+| 10 swings, back to the mark | Within ± 10 counts (± 0.18°) |
+| Cable wiggle (10 s) | Count spread ≤ 2 |
+| Crosstalk (`--side both`) | The other encoder stays within 2 counts |
+| Reboots | None |
+
+It prints a PASS / WARN / FAIL summary with hints and saves every reading to
+`module1_bench_log.csv`. The firmware takes no commands over USB, so each
+step measures the change from its own starting count.
+
 ## Terminal Test (real board, no Bluetooth or GUI needed)
 
 ```bat
