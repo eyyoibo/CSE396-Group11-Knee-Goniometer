@@ -11,6 +11,7 @@ rem
 rem      run\module1_bench_test.bat --port COM7
 rem      run\module1_bench_test.bat --port COM7 --side both
 rem      run\module1_bench_test.bat --bluetooth COM6 --side both
+rem      run\module1_bench_test.bat --port COM7 --live   (angles only)
 rem      run\module1_bench_test.bat --list
 rem
 rem  USB: close any other serial monitor, battery switch OFF.

@@ -190,7 +190,8 @@ through the hardware checks step by step, asking you to turn each shaft:
 | Reboots | None |
 
 It prints a PASS / WARN / FAIL summary with hints and saves every reading to
-`module1_bench_log.csv`. Each step measures the change from its own starting
+`module1_bench_log.csv`. Add `--live` to skip the steps and just watch both
+angles (and counts, rate, lost packets) on one updating line. Each step measures the change from its own starting
 count, so the result does not depend on the power-up position.
 
 ## Terminal Test (real board, no Bluetooth or GUI needed)

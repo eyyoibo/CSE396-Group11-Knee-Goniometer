@@ -26,6 +26,7 @@ does not depend on where the shafts were at power-up.
 Usage (repository root):
     python scripts/module1_bench_test.py --port COM7               # USB console
     python scripts/module1_bench_test.py --bluetooth COM6 --side both
+    python scripts/module1_bench_test.py --port COM7 --live         # angles only
     python scripts/module1_bench_test.py --list
     run\\module1_bench_test.bat --bluetooth COM6
 
@@ -409,6 +410,35 @@ def run_steps(reader: ConsoleReader, sides: List[str]) -> List[Tuple[str, str, s
     return results
 
 
+def live_view(reader: ConsoleReader) -> int:
+    """
+    Shows both encoders' angles and counts on one updating line until
+    Ctrl+C. No steps, no grading.
+    """
+    print("Live view - both encoders. Ctrl+C to stop.\n")
+    t_start = reader.now()
+    try:
+        while True:
+            s = reader.latest()
+            if s is None:
+                print("\r  waiting for data...", end="", flush=True)
+            else:
+                recent = reader.since(reader.now() - 2.0)
+                rate = len(recent) / 2.0 if reader.now() - t_start > 2.0 else 0.0
+                extra = ""
+                if isinstance(reader, BluetoothReader):
+                    extra = f"  lost {reader.lost}"
+                print(f"\r  LEFT {s.left_deg:+8.2f} deg ({s.left:+7d})   "
+                      f"RIGHT {s.right_deg:+8.2f} deg ({s.right:+7d})   "
+                      f"{rate:5.1f} Hz{extra}   ", end="", flush=True)
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    if reader.reboots:
+        print(f"Note: the ESP32 restarted {reader.reboots} time(s) during the view.")
+    return 0
+
+
 def print_summary(results: List[Tuple[str, str, str]]) -> int:
     width = max(len(r[0]) for r in results)
     print("\n================ SUMMARY ================")
@@ -436,6 +466,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--log", default="module1_bench_log.csv",
                    help="CSV of every console reading ('' to disable)")
     p.add_argument("--list", action="store_true", help="list serial ports and exit")
+    p.add_argument("--live", action="store_true",
+                   help="just show both angles live (no guided steps); Ctrl+C to stop")
     args = p.parse_args(argv)
 
     ports = list_ports()
@@ -460,6 +492,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     except Exception as exc:
         print(f"Could not open the port: {exc}\nClose any other program using it first.")
         return 1
+    if args.live:
+        code = live_view(reader)
+        reader.close()
+        return code
     sides = ["left", "right"] if args.side == "both" else [args.side]
     try:
         results = run_steps(reader, sides)
