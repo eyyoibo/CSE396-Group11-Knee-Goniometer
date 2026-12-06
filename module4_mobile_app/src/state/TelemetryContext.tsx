@@ -35,6 +35,7 @@ import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
 import { FileSessionStore, SessionStore } from '../storage/SessionStore';
 import { FileSettingsStore, SettingsStore } from '../storage/SettingsStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
+import { buildStopSummary, getReps, getTargets, StopSummary } from '../components/targetReps';
 import { SessionClock } from '../telemetry/SessionClock';
 
 /** The Bluetooth device chosen on the Connect screen. */
@@ -56,6 +57,8 @@ export interface TelemetryContextValue {
   metrics: LiveMetrics;
   /** 'S' was sent and no 'P' or disconnect has happened since. */
   isStreaming: boolean;
+  /** Filled when measurement stops, before the range is cleared. */
+  stopSummary: StopSummary | null;
   /** Total time spent streaming (stops on P, resumes on S). */
   sessionElapsedMs: number;
   connect: () => Promise<void>;
@@ -131,6 +134,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => client.getState());
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
   const [isStreaming, setIsStreamingState] = useState(false);
+  const [stopSummary, setStopSummary] = useState<StopSummary | null>(null);
   const [sessionElapsedMs, setSessionElapsedMs] = useState(0);
   /** Mirrors isStreaming for event callbacks, which would otherwise see a stale value. */
   const streamingRef = useRef(false);
@@ -183,6 +187,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         // New connection = new session.
         tracker.reset();
         clock.reset();
+        setStopSummary(null);
       }
       if (state === 'RECONNECTING') {
         // Keep the session; remember whether to restart the stream afterwards.
@@ -206,6 +211,15 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       if (state === 'DISCONNECTED') {
         resumeAfterReconnectRef.current = false;
         clock.pause(Date.now());
+        if (streamingRef.current) {
+          const snap = tracker.snapshot(Date.now(), client.getStats());
+          setStopSummary(buildStopSummary(
+            snap.leftRange === null ? Number.NaN : snap.leftRange.max,
+            snap.rightRange === null ? Number.NaN : snap.rightRange.max,
+            getReps(),
+            getTargets(),
+          ));
+        }
         setIsStreaming(false);
         if (recorderRef.current.isActive) {
           // The session is over; keep what was recorded.
@@ -346,6 +360,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       const now = Date.now();
       switch (command) {
         case 'S':
+          setStopSummary(null);
           if (!recorderRef.current.isActive) {
             // The first 'S' of a session starts the recording.
             recorderRef.current.start({
@@ -358,10 +373,18 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
           clockRef.current.start(now);
           setIsStreaming(true);
           break;
-        case 'P':
+        case 'P': {
+          const snap = trackerRef.current.snapshot(now, client.getStats());
+          setStopSummary(buildStopSummary(
+            snap.leftRange === null ? Number.NaN : snap.leftRange.max,
+            snap.rightRange === null ? Number.NaN : snap.rightRange.max,
+            getReps(),
+            getTargets(),
+          ));
           clockRef.current.pause(now);
           setIsStreaming(false);
           break;
+        }
         case 'Z':
           // The zero point moved, so the old min/max values are meaningless.
           trackerRef.current.resetRange();
@@ -377,6 +400,13 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const endSession = useCallback(async () => {
     if (streamingRef.current) {
       await client.sendCommand('P');
+      const snap = trackerRef.current.snapshot(Date.now(), client.getStats());
+      setStopSummary(buildStopSummary(
+        snap.leftRange === null ? Number.NaN : snap.leftRange.max,
+        snap.rightRange === null ? Number.NaN : snap.rightRange.max,
+        getReps(),
+        getTargets(),
+      ));
       setIsStreaming(false);
     }
     const saved = await finishRecording();
@@ -403,6 +433,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       connectionState,
       metrics,
       isStreaming,
+      stopSummary,
       sessionElapsedMs,
       connect,
       disconnect,
@@ -426,6 +457,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       connectionState,
       metrics,
       isStreaming,
+      stopSummary,
       sessionElapsedMs,
       connect,
       disconnect,

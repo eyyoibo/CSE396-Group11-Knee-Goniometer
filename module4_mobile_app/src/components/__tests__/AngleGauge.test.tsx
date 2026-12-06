@@ -1,6 +1,6 @@
 /**
  * @file AngleGauge.test.tsx
- * @brief Rendering tests for the angle gauge component.
+ * @brief The dashboard figure is a leg, and flexion does not go below 0°.
  */
 
 import { render, screen } from '@testing-library/react-native';
@@ -21,30 +21,33 @@ describe('AngleGauge', () => {
     expect(screen.getByLabelText('Right Knee: 90.0 degrees')).toBeTruthy();
   });
 
-  it('positions the needle by angle (75 degrees -> vertical, pointing up)', async () => {
-    await render(<AngleGauge angle={75} size={240} />);
-    const needle = screen.getByTestId('gauge-needle');
-    const { x1, y1, x2, y2 } = needle.props;
-    expect(Number(x2)).toBeCloseTo(Number(x1), 3);
-    expect(Number(y2)).toBeLessThan(Number(y1));
+  it('keeps the lower leg straight at 0 degrees', async () => {
+    await render(<AngleGauge angle={0} size={240} />);
+    expect(screen.getByTestId('leg-lower').props.accessibilityLabel).toContain('rotate(0');
   });
 
-  it('shows an out-of-range value with a warning', async () => {
-    await render(<AngleGauge angle={-5.5} />);
-    expect(screen.getByText('-5.5°')).toBeTruthy();
-    expect(screen.getByText('Out of range')).toBeTruthy();
+  it('bends the lower leg at 90 degrees', async () => {
+    await render(<AngleGauge angle={90} size={240} />);
+    expect(screen.getByTestId('leg-lower').props.accessibilityLabel).toContain('rotate(90');
   });
 
-  it('shows the read-out in radians when asked (scale stays in degrees)', async () => {
+  it('shows 0 degrees instead of a negative angle and keeps the leg straight', async () => {
+    await render(<AngleGauge angle={-5.5} size={240} />);
+    expect(screen.getByText('0.0°')).toBeTruthy();
+    expect(screen.queryByText('Out of range')).toBeNull();
+    expect(screen.getByTestId('leg-lower').props.accessibilityLabel).toContain('rotate(0');
+  });
+
+  it('shows the read-out in radians when asked', async () => {
     await render(<AngleGauge angle={90} label="Left Knee" unit="rad" />);
     expect(screen.getByText('1.571 rad')).toBeTruthy();
     expect(screen.getByText('0° - 150°')).toBeTruthy();
     expect(screen.getByLabelText('Left Knee: 1.571 radians')).toBeTruthy();
   });
 
-  it('hides the needle and shows a placeholder for invalid data', async () => {
+  it('shows a placeholder when there is no angle yet', async () => {
     await render(<AngleGauge angle={Number.NaN} />);
     expect(screen.getByText('--.-°')).toBeTruthy();
-    expect(screen.queryByTestId('gauge-needle')).toBeNull();
+    expect(screen.getByTestId('leg-lower')).toBeTruthy();
   });
 });
