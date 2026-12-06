@@ -97,28 +97,37 @@ class AngleCalculator:
         """
         Applies a zero-phase 2nd-order low-pass Butterworth filter.
 
-        OFFLINE ONLY: filtfilt runs the filter forwards and backwards over the
-        whole recording, so it needs future samples. For live display use
-        :class:`OnlineButterworthFilter`.
+        OFFLINE ONLY: the filter runs forwards and then backwards over the
+        whole recording (forward-backward filtering), so it needs future
+        samples. The two passes cancel each other's phase delay. For live
+        display use :class:`OnlineButterworthFilter`.
+
+        NaN samples (frames without a valid angle) stay NaN. Each run of
+        consecutive valid samples is filtered on its own, so one lost frame
+        does not spoil the whole recording. Runs of ``3 * order`` samples or
+        fewer are too short to filter and are returned unchanged.
 
         Args:
             signal: 1D NumPy array of raw angle values.
             cutoff_hz: Cutoff frequency in Hz (default: 6.0 Hz).
             fs: Camera frame rate (default: 30.0 FPS).
-            order: Filter order (default: 2).
+            order: Filter order; only 2 is implemented.
 
         Returns:
-            Filtered 1D NumPy angle array.
+            Filtered 1D NumPy angle array (a new array).
+
+        Raises:
+            ValueError: If ``order`` is not 2 or ``cutoff_hz`` is not in (0, fs/2).
         """
-        from scipy.signal import butter, filtfilt
-
-        if len(signal) <= 3 * order:
-            return signal
-
-        nyquist = 0.5 * fs
-        normal_cutoff = cutoff_hz / nyquist
-        b, a = butter(order, normal_cutoff, btype="low", analog=False)
-        return filtfilt(b, a, signal)
+        filt = OnlineButterworthFilter(cutoff_hz, fs, order)  # validates the arguments
+        x = np.asarray(signal, dtype=np.float64)
+        out = x.copy()
+        # Start/stop indices of the runs of finite samples.
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], np.isfinite(x), [0])).astype(int)))
+        for start, stop in zip(edges[::2], edges[1::2]):
+            if stop - start > 3 * order:
+                out[start:stop] = _zero_phase(filt, x[start:stop])
+        return out
 
     def interpolate_to_encoder_timestamps(
         self,
@@ -190,7 +199,7 @@ class OnlineButterworthFilter:
     """
     Causal (real-time) low-pass Butterworth filter, one sample at a time.
 
-    Unlike :meth:`AngleCalculator.apply_butterworth_filter` (filtfilt,
+    Unlike :meth:`AngleCalculator.apply_butterworth_filter` (forward-backward,
     zero-phase, offline) this filter only uses past samples, so it can run on
     the live camera stream. It adds a small phase delay (roughly 20-30 ms for
     a 2nd-order 6 Hz filter at 30 FPS), which is acceptable for display. Use
@@ -200,6 +209,14 @@ class OnlineButterworthFilter:
     filter state. After ``reset_after_gap`` consecutive NaN frames the state
     is re-initialised on the next valid sample, so an old value does not leak
     into a new movement.
+
+    The filter is computed by hand (no SciPy). Each sample goes through the
+    difference equation in transposed direct form II, which keeps two state
+    values z1, z2::
+
+        y   = b0*x + z1
+        z1' = b1*x - a1*y + z2
+        z2' = b2*x - a2*y
     """
 
     def __init__(
@@ -209,19 +226,18 @@ class OnlineButterworthFilter:
         order: int = 2,
         reset_after_gap: int = 5,
     ) -> None:
-        from scipy.signal import butter, lfilter_zi
-
-        if not 0.0 < cutoff_hz < 0.5 * fs:
-            raise ValueError("cutoff_hz must be between 0 and fs/2")
-        self._b, self._a = butter(order, cutoff_hz / (0.5 * fs), btype="low")
-        self._zi_unit = lfilter_zi(self._b, self._a)
-        self._zi: Optional[np.ndarray] = None
+        if order != 2:
+            raise ValueError("only order=2 is implemented")
+        b, a = butterworth_lowpass_coefficients(cutoff_hz, fs)
+        self._b0, self._b1, self._b2 = map(float, b)
+        _, self._a1, self._a2 = map(float, a)
+        self._state: Optional[Tuple[float, float]] = None  # (z1, z2)
         self._gap = 0
         self.reset_after_gap = reset_after_gap
 
     def reset(self) -> None:
         """Clears the filter state; the next valid sample re-initialises it."""
-        self._zi = None
+        self._state = None
         self._gap = 0
 
     def update(self, value: float) -> float:
@@ -231,17 +247,66 @@ class OnlineButterworthFilter:
         Returns:
             The filtered value, or NaN if ``value`` is NaN.
         """
-        from scipy.signal import lfilter
-
         if value is None or not math.isfinite(value):
             self._gap += 1
             if self._gap >= self.reset_after_gap:
-                self._zi = None
+                self._state = None
             return float("nan")
 
         self._gap = 0
-        if self._zi is None:
-            # Start in steady state at the first value (no ramp-up from 0).
-            self._zi = self._zi_unit * value
-        out, self._zi = lfilter(self._b, self._a, [value], zi=self._zi)
-        return float(out[0])
+        if self._state is None:
+            # Start in steady state at the first value (no ramp-up from 0):
+            # as if the input had always been `value`. The DC gain is 1, so
+            # the output is `value` too; solve the equations above for z1, z2.
+            z2 = (self._b2 - self._a2) * value
+            self._state = ((self._b1 - self._a1) * value + z2, z2)
+        z1, z2 = self._state
+        y = self._b0 * value + z1
+        self._state = (self._b1 * value - self._a1 * y + z2, self._b2 * value - self._a2 * y)
+        return float(y)
+
+
+def butterworth_lowpass_coefficients(cutoff_hz: float, fs: float) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    2nd-order low-pass Butterworth coefficients via the bilinear transform.
+
+    With ``K = tan(pi * cutoff_hz / fs)`` (frequency pre-warping) and
+    ``n = 1 / (1 + sqrt(2)*K + K^2)``::
+
+        b = [K^2*n, 2*K^2*n, K^2*n]
+        a = [1, 2*(K^2 - 1)*n, (1 - sqrt(2)*K + K^2)*n]
+
+    These equal ``scipy.signal.butter(2, cutoff_hz / (fs / 2))``.
+
+    Returns:
+        ``(b, a)``: numerator and denominator coefficients, ``a[0] == 1``.
+
+    Raises:
+        ValueError: If ``cutoff_hz`` is not in (0, fs/2).
+    """
+    if not 0.0 < cutoff_hz < 0.5 * fs:
+        raise ValueError("cutoff_hz must be between 0 and fs/2")
+    k = math.tan(math.pi * cutoff_hz / fs)
+    n = 1.0 / (1.0 + math.sqrt(2.0) * k + k * k)
+    b0 = k * k * n
+    b = np.array([b0, 2.0 * b0, b0])
+    a = np.array([1.0, 2.0 * (k * k - 1.0) * n, (1.0 - math.sqrt(2.0) * k + k * k) * n])
+    return b, a
+
+
+def _zero_phase(filt: OnlineButterworthFilter, x: np.ndarray) -> np.ndarray:
+    """
+    Forward-backward filtering of a finite 1D signal (same result as SciPy's
+    ``filtfilt`` with its default odd padding).
+
+    Both ends are padded with a point-mirrored copy of the signal so that the
+    start-up transient falls on the padding, which is cut off at the end.
+    """
+    pad = min(9, len(x) - 1)  # 9 = SciPy default, 3 * number of coefficients
+    head = 2.0 * x[0] - x[pad:0:-1]
+    tail = 2.0 * x[-1] - x[-2:-pad - 2:-1]
+    y = np.concatenate((head, x, tail))
+    for _ in range(2):  # forward pass, then the same pass on the reversed output
+        filt.reset()
+        y = np.array([filt.update(v) for v in y])[::-1]
+    return y[pad:pad + len(x)]
