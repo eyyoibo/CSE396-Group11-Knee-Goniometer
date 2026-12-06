@@ -3,9 +3,10 @@
  * @brief Side-view knee that flexes with the measured angle.
  *
  * The thigh stays vertical. The shank and foot swing forward as flexion
- * increases. A straight leg is 0°. Negative readings are shown as 0° and
- * the leg stays straight. Values above the scale still print the real
- * number, while the drawing stops at a fully bent knee.
+ * increases. The same photo views are drawn on Android, iOS and the browser.
+ * A straight leg is 0°. Negative readings are shown as 0° and the leg stays
+ * straight. Values above the scale still print the real number, while the
+ * drawing stops at a fully bent knee.
  */
 
 import React from 'react';
@@ -39,41 +40,49 @@ const BEND_END = 0.5;
 
 const legPhoto = require('../../assets/left-leg.png');
 
-/** Same address the on-screen photo already uses. */
-const webPhotoUri = (source: unknown): string | null => {
-  if (typeof source === 'string') {
-    return source;
+/** Angle of one photo row. The thigh stays put, the calf turns as one piece. */
+function rowBend(frac: number, bend: number): number {
+  if (frac >= BEND_END) {
+    return bend;
   }
-  if (source != null && typeof source === 'object' && 'uri' in source) {
-    const uri = (source as { uri?: unknown }).uri;
-    if (typeof uri === 'string') {
-      return uri;
-    }
+  if (frac <= BEND_START) {
+    return 0;
   }
-  const g = globalThis as { document?: unknown };
-  if (g.document == null || typeof source !== 'number') {
-    return null;
-  }
-  try {
-    const registry = require('react-native-web/dist/modules/AssetRegistry') as {
-      getAssetByID: (id: number) => {
-        scales: number[];
-        httpServerLocation: string;
-        name: string;
-        type: string;
-      };
-    };
-    const asset = registry.getAssetByID(source);
-    if (asset == null) {
-      return null;
-    }
-    const scale = asset.scales[0];
-    const suffix = scale !== 1 ? `@${scale}x` : '';
-    return `${asset.httpServerLocation}/${asset.name}${suffix}.${asset.type}`;
-  } catch {
-    return null;
-  }
-};
+  let t = (frac - BEND_START) / (BEND_END - BEND_START);
+  t = t * t * (3 - 2 * t);
+  return bend * t;
+}
+
+/**
+ * One horizontal band of the photo, turned about the knee.
+ * React Native draws this on Android and iOS; the browser uses the same views.
+ */
+const LegSlice: React.FC<{
+  top: number;
+  height: number;
+  angle: number;
+  dispW: number;
+  dispH: number;
+}> = ({ top, height, angle, dispW, dispH }) => (
+  <View
+    style={{
+      position: 'absolute',
+      left: 0,
+      top,
+      width: dispW,
+      height,
+      overflow: 'hidden',
+      transformOrigin: `${KNEE_X * dispW}px ${KNEE_Y * dispH - top}px`,
+      transform: angle === 0 ? undefined : [{ rotate: `${-angle}deg` }],
+    }}
+  >
+    <Image
+      source={legPhoto}
+      resizeMode="stretch"
+      style={{ position: 'absolute', left: 0, top: -top, width: dispW, height: dispH }}
+    />
+  </View>
+);
 
 /**
  * The photo the user sent, bent through the knee itself.
@@ -96,128 +105,74 @@ const LiveLeg: React.FC<{
   }
   const offsetX = (boxW - dispW) / 2;
   const offsetY = (boxH - dispH) / 2;
-  const hostRef = React.useRef<View>(null);
-  const photoRef = React.useRef<unknown>(null);
-  const [photoReady, setPhotoReady] = React.useState(false);
-
-  const paint = React.useCallback(() => {
-    const g = globalThis as {
-      document?: { createElement: (tag: string) => unknown };
-      devicePixelRatio?: number;
-    };
-    const host = hostRef.current as unknown as {
-      querySelector: (sel: string) => {
-        width: number;
-        height: number;
-        style: Record<string, string>;
-        getContext: (kind: string) => {
-          setTransform: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-          clearRect: (x: number, y: number, w: number, h: number) => void;
-          save: () => void;
-          restore: () => void;
-          translate: (x: number, y: number) => void;
-          rotate: (rad: number) => void;
-          drawImage: (image: unknown, ...args: number[]) => void;
-          imageSmoothingEnabled: boolean;
-        };
-      } | null;
-      appendChild: (node: unknown) => void;
-    } | null;
-    const img = photoRef.current as { naturalWidth: number; naturalHeight: number } | null;
-    if (host == null || img == null || g.document == null) {
-      return;
-    }
-    let canvas = host.querySelector('canvas');
-    if (canvas == null) {
-      canvas = g.document.createElement('canvas') as NonNullable<typeof canvas>;
-      canvas.style.position = 'absolute';
-      canvas.style.pointerEvents = 'none';
-      host.appendChild(canvas);
-    }
-    const padTop = dispH * 0.22;
-    const padRight = dispH * 0.95;
-    const cssW = dispW + padRight;
-    const cssH = dispH + padTop;
-    const dpr = g.devicePixelRatio || 1;
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
-    canvas.style.left = `${offsetX}px`;
-    canvas.style.top = `${offsetY - padTop}px`;
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, cssW, cssH);
-    ctx.imageSmoothingEnabled = true;
-    const pivotX = KNEE_X * dispW;
-    const pivotY = padTop + KNEE_Y * dispH;
+  const joint = React.useMemo(() => {
     if (bend < 1) {
-      ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight, 0, padTop, dispW, dispH);
-      return;
+      return [];
     }
-    const srcW = img.naturalWidth;
-    const srcH = img.naturalHeight;
-    for (let py = Math.ceil(dispH) - 1; py >= 0; py -= 1) {
-      const frac = py / dispH;
-      let ang = 0;
-      if (frac >= BEND_END) {
-        ang = bend;
-      } else if (frac > BEND_START) {
-        let t = (frac - BEND_START) / (BEND_END - BEND_START);
-        t = t * t * (3 - 2 * t);
-        ang = bend * t;
-      }
-      const sy = Math.min(srcH - 1, Math.max(0, Math.floor(frac * srcH)));
-      ctx.save();
-      ctx.translate(pivotX, pivotY);
-      ctx.rotate((-ang * Math.PI) / 180);
-      ctx.translate(-pivotX, -pivotY);
-      ctx.drawImage(img, 0, sy, srcW, 1, 0, padTop + py, dispW, 3);
-      ctx.restore();
+    const strips: { py: number; angle: number }[] = [];
+    const top = Math.floor(BEND_START * dispH);
+    const bot = Math.floor(BEND_END * dispH);
+    for (let py = bot - 1; py >= top; py -= 1) {
+      strips.push({ py, angle: rowBend(py / dispH, bend) });
     }
-  }, [bend, dispH, dispW, offsetX, offsetY]);
-
-  React.useEffect(() => {
-    const g = globalThis as { document?: unknown; Image?: new () => { onload: (() => void) | null; src: string } };
-    const host = hostRef.current as unknown as { querySelector?: (sel: string) => { src?: string } | null };
-    const fromScreen = host?.querySelector?.('img')?.src;
-    const uri = webPhotoUri(legPhoto) ?? (fromScreen || null);
-    if (uri == null || g.Image == null) {
-      return undefined;
-    }
-    const img = new g.Image();
-    img.onload = () => {
-      photoRef.current = img;
-      setPhotoReady(true);
-    };
-    img.src = uri;
-    return undefined;
-  }, []);
-
-  React.useEffect(() => {
-    if (photoReady) {
-      paint();
-    }
-  }, [paint, photoReady]);
+    return strips;
+  }, [bend, dispH]);
 
   return (
     <View
-      ref={hostRef}
       style={{
         width: boxW,
         height: boxH,
         overflow: 'visible',
         position: 'relative',
-        transform: side === 'left' ? [{ scaleX: -1 }] : undefined,
       }}
     >
-      {photoReady ? null : (
-        <Image
-          source={legPhoto}
-          style={{ position: 'absolute', left: offsetX, top: offsetY, width: dispW, height: dispH }}
-          resizeMode="stretch"
-        />
-      )}
+      <View
+        style={{
+          position: 'absolute',
+          left: offsetX,
+          top: offsetY,
+          width: dispW,
+          height: dispH,
+          overflow: 'visible',
+          transform: side === 'left' ? [{ scaleX: -1 }] : undefined,
+        }}
+      >
+        {bend < 1 ? (
+          <Image
+            source={legPhoto}
+            resizeMode="stretch"
+            style={{ width: dispW, height: dispH }}
+          />
+        ) : (
+          <>
+            <LegSlice
+              top={BEND_END * dispH - 2}
+              height={(1 - BEND_END) * dispH + 2}
+              angle={bend}
+              dispW={dispW}
+              dispH={dispH}
+            />
+            {joint.map((strip) => (
+              <LegSlice
+                key={strip.py}
+                top={strip.py}
+                height={3}
+                angle={strip.angle}
+                dispW={dispW}
+                dispH={dispH}
+              />
+            ))}
+            <LegSlice
+              top={0}
+              height={BEND_START * dispH + 2}
+              angle={0}
+              dispW={dispW}
+              dispH={dispH}
+            />
+          </>
+        )}
+      </View>
     </View>
   );
 };
