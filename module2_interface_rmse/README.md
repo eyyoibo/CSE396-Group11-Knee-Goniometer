@@ -46,7 +46,8 @@ This module provides a responsive PyQt6 desktop application designed to acquire,
 | `src/analysis_engine.py` | Sliding-window RMSE/MAE and post-hoc Bland-Altman statistical methods |
 | `src/comparison.py` | Encoder history on the PC clock, camera-to-encoder pairing and interpolation, window and session statistics |
 | `src/camera_worker.py` | Module 3's pose stream in a `QThread` (`CameraWorker`) and background camera discovery (`CameraScanner`) |
-| `src/stick_figure.py` | Side-view stick figure driven by the encoder knees and the camera leg |
+| `src/stick_figure.py` | 3D stick figure widget (rotate with the mouse, drag the leg in simulator mode) driven by the encoder knees and the camera leg |
+| `src/figure3d.py` | Pure 3D geometry behind the stick figure: leg maths, orbit camera, perspective projection, leg dragging on the screen |
 | `src/link_stats.py` | Packet rate, loss, CRC errors, device restarts and timestamp spacing |
 | `src/csv_logger.py` | Buffered CSV file writer with automatic session timestamping |
 
@@ -217,7 +218,7 @@ the driver reported, found by probing indices 0–5 in a background thread
 - [x] Dark-theme UI: connection, Z/S/P commands, live angle and count plots, link health, CSV recording (#10, #11, #12 — encoder part)
 - [x] Built-in ESP32 simulator for hardware-free testing
 - [x] Camera angle overlay, live 5 s MAE / RMSE / bias panel, session Bland–Altman (camera_worker.py, comparison.py)
-- [x] Stick figure driven by encoder knees and camera knee + ankle (stick_figure.py)
+- [x] 3D stick figure driven by encoder knees and camera knee + ankle; drag to rotate, wheel to zoom (stick_figure.py, figure3d.py)
 - [x] Live device settings panel: stream rate, glitch filter, brace ratio, direction and clamping over the R / F / G / D / C commands (`shared/device_commands.py`)
 - [x] Camera discovery that lists only the indices which really deliver frames (`camera_worker.CameraScanner`)
 - [ ] First run with the real ESP32 and camera together; tune *Latency* (needs bench validation and a real camera)

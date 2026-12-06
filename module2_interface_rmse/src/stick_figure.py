@@ -1,94 +1,40 @@
 """
-Stick Figure Widget — Side-View Leg Animation
+Stick Figure Widget — 3D Leg Animation
 
-Draws a simple side-view stick figure whose knees follow the encoder angles
-and whose camera-facing leg is also drawn as a dashed "camera" leg with the
-MediaPipe knee and ankle angles, so the two measurements can be compared at a
-glance.
+Draws a 3D stick figure whose knees follow the encoder angles. The camera leg
+(MediaPipe knee and ankle) is drawn as a thin dashed leg next to the matching
+encoder leg, so the two measurements can be compared at a glance.
 
-Geometry (figure faces right, screen y grows downwards):
-* the thigh points straight down (standing) or straight forward (sitting);
-* the shank is the thigh direction rotated by the knee flexion angle towards
-  the back of the body;
-* the foot is perpendicular to the shank, rotated by the ankle angle
-  (+ dorsiflexion lifts the toes).
-
-The geometry functions are pure and unit-tested; the widget only paints.
+The view can be turned with the mouse (drag = rotate, wheel = zoom). The maths
+(3D model, orbit camera, perspective, dragging a leg) lives in ``figure3d.py`` and
+is unit-tested; this widget only paints and forwards mouse events.
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
 import math
-from typing import Dict, Tuple
+from typing import List, Tuple, Union
 
-Point = Tuple[float, float]
+from .figure3d import (
+    Ball,
+    Bone,
+    Camera3D,
+    body_height,
+    distance_to_segment,
+    figure_parts,
+    figure_pivot,
+    floor_lines,
+    knee_angle_from_screen,
+    shadow_bones,
+    HIP_HALF_WIDTH,
+)
 
-
-def _rotate(v: Point, deg: float) -> Point:
-    a = math.radians(deg)
-    return (v[0] * math.cos(a) - v[1] * math.sin(a), v[0] * math.sin(a) + v[1] * math.cos(a))
-
-
-def leg_points(hip: Point, thigh: float, shank: float, foot: float, knee_deg: float,
-               ankle_deg: float = 0.0, sitting: bool = False) -> Dict[str, Point]:
-    """
-    Joint positions of one leg.
-
-    Args:
-        hip: hip joint position.
-        thigh, shank, foot: segment lengths.
-        knee_deg: knee flexion (0 = straight). NaN draws a straight leg.
-        ankle_deg: + dorsiflexion / - plantarflexion. NaN = neutral.
-        sitting: thigh horizontal (forward) instead of vertical.
-    """
-    knee_deg = knee_deg if math.isfinite(knee_deg) else 0.0
-    ankle_deg = ankle_deg if math.isfinite(ankle_deg) else 0.0
-    d_thigh = (1.0, 0.0) if sitting else (0.0, 1.0)
-    knee = (hip[0] + thigh * d_thigh[0], hip[1] + thigh * d_thigh[1])
-    d_shank = _rotate(d_thigh, knee_deg)
-    ankle = (knee[0] + shank * d_shank[0], knee[1] + shank * d_shank[1])
-    d_foot = _rotate(d_shank, -90.0 - ankle_deg)
-    toe = (ankle[0] + foot * d_foot[0], ankle[1] + foot * d_foot[1])
-    return {"hip": hip, "knee": knee, "ankle": ankle, "toe": toe}
-
-
-MAX_DRAG_KNEE_DEG = 140.0  # a dragged knee cannot be bent further than this
 GRAB_RADIUS_PX = 14.0  # how close a click must be to the leg to grab it
 
-
-def knee_angle_from_point(hip: Point, thigh: float, point: Point, sitting: bool = False) -> float:
-    """
-    Knee flexion that makes the shank point at ``point`` (inverse of leg_points).
-
-    The result is limited to 0 .. MAX_DRAG_KNEE_DEG. A point in front of the knee
-    (hyperextension) gives a straight leg; a point high above the knee gives the
-    maximum bend, so the angle does not jump while the pointer swings around.
-    """
-    d = (1.0, 0.0) if sitting else (0.0, 1.0)
-    knee = (hip[0] + thigh * d[0], hip[1] + thigh * d[1])
-    v = (point[0] - knee[0], point[1] - knee[1])
-    cross = d[0] * v[1] - d[1] * v[0]
-    dot = d[0] * v[0] + d[1] * v[1]
-    angle = math.degrees(math.atan2(cross, dot))
-    if angle < -110.0:  # above the knee: nearer to fully bent than to straight
-        return MAX_DRAG_KNEE_DEG
-    return min(MAX_DRAG_KNEE_DEG, max(0.0, angle))
-
-
-def distance_to_segment(p: Point, a: Point, b: Point) -> float:
-    """Shortest distance from point ``p`` to the segment ``a``-``b``."""
-    abx, aby = b[0] - a[0], b[1] - a[1]
-    length_sq = abx * abx + aby * aby
-    if length_sq == 0.0:
-        return math.hypot(p[0] - a[0], p[1] - a[1])
-    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / length_sq
-    t = min(1.0, max(0.0, t))
-    return math.hypot(p[0] - (a[0] + t * abx), p[1] - (a[1] + t * aby))
-
-
-try:  # the widget needs Qt; the geometry above does not
+try:  # the widget needs Qt; the geometry in figure3d.py does not
     from PyQt6.QtCore import QPointF, Qt, pyqtSignal
-    from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+    from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF,
+                             QRadialGradient)
     from PyQt6.QtWidgets import QWidget
 except ImportError:  # pragma: no cover
     QWidget = object  # type: ignore
@@ -99,11 +45,13 @@ except ImportError:  # pragma: no cover
 
 class StickFigureWidget(QWidget):  # type: ignore[misc]
     """
-    Side-view stick figure driven by encoder and camera angles.
+    3D stick figure driven by encoder and camera angles.
 
-    With the built-in simulator connected, the near (left) leg can be dragged with
-    the mouse: ``knee_dragged`` carries the requested knee angle, and a double
-    click emits ``auto_requested`` to return to the automatic squat motion.
+    Mouse: dragging empty space (or with the right button anywhere) rotates the
+    view, the wheel zooms, a right double-click resets the view. With the built-in
+    simulator connected, the near (left) leg can also be dragged: ``knee_dragged``
+    carries the requested knee angle, and a double click emits ``auto_requested``
+    to return to the automatic squat motion.
     """
 
     knee_dragged = pyqtSignal(float)
@@ -112,27 +60,35 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
     COLOR_LEFT = "#4FC3F7"
     COLOR_RIGHT = "#FFB74D"
     COLOR_CAMERA = "#E040FB"
+    # clothes and skin: mid tones, so the shading shows on light and dark themes
+    COLOR_SKIN = "#E3B791"
+    COLOR_SHIRT = "#62708A"
+    COLOR_PANTS = "#465266"
+    COLOR_SHOE = "#2B3340"
+    LIGHT = (-0.6, -0.8)  # the light comes from the upper left of the screen
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumSize(260, 300)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.sitting = False
         self.enc_left = math.nan
         self.enc_right = math.nan
         self.cam_side = ""
         self.cam_knee = math.nan
         self.cam_ankle = math.nan
+        self._camera = Camera3D()
         self._drag_enabled = False
-        self._dragging = False
+        self._dragging = False  # a leg is being dragged
+        self._orbiting = False  # the view is being rotated
+        self._last_pos: Tuple[float, float] = (0.0, 0.0)
 
+    # ---- state ---------------------------------------------------------------
     def set_drag_enabled(self, enabled: bool) -> None:
         """Turns mouse control of the leg on or off (simulator only)."""
         self._drag_enabled = enabled
         self._dragging = False
-        if enabled:
-            self.setCursor(Qt.CursorShape.PointingHandCursor)
-        else:
-            self.unsetCursor()
         self.update()
 
     def set_values(self, enc_left: float, enc_right: float, cam_side: str,
@@ -145,7 +101,93 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         self.sitting = sitting
         self.update()
 
-    def _pen(self, color: str, width: float, dashed: bool = False) -> "QPen":
+    def reset_view(self) -> None:
+        self._camera.reset_view()
+        self.update()
+
+    # ---- shared by painting and mouse picking ---------------------------------
+    def _sync_camera(self) -> Camera3D:
+        """Fits the camera to the current widget size and pose."""
+        w, h = self.width(), self.height()
+        top, bottom = 56.0, 34.0  # room for the labels above and the hint below
+        avail = max(60.0, h - top - bottom)
+        cam = self._camera
+        cam.scale = min(w / 2.8, avail / (body_height(self.sitting) + 0.15))
+        cam.center = (w / 2.0, top + avail / 2.0)
+        cam.pivot = figure_pivot(self.sitting)
+        return cam
+
+    def _parts(self) -> Tuple[List[Bone], List[Ball]]:
+        return figure_parts(self.enc_left, self.enc_right, self.sitting,
+                            self.cam_side, self.cam_knee, self.cam_ankle)
+
+    def _left_leg_hit(self, point: Tuple[float, float]) -> bool:
+        cam = self._sync_camera()
+        bones, _balls = self._parts()
+        for b in bones:
+            if b.role != "left":
+                continue
+            pa, pb = cam.project(b.a), cam.project(b.b)
+            if distance_to_segment(point, (pa.x, pa.y), (pb.x, pb.y)) <= GRAB_RADIUS_PX:
+                return True
+        return False
+
+    def _emit_drag(self, point: Tuple[float, float]) -> None:
+        cam = self._sync_camera()
+        self.knee_dragged.emit(knee_angle_from_screen(cam, HIP_HALF_WIDTH, point, self.sitting))
+
+    # ---- mouse ---------------------------------------------------------------
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        pos = event.position()
+        point = (pos.x(), pos.y())
+        button = event.button()
+        if button == Qt.MouseButton.LeftButton and self._drag_enabled \
+                and self._left_leg_hit(point):
+            self._dragging = True
+            self._emit_drag(point)
+            return
+        if button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton,
+                      Qt.MouseButton.MiddleButton):
+            self._orbiting = True
+            self._last_pos = point
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        pos = event.position()
+        point = (pos.x(), pos.y())
+        if self._dragging:
+            self._emit_drag(point)
+        elif self._orbiting:
+            self._camera.orbit(point[0] - self._last_pos[0], point[1] - self._last_pos[1])
+            self._last_pos = point
+            self.update()
+        else:  # hovering: show whether the leg can be grabbed
+            over_leg = self._drag_enabled and self._left_leg_hit(point)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if over_leg
+                           else Qt.CursorShape.OpenHandCursor)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._dragging = False
+        self._orbiting = False
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._dragging = False
+        self._orbiting = False
+        if self._drag_enabled and event.button() == Qt.MouseButton.LeftButton:
+            self.auto_requested.emit()
+        else:
+            self.reset_view()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        self._camera.zoom_by(1.1 ** (event.angleDelta().y() / 120.0))
+        self.update()
+
+    # ---- painting ------------------------------------------------------------
+    @staticmethod
+    def _pen(color: Union[str, "QColor"], width: float, dashed: bool = False) -> "QPen":
         pen = QPen(QColor(color), width)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -153,106 +195,94 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
             pen.setStyle(Qt.PenStyle.DashLine)
         return pen
 
-    def _draw_leg(self, p: "QPainter", pts: Dict[str, Point], pen: "QPen") -> None:
-        p.setPen(pen)
-        seq = [pts["hip"], pts["knee"], pts["ankle"], pts["toe"]]
-        for a, b in zip(seq, seq[1:]):
-            p.drawLine(QPointF(*a), QPointF(*b))
-        p.setBrush(QColor(pen.color()))
-        for key in ("knee", "ankle"):
-            p.drawEllipse(QPointF(*pts[key]), 4.5, 4.5)
+    def _role_color(self, role: str, ink: "QColor") -> "QColor":
+        return QColor({"left": self.COLOR_LEFT, "right": self.COLOR_RIGHT,
+                       "camera": self.COLOR_CAMERA, "skin": self.COLOR_SKIN,
+                       "shirt": self.COLOR_SHIRT,
+                       "pants": self.COLOR_PANTS}.get(role, ink.name()))
 
-    def _layout(self) -> Tuple[float, float, float, float, float, float, float]:
-        """Scale and positions shared by painting and mouse picking."""
-        w, h = self.width(), self.height()
-        top, bottom = 56.0, 12.0  # room for the labels / margin
-        avail = max(60.0, h - top - bottom)
-        # figure height: head 0.44 + torso 0.95 + leg (thigh + shank) 1.75 = 3.14 units
-        height_units = 2.3 if self.sitting else 3.3
-        unit = min(w / 2.8, avail / height_units)
-        thigh, shank, foot = 0.9 * unit, 0.85 * unit, 0.3 * unit
-        torso = 0.95 * unit
-        cx = w * (0.36 if self.sitting else 0.5)
-        hip_y = top + (avail - height_units * unit) / 2 + 0.44 * unit + torso
-        return unit, thigh, shank, foot, torso, cx, hip_y
-
-    # The near (left) leg is drawn 3 px to the right of the body line.
-    NEAR_LEG_DX = 3.0
-
-    def _near_leg_points(self) -> Dict[str, Point]:
-        _unit, thigh, shank, foot, _torso, cx, hip_y = self._layout()
-        return leg_points((cx + self.NEAR_LEG_DX, hip_y), thigh, shank, foot, self.enc_left,
-                          0.0, self.sitting)
-
-    def _near_leg_hit(self, point: Point) -> bool:
-        pts = self._near_leg_points()
-        seq = [pts["hip"], pts["knee"], pts["ankle"], pts["toe"]]
-        return any(distance_to_segment(point, a, b) <= GRAB_RADIUS_PX
-                   for a, b in zip(seq, seq[1:]))
-
-    def _emit_drag(self, point: Point) -> None:
-        _unit, thigh, _shank, _foot, _torso, cx, hip_y = self._layout()
-        self.knee_dragged.emit(knee_angle_from_point(
-            (cx + self.NEAR_LEG_DX, hip_y), thigh, point, self.sitting))
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        if not self._drag_enabled or event.button() != Qt.MouseButton.LeftButton:
-            super().mousePressEvent(event)
+    def _draw_bone(self, p: "QPainter", cam: Camera3D, bone: Bone, ink: "QColor") -> None:
+        a, b = cam.project(bone.a), cam.project(bone.b)
+        ppu = cam.scale * cam.zoom  # pixels per body unit
+        end_width = bone.width if bone.width_end is None else bone.width_end
+        ra, rb = bone.width / 2.0 * ppu * a.scale, end_width / 2.0 * ppu * b.scale
+        start, end = QPointF(a.x, a.y), QPointF(b.x, b.y)
+        if bone.role == "shadow":
+            p.setPen(self._pen(QColor(0, 0, 0, 45), max(1.5, ra + rb)))
+            p.drawLine(start, end)
             return
-        pos = event.position()
-        if self._near_leg_hit((pos.x(), pos.y())):
-            self._dragging = True
-            self._emit_drag((pos.x(), pos.y()))
+        if bone.dashed:
+            color = ink if bone.role == "seat" else self._role_color(bone.role, ink)
+            p.setPen(self._pen(color, max(1.5, ra + rb), dashed=True))
+            p.drawLine(start, end)
+            return
 
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        if self._dragging:
-            pos = event.position()
-            self._emit_drag((pos.x(), pos.y()))
+        # A tapered round-ended tube: a trapezoid plus a circle at each end, all filled
+        # with one gradient across the limb so it looks round and lit from one side.
+        color = QColor(self.COLOR_SHOE) if bone.part == "foot" \
+            else self._role_color(bone.role, ink)
+        dx, dy = b.x - a.x, b.y - a.y
+        length = math.hypot(dx, dy)
+        nx, ny = (-dy / length, dx / length) if length > 0.5 else (1.0, 0.0)
+        if nx * self.LIGHT[0] + ny * self.LIGHT[1] < 0.0:  # normal faces the light
+            nx, ny = -nx, -ny
+        rmax = max(ra, rb)
+        mx, my = (a.x + b.x) / 2.0, (a.y + b.y) / 2.0
+        grad = QLinearGradient(QPointF(mx + nx * rmax, my + ny * rmax),
+                               QPointF(mx - nx * rmax, my - ny * rmax))
+        grad.setColorAt(0.0, color.lighter(130))
+        grad.setColorAt(0.35, color)
+        grad.setColorAt(1.0, color.darker(160))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawPolygon(QPolygonF([QPointF(a.x + nx * ra, a.y + ny * ra),
+                                 QPointF(b.x + nx * rb, b.y + ny * rb),
+                                 QPointF(b.x - nx * rb, b.y - ny * rb),
+                                 QPointF(a.x - nx * ra, a.y - ny * ra)]))
+        p.drawEllipse(start, ra, ra)
+        p.drawEllipse(end, rb, rb)
 
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        self._dragging = False
-
-    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        if self._drag_enabled:
-            self._dragging = False
-            self.auto_requested.emit()
+    def _draw_ball(self, p: "QPainter", cam: Camera3D, ball: Ball, ink: "QColor") -> None:
+        c = cam.project(ball.center)
+        r = ball.radius * cam.scale * cam.zoom * c.scale
+        color = self._role_color(ball.role, ink)
+        lx, ly = self.LIGHT
+        grad = QRadialGradient(QPointF(c.x + 0.4 * r * lx, c.y + 0.4 * r * ly), r * 1.5)
+        grad.setColorAt(0.0, color.lighter(135))
+        grad.setColorAt(1.0, color.darker(140))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(QPointF(c.x, c.y), r, r)
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        h = self.height()
-        unit, thigh, shank, foot, torso, cx, hip_y = self._layout()
-        hip = (cx, hip_y)
+        cam = self._sync_camera()
         ink = self.palette().windowText().color()
+        bones, balls = self._parts()
 
-        # ground / seat
-        p.setPen(self._pen(ink.name(), 1.2, dashed=True))
-        if self.sitting:
-            p.drawLine(QPointF(cx - 0.4 * unit, hip_y + 8), QPointF(cx + thigh, hip_y + 8))
+        # floor grid and the shadow of the figure
+        p.setPen(self._pen(QColor(128, 128, 128, 70), 1.0))
+        for a, b in floor_lines(self.sitting):
+            pa, pb = cam.project(a), cam.project(b)
+            p.drawLine(QPointF(pa.x, pa.y), QPointF(pb.x, pb.y))
+        for bone in shadow_bones(bones, self.sitting):
+            self._draw_bone(p, cam, bone, ink)
 
-        # torso, head, arm
-        p.setPen(self._pen(ink.name(), 3.2))
-        shoulder = (cx, hip_y - torso)
-        p.drawLine(QPointF(*hip), QPointF(*shoulder))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawEllipse(QPointF(cx, shoulder[1] - 0.24 * unit), 0.2 * unit, 0.2 * unit)
-        p.drawLine(QPointF(*shoulder), QPointF(cx + 0.12 * unit, shoulder[1] + 0.42 * unit))
-        p.drawLine(QPointF(cx + 0.12 * unit, shoulder[1] + 0.42 * unit),
-                   QPointF(cx + 0.38 * unit, shoulder[1] + 0.55 * unit))
+        # the figure, far parts first so near parts cover them
+        items = [(cam.project(b.center).depth, 0, b) for b in balls]
+        items += [((cam.project(b.a).depth + cam.project(b.b).depth) / 2.0, 1, b) for b in bones]
+        items.sort(key=lambda item: item[0], reverse=True)
+        for _depth, is_bone, part in items:
+            if is_bone:
+                self._draw_bone(p, cam, part, ink)
+            else:
+                self._draw_ball(p, cam, part, ink)
 
-        # legs: far leg (right) first, near leg (left) on top
-        legs = (("right", self.enc_right, self.COLOR_RIGHT, -3.0),
-                ("left", self.enc_left, self.COLOR_LEFT, self.NEAR_LEG_DX))
-        for side, knee, color, dx in legs:
-            ankle = self.cam_ankle if side == self.cam_side else 0.0
-            pts = leg_points((hip[0] + dx, hip[1]), thigh, shank, foot, knee, ankle, self.sitting)
-            self._draw_leg(p, pts, self._pen(color, 5.0))
+        self._draw_labels(p)
+        p.end()
 
-        if self.cam_side in ("left", "right") and math.isfinite(self.cam_knee):
-            pts = leg_points(hip, thigh, shank, foot, self.cam_knee, self.cam_ankle, self.sitting)
-            self._draw_leg(p, pts, self._pen(self.COLOR_CAMERA, 2.4, dashed=True))
-
-        # labels
+    def _draw_labels(self, p: "QPainter") -> None:
         f = QFont()
         f.setPointSize(10)
         p.setFont(f)
@@ -266,12 +296,13 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
             p.setPen(QColor(color))
             p.drawText(8, y, text)
             y += 16
+        f.setPointSize(9)
+        p.setFont(f)
+        p.setPen(QColor("#8a93a1"))
+        h = self.height()
+        p.drawText(8, h - 6, "Rotate: drag · Zoom: wheel · Reset: right double-click")
         if self._drag_enabled:
-            f.setPointSize(9)
-            p.setFont(f)
-            p.setPen(QColor("#8a93a1"))
-            p.drawText(8, h - 6, "Drag the leg to move it · double-click: auto motion")
-        p.end()
+            p.drawText(8, h - 20, "Drag the leg to move it · double-click: auto motion")
 
     @staticmethod
     def _fmt(v: float, signed: bool = False) -> str:
