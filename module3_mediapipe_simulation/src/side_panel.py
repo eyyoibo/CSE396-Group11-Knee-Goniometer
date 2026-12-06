@@ -42,14 +42,19 @@ class PanelState:
     ``angle`` is NaN for frames without a valid pose. Min / Max / ROM cover
     the valid angles since the start or the last :meth:`reset_range`; the
     plot and the valid-frame ratio cover the last ``history_s`` seconds.
+
+    When the measured leg changes (``side`` left <-> right), Min / Max are
+    reset and the plot line is broken, so the two knees are never mixed.
+    Frames without a person (``side`` "") do not count as a change.
     """
 
     def __init__(self, history_s: float = 10.0) -> None:
         self.history_s = history_s
-        self.history: Deque[Tuple[float, float]] = deque()  # (time_s, angle_deg)
+        self.history: Deque[Tuple[float, float, str]] = deque()  # (time_s, angle_deg, leg)
         self.angle = self.ankle = float("nan")
         self.last_valid_angle = 0.0
         self.side = ""
+        self.leg = ""  # last measured leg, kept through frames without a person
         self.visibility = self.fps = 0.0
         self.frame_idx = 0
         self.direction = 1  # +1: shank drawn to the right, -1: to the left
@@ -67,7 +72,11 @@ class PanelState:
         self.visibility, self.fps, self.frame_idx = visibility, fps, frame_idx
         if direction:
             self.direction = direction
-        self.history.append((t, angle))
+        if side and side != self.leg:
+            if self.leg:  # the other knee is measured now: start its own range
+                self.reset_range()
+            self.leg = side
+        self.history.append((t, angle, self.leg))
         while self.history[0][0] < t - self.history_s:
             self.history.popleft()
         if math.isfinite(angle):
@@ -85,7 +94,7 @@ class PanelState:
         """Share of frames with a valid angle in the history window."""
         if not self.history:
             return 0.0
-        return sum(math.isfinite(a) for _, a in self.history) / len(self.history)
+        return sum(math.isfinite(a) for _, a, _ in self.history) / len(self.history)
 
 
 def leg_direction(pixels: Dict[str, Point]) -> Optional[int]:
@@ -190,10 +199,13 @@ def _draw_plot(img: np.ndarray, state: PanelState, x0: int, y0: int, x1: int, y1
     t_end = state.history[-1][0]
     segment: list = []
     segments = [segment]
-    for t, a in state.history:  # NaN frames break the line into segments
-        if not math.isfinite(a):
+    previous_leg = state.history[0][2]
+    for t, a, leg in state.history:  # NaN frames and leg changes break the line
+        if not math.isfinite(a) or leg != previous_leg:
             segment = []
             segments.append(segment)
+            previous_leg = leg
+        if not math.isfinite(a):
             continue
         x = x1 - (t_end - t) / state.history_s * (x1 - x0)
         y = y1 - min(max(a, 0.0), MAX_ANGLE) / MAX_ANGLE * (y1 - y0)

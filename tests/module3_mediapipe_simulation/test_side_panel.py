@@ -80,7 +80,7 @@ class TestPanelState:
         s = PanelState(history_s=10.0)
         for i in range(301):  # 0 .. 30 s at 10 Hz
             s.update(i / 10.0, 45.0)
-        times = [t for t, _ in s.history]
+        times = [t for t, *_ in s.history]
         assert times[0] == pytest.approx(20.0)
         assert times[-1] == pytest.approx(30.0)
 
@@ -90,6 +90,30 @@ class TestPanelState:
         for t, a in enumerate([1.0, NAN, 2.0, NAN]):
             s.update(float(t), a)
         assert s.valid_ratio == pytest.approx(0.5)
+
+    def test_leg_change_starts_a_new_range(self):
+        s = PanelState()
+        s.update(0.0, 20.0, side="right")
+        s.update(0.1, 90.0, side="right")
+        s.update(0.2, NAN, side="")  # nobody in the frame: not a leg change
+        s.update(0.3, 60.0, side="right")
+        assert (s.min_angle, s.max_angle) == (20.0, 90.0)
+        s.update(0.4, 50.0, side="left")  # the other knee: range starts again
+        assert (s.min_angle, s.max_angle) == (50.0, 50.0)
+        assert [leg for *_, leg in s.history] == ["right"] * 4 + ["left"]
+
+    def test_plot_line_breaks_at_a_leg_change(self):
+        same, switched = PanelState(), PanelState()
+        for i, a in enumerate([30.0, 30.0, 120.0, 120.0]):
+            same.update(i / 10, a, side="right")
+            switched.update(i / 10, a, side="right" if i < 2 else "left")
+        plot = (slice(522, 653), slice(45, 346))  # plot area of the 360 x 720 panel
+
+        def line_pixels(state):  # the plot line is green, the background dark grey
+            return int((render_panel(state, 720)[plot][..., 1] > 200).sum())
+
+        # The jump from 30 to 120 deg is drawn only when the leg stays the same.
+        assert 0 < line_pixels(switched) < line_pixels(same)
 
     def test_direction_none_keeps_previous(self):
         s = PanelState()
