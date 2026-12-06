@@ -21,7 +21,7 @@ The side panel (leg-shaped angle gauge, 10 s plot, session range) is drawn
 to the right of the video; ``--no-panel`` shows the video only.
 
 The CSV keeps the RAW per-frame angle. The final camera-vs-encoder
-comparison (Module 4) should filter the raw column offline with the
+comparison (Module 2) should filter the raw column offline with the
 zero-phase AngleCalculator.apply_butterworth_filter, not use the causal
 display filter.
 

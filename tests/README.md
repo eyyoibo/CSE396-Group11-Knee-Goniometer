@@ -26,9 +26,10 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
 | `module2_interface_rmse/test_stick_figure.py` | Module 2 | Pure leg geometry of the stick figure (no Qt widget is shown) |
 | `module2_interface_rmse/test_simulated_link.py` | Module 2 | Built-in ESP32 simulator: idle until `S`, valid packets, `Z` zeroing, and the `R` / `F` / `G` / `D` / `C` settings commands |
-| `module3_mediapipe_simulation/test_angle_calculator.py` | Module 3 | 2D vector dot-product angle, degenerate geometry, ankle angle, zero-phase Butterworth filter, interpolation onto encoder timestamps |
+| `module3_mediapipe_simulation/test_angle_calculator.py` | Module 3 | 2D vector dot-product angle, degenerate geometry, ankle angle, own Butterworth coefficients and zero-phase filter against SciPy, NaN runs and short signals, own interpolation onto encoder timestamps against `np.interp`, NaN neighbours, invalid camera input |
 | `module3_mediapipe_simulation/test_pose_pipeline.py` | Module 3 | Normalized-to-pixel conversion, landmark extraction, camera-facing leg selection with hysteresis, visibility screening, causal online filters, `analyze_landmarks()` with fake landmarks |
 | `module3_mediapipe_simulation/test_simulation_renderer.py` | Module 3 | Skeleton overlay, angle arc and HUD drawing on a synthetic frame |
+| `module3_mediapipe_simulation/test_side_panel.py` | Module 3 | Leg gauge geometry and bending side, panel state (Min / Max / ROM, 10 s history, valid ratio), panel drawing, display smoothing (median + low-pass), video + panel window and keys with OpenCV's window functions faked |
 | `shared/test_packet_parser.py` | Shared | 28-byte packet parsing, CRC verification, header search, malformed input rejection |
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
 | `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |

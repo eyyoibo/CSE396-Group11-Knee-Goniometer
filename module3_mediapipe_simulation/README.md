@@ -4,7 +4,9 @@
 
 This module implements the markerless optical motion capture pipeline. Utilizing a monocular RGB camera (720p, 1280x720 @ 30 FPS) positioned in the sagittal plane, it tracks lower-extremity body landmarks using Google MediaPipe Pose (BlazePose). Flexion-extension knee angles are computed through 2D vector kinematics, filtered with a low-pass Butterworth filter to suppress optical jitter, and time-aligned with the 50 Hz hardware encoder telemetry via linear timestamp interpolation.
 
-Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and live HUD on the video stream.
+Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and live HUD on the video stream, and a side panel next to the video with a leg-shaped angle gauge, a 10 s plot and the session range.
+
+**What is a library and what is our code:** MediaPipe only finds the body landmarks in each frame. Everything after that is implemented in this module: pixel conversion, leg selection, the angle formula, the Butterworth filter (coefficients and difference equation), forward-backward filtering, the interpolation onto encoder timestamps and the panel geometry. SciPy and `np.interp` are used only in the tests, as references the own code is checked against.
 
 ---
 
@@ -17,7 +19,7 @@ Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and
    - Knee: `LEFT_KNEE (25)` or `RIGHT_KNEE (26)`
    - Ankle: `LEFT_ANKLE (27)` or `RIGHT_ANKLE (28)`
    - Foot index: `LEFT_FOOT_INDEX (31)` or `RIGHT_FOOT_INDEX (32)` (for the ankle angle)
-4. **Camera-facing leg selection:** with a single side camera the far leg is partly hidden, so the leg with the higher mean hip/knee/ankle visibility is measured (`--side auto`). A 0.1 hysteresis margin prevents flickering between legs. The subject turns around to record the other knee.
+4. **Camera-facing leg selection:** with a single side camera the far leg is partly hidden, so the leg with the higher mean hip/knee/ankle visibility is measured (`--side auto`). A hysteresis prevents flickering between legs: the other leg must be more visible by at least 0.15 for 15 frames in a row before the pipeline switches. `--side left|right` fixes the leg. The subject turns around to record the other knee.
 5. **Pixel conversion:** MediaPipe coordinates are normalized separately on each axis (x / width, y / height). They are converted to pixels **before** the angle is computed; on a 16:9 frame, angles from normalized coordinates are wrong.
 6. **Visibility & Occlusion Screening:** Frames with visibility below $0.6$ on any key joint are flagged as invalid (`valid = 0`, angle `NaN`) and excluded from discrepancy calculations. Degenerate geometry (two landmarks on the same pixel) also returns `NaN`, never $0^\circ$.
 
@@ -41,18 +43,28 @@ From knee, ankle and foot index (toe) points, with the same function:
 $$\theta_{ankle} = \text{compute\_angle}(P_{knee}, P_{ankle}, P_{foot}) - 90^\circ = 90^\circ - \beta$$
 where $\beta$ is the interior angle between shank and foot. Positive = dorsiflexion (toes towards the shin), negative = plantarflexion. MediaPipe's ankle and foot-index points are not exactly on the anatomical foot axis, so a neutral stance usually reads a few degrees off zero: compare changes, or subtract the neutral-stance value. The ankle is valid only when knee, ankle and foot index are all above the visibility threshold.
 
-### 2. Jitter Attenuation (Butterworth Low-Pass Filter)
-Human joint kinematics typically operate below 6 Hz. A 2nd-order digital Butterworth filter is applied:
-- Cutoff frequency ($f_c$): $6.0\text{ Hz}$
-- Sampling rate ($f_s$): $30\text{ Hz}$ (Camera frame rate)
-- **Offline (final comparison):** zero-phase forward-backward filtering (`AngleCalculator.apply_butterworth_filter`, `scipy.signal.filtfilt`). Needs the whole recording.
-- **Live display:** causal `OnlineButterworthFilter` (`scipy.signal.lfilter` with kept state), one sample at a time; adds a small phase delay, so it is used only for the on-screen value. The CSV always keeps the raw angle as well.
+### 2. Jitter Attenuation (Butterworth Low-Pass Filter, own implementation)
+Human joint kinematics typically operate below 6 Hz. A 2nd-order digital Butterworth low-pass filter is applied, written without SciPy (`angle_calculator.py`).
 
-### 3. Temporal Synchronization & Interpolation
+**Coefficients** (`butterworth_lowpass_coefficients`), from the bilinear transform with frequency pre-warping:
+$$K = \tan\left(\frac{\pi f_c}{f_s}\right), \qquad n = \frac{1}{1 + \sqrt{2}K + K^2}$$
+$$b_0 = K^2 n, \quad b_1 = 2b_0, \quad b_2 = b_0, \qquad a_1 = 2(K^2 - 1)n, \quad a_2 = (1 - \sqrt{2}K + K^2)n$$
+
+**Difference equation** (`OnlineButterworthFilter`, transposed direct form II, two state values per filter):
+$$y_k = b_0 x_k + z_1, \qquad z_1 \leftarrow b_1 x_k - a_1 y_k + z_2, \qquad z_2 \leftarrow b_2 x_k - a_2 y_k$$
+The state starts in steady state at the first valid sample ($z_2 = (b_2 - a_2)x_0$, $z_1 = (b_1 - a_1)x_0 + z_2$), so the output does not ramp up from 0. NaN samples pass through as NaN; after 5 NaN frames in a row the state is reset.
+
+- **Offline (final comparison, $f_c = 6$ Hz):** `AngleCalculator.apply_butterworth_filter` runs the filter forwards, then backwards over the reversed output, which cancels the phase delay (zero-phase). Both ends are padded with a point-mirrored copy of the signal (9 samples) so the start-up transient falls on the padding. Each run of valid samples is filtered on its own and NaN frames stay NaN; runs of 6 samples or fewer are left unchanged.
+- **Live display ($f_c = 3$ Hz):** causal, one sample at a time. A 5-frame running median (`OnlineMedianFilter`) first removes single-frame landmark spikes, then the Butterworth filter removes the remaining jitter (about 0.13 s to reach half of a step). This is the same chain Module 2's camera view uses. The CSV always keeps the raw angle as well.
+- The tests check the coefficients against `scipy.signal.butter` ($10^{-12}$) and both filters against `scipy.signal.lfilter` / `filtfilt` ($10^{-9}$).
+
+### 3. Temporal Synchronization & Interpolation (own implementation)
 To compare 30 FPS optical angles with 50 Hz encoder telemetry:
 - Hardware uptime timestamps and PC system timestamps are aligned at session start.
-- `np.interp` linearly interpolates optical angles onto the continuous 50 Hz hardware timestamps.
-- Missing or occluded frames are preserved as `NaN` values to avoid interpolation artifacts.
+- `AngleCalculator.interpolate_to_encoder_timestamps` linearly interpolates the optical angles onto the encoder timestamps. For $t_i \le t \le t_{i+1}$:
+$$\theta(t) = \theta_i + (\theta_{i+1} - \theta_i)\,\frac{t - t_i}{t_{i+1} - t_i}$$
+- The encoder times are visited in sorted order while a second index walks forward through the camera frames, so each list is scanned once.
+- Encoder times outside the camera recording give `NaN` (no extrapolation). If a neighbouring frame is `NaN` (occluded), the result is `NaN`, so missing frames are never bridged. Camera timestamps must be strictly increasing, otherwise a `ValueError` is raised.
 
 ---
 
@@ -66,7 +78,15 @@ The rendering engine overlays the following graphics onto the real-time video fe
   - Instantaneous Knee Angle (degrees)
   - Landmark Visibility Score ($0.0 - 1.0$)
   - Live Processing FPS
-  - Session Frame Counter
+
+### Side Panel (`side_panel.py`)
+
+Drawn to the right of the video (`--no-panel` hides it). Only OpenCV drawing primitives are used; the geometry is computed in the module.
+* **Leg-shaped gauge:** a schematic leg whose thigh points up and whose shank turns from straight down by the filtered knee angle (0° = straight, 90° = horizontal), with a scale from 0° to 150°. The leg bends to the same side as in the video (sign of the 2D cross product of thigh and shank). Faint lines mark the session Min and Max. Without a valid pose the leg turns grey and "No valid pose" is shown.
+* **Values:** current knee angle, session Min / Max / ROM, ankle angle.
+* **Plot:** the last 10 s of the filtered angle (0–150°); the line breaks at frames without a valid pose.
+* **Status line:** processing FPS, share of valid frames in the last 10 s, landmark visibility, frame counter.
+* **Keys:** `c` resets Min / Max, `q` or `ESC` quits.
 
 ---
 
@@ -94,7 +114,7 @@ python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv trial0
 python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv
 ```
 
-Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 6.0`, `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
+Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
 
@@ -141,22 +161,24 @@ pip install -r requirements.txt
 |---|---|---|
 | `mediapipe` | $\ge 0.10.14, < 0.11$ | Pose Landmarker (BlazePose) via the Tasks API |
 | `opencv-python` | $\ge 4.8.0$ | Video capture and real-time graphics rendering |
-| `numpy` | $\ge 1.24.0$ | Vector trigonometry and array interpolation |
-| `scipy` | $\ge 1.11.0$ | Butterworth filter design and signal processing |
+| `numpy` | $\ge 1.24.0$ | Arrays and vector arithmetic |
+| `scipy` | $\ge 1.11.0$ | Tests only: reference for checking the own filter and interpolation |
 
 ---
 
 ## TODO Checklist
 
 - [x] Implement vector angle calculation in `angle_calculator.py` (NaN on degenerate input)
-- [x] Implement Butterworth filter in `angle_calculator.py`
-- [x] Implement linear interpolation in `angle_calculator.py`
+- [x] Implement Butterworth filter in `angle_calculator.py` (own coefficients, difference equation and forward-backward filtering; NaN-safe)
+- [x] Implement linear interpolation in `angle_calculator.py` (own two-pointer implementation)
+- [x] Side panel with leg-shaped gauge, 10 s plot and session Min / Max / ROM in `side_panel.py`
+- [x] Display smoothing: 5-frame median + 3 Hz Butterworth, as in Module 2's camera view
 - [x] Implement 2D schematic skeleton and HUD overlay in `simulation_renderer.py`
 - [x] Causal online Butterworth filter for live display
 - [x] OpenCV capture (camera or video file, MJPG, 1-frame buffer) in `camera_capture.py`
 - [x] MediaPipe Pose Landmarker wrapper, pixel conversion and camera-facing leg selection in `pose_detector.py`
 - [x] Live pipeline with overlay, FPS and CSV log in `live_pipeline.py`
-- [ ] First run with a real camera and the downloaded model; confirm >= 25 FPS (needs a real camera)
+- [x] First run with a real camera and the downloaded model; confirm >= 25 FPS (about 28 FPS measured with the side panel)
 - [ ] Validate angular accuracy against known reference angle templates (needs a real camera)
 - [x] Ankle angle from knee - ankle - foot index (`AngleCalculator.compute_ankle_angle`)
 - [ ] Validate the ankle angle against a goniometer / inclinometer (needs bench validation)
