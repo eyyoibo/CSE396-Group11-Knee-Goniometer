@@ -43,6 +43,9 @@ export class MockEsp32Source implements DataSource {
 
   private bootTime = 0;
 
+  /** Squat clock. Stays unset until the first Start, so the knee begins straight. */
+  private motionStart: number | null = null;
+
   private sequence = 0;
 
   /** Raw counts stored on the Z command (zero reference). */
@@ -87,6 +90,7 @@ export class MockEsp32Source implements DataSource {
       });
     }
     this.bootTime = Date.now();
+    this.motionStart = null;
     this.sequence = 0;
     this.leftZeroCount = 0;
     this.rightZeroCount = 0;
@@ -146,6 +150,9 @@ export class MockEsp32Source implements DataSource {
       return;
     }
     this.streaming = true;
+    if (this.motionStart === null) {
+      this.motionStart = Date.now();
+    }
     this.timer = setInterval(() => this.tick(), TX_PERIOD_MS);
   }
 
@@ -159,8 +166,9 @@ export class MockEsp32Source implements DataSource {
 
   /** Raw encoder counts for the simulated true knee angle. */
   private readRawCounts(): { left: number; right: number } {
+    const elapsed = this.motionStart === null ? 0 : Date.now() - this.motionStart;
     const angles = simulateKneeAngles(
-      Date.now() - this.bootTime,
+      elapsed,
       this.options.motion,
       this.options.random,
     );

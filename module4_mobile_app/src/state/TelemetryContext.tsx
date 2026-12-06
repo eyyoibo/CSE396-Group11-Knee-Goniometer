@@ -35,6 +35,7 @@ import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
 import { FileSessionStore, SessionStore } from '../storage/SessionStore';
 import { FileSettingsStore, SettingsStore } from '../storage/SettingsStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
+import { clearLiveSeries, recordLiveSample } from '../components/liveSeries';
 import { buildStopSummary, getReps, getTargets, StopSummary } from '../components/targetReps';
 import { SessionClock } from '../telemetry/SessionClock';
 
@@ -148,9 +149,16 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
 
   const refresh = useCallback(() => {
     const now = Date.now();
-    setMetrics(trackerRef.current.snapshot(now, client.getStats()));
+    const snapshot = trackerRef.current.snapshot(now, client.getStats());
+    setMetrics(snapshot);
     setSessionElapsedMs(clockRef.current.elapsedMs(now));
     setRecordedSamples(recorderRef.current.sampleCount);
+    recordLiveSample(
+      snapshot.leftAngle,
+      snapshot.rightAngle,
+      streamingRef.current,
+      client.getState() === 'CONNECTED',
+    );
   }, [client]);
 
   /** Closes the open recording and saves it (no-op if nothing was recorded). */
@@ -252,6 +260,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       clearInterval(timer);
       offState();
       offPacket();
+      clearLiveSeries();
       client.disconnect().catch(() => {});
     };
   }, [client, refresh, refreshMs, setIsStreaming]);

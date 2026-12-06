@@ -2,33 +2,24 @@
  * @file LiveChart.tsx
  * @brief Live angle-versus-time chart for the dashboard.
  *
- * While a measurement is running, the left and right knee angles are drawn
- * for the last 20 seconds. The scale is 0-150 degrees. Negatives are drawn
- * as 0, matching the numbers on screen. The saved CSV is not involved.
+ * Samples are stored from the first streaming packet, including while this
+ * tab is closed, so the line begins at 0° when measurement starts. Until 20
+ * seconds have passed the line fills the chart from that start to now. After
+ * that it keeps the last 20 seconds. The scale is 0-150 degrees. Negatives
+ * are drawn as 0. The saved CSV is not involved.
  */
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 
 import { GAUGE_MAJOR_TICK_DEG, GAUGE_MAX_DEG, GAUGE_MIN_DEG } from '../config/gauge';
-import { displayedFlexion } from './legGeometry';
+import { getLiveSeries, LIVE_WINDOW_MS, subscribeLiveSeries } from './liveSeries';
 import { LEFT_COLOR, RIGHT_COLOR, toPolylinePoints } from './SessionChart';
-
-/** How much of the measurement the live chart keeps on screen. */
-const WINDOW_MS = 20_000;
-/** Ignore a second sample that arrives in the same refresh. */
-const MIN_GAP_MS = 90;
 
 const AXIS_WIDTH = 34;
 const PADDING_TOP = 8;
 const PADDING_BOTTOM = 20;
-
-interface LivePoint {
-  timestampMs: number;
-  left: number;
-  right: number;
-}
 
 export interface LiveChartProps {
   leftAngle: number;
@@ -43,42 +34,10 @@ export interface LiveChartProps {
 }
 
 export const LiveChart: React.FC<LiveChartProps> = ({
-  leftAngle,
-  rightAngle,
-  sampleCount,
-  streaming,
-  connected,
   width,
   height = 168,
 }) => {
-  const [points, setPoints] = useState<LivePoint[]>([]);
-
-  useEffect(() => {
-    if (!connected) {
-      setPoints([]);
-      return;
-    }
-    if (!streaming || sampleCount === 0) {
-      return;
-    }
-    if (!Number.isFinite(leftAngle) && !Number.isFinite(rightAngle)) {
-      return;
-    }
-    const now = Date.now();
-    setPoints((prev) => {
-      if (prev.length > 0 && now - prev[prev.length - 1].timestampMs < MIN_GAP_MS) {
-        return prev;
-      }
-      const last = prev[prev.length - 1];
-      const next: LivePoint = {
-        timestampMs: now,
-        left: Number.isFinite(leftAngle) ? displayedFlexion(leftAngle) : (last?.left ?? 0),
-        right: Number.isFinite(rightAngle) ? displayedFlexion(rightAngle) : (last?.right ?? 0),
-      };
-      const cutoff = now - WINDOW_MS;
-      return [...prev, next].filter((p) => p.timestampMs >= cutoff);
-    });
-  }, [leftAngle, rightAngle, sampleCount, streaming, connected]);
+  const points = React.useSyncExternalStore(subscribeLiveSeries, getLiveSeries, getLiveSeries);
 
   const box = {
     x: AXIS_WIDTH,
@@ -90,13 +49,25 @@ export const LiveChart: React.FC<LiveChartProps> = ({
   for (let v = GAUGE_MIN_DEG; v <= GAUGE_MAX_DEG; v += GAUGE_MAJOR_TICK_DEG) {
     gridValues.push(v);
   }
-  const t0 = points.length > 0 ? points[points.length - 1].timestampMs - WINDOW_MS : 0;
+  const newest = points.length > 0 ? points[points.length - 1].timestampMs : 0;
+  const oldest = points.length > 0 ? points[0].timestampMs : newest;
+  const elapsed = newest - oldest;
+  const filling = elapsed < LIVE_WINDOW_MS;
+  const t0 = filling ? oldest : newest - LIVE_WINDOW_MS;
+  const span = filling ? Math.max(elapsed, 1) : LIVE_WINDOW_MS;
   const yOf = (v: number) => box.y + (1 - (v - GAUGE_MIN_DEG) / (GAUGE_MAX_DEG - GAUGE_MIN_DEG)) * box.height;
   const left = points.map((p) => ({ timestampMs: p.timestampMs, value: p.left }));
   const right = points.map((p) => ({ timestampMs: p.timestampMs, value: p.right }));
 
   return (
-    <View accessible accessibilityLabel="Live knee angle over time">
+    <View
+      accessible
+      accessibilityLabel={
+        points.length === 0
+          ? 'Live knee angle over time'
+          : `Live knee angle over time from ${points[0].left.toFixed(1)}`
+      }
+    >
       <Svg width={width} height={height}>
         {gridValues.map((v) => (
           <React.Fragment key={v}>
@@ -109,7 +80,7 @@ export const LiveChart: React.FC<LiveChartProps> = ({
         {left.length > 0 && (
           <Polyline
             testID="live-chart-left"
-            points={toPolylinePoints(left, t0, WINDOW_MS, box)}
+            points={toPolylinePoints(left, t0, span, box)}
             fill="none"
             stroke={LEFT_COLOR}
             strokeWidth={2}
@@ -118,13 +89,13 @@ export const LiveChart: React.FC<LiveChartProps> = ({
         {right.length > 0 && (
           <Polyline
             testID="live-chart-right"
-            points={toPolylinePoints(right, t0, WINDOW_MS, box)}
+            points={toPolylinePoints(right, t0, span, box)}
             fill="none"
             stroke={RIGHT_COLOR}
             strokeWidth={2}
           />
         )}
-        <SvgText x={box.x} y={height - 4} fill="#757575" fontSize={10}>20 s</SvgText>
+        <SvgText x={box.x} y={height - 4} fill="#757575" fontSize={10}>{filling ? '0 s' : '20 s'}</SvgText>
         <SvgText x={box.x + box.width} y={height - 4} fill="#757575" fontSize={10} textAnchor="end">
           now
         </SvgText>
