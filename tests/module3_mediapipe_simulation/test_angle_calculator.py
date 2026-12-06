@@ -139,3 +139,42 @@ class TestAngleCalculator:
             np.array([0.5, 1.5]),
         )
         assert np.isnan(empty_camera).all()
+
+    def test_interpolation_matches_numpy_on_clean_data(self) -> None:
+        """Own interpolation equals np.interp, also for unsorted encoder times."""
+        rng = np.random.default_rng(3)
+        camera_t = np.cumsum(rng.uniform(0.02, 0.05, 300))  # jittery ~30 FPS
+        camera_angles = rng.uniform(0.0, 120.0, 300)
+        encoder_t = rng.uniform(camera_t[0] - 1.0, camera_t[-1] + 1.0, 2000)  # unsorted
+        encoder_t[:3] = camera_t[[0, 10, -1]]  # exact frame times
+
+        got = self.calculator.interpolate_to_encoder_timestamps(
+            camera_t, camera_angles, encoder_t)
+        expected = np.interp(encoder_t, camera_t, camera_angles, left=np.nan, right=np.nan)
+        np.testing.assert_allclose(got, expected, rtol=0, atol=1e-9, equal_nan=True)
+
+    def test_interpolation_nan_neighbour_gives_nan(self) -> None:
+        """A query next to a frame without a valid pose stays NaN."""
+        got = self.calculator.interpolate_to_encoder_timestamps(
+            np.array([0.0, 1.0, 2.0, 3.0]),
+            np.array([0.0, np.nan, 20.0, 30.0]),
+            np.array([0.5, 1.5, 1.0, 2.0, 2.5]),
+        )
+        np.testing.assert_allclose(got, [np.nan, np.nan, np.nan, 20.0, 25.0], equal_nan=True)
+
+    def test_interpolation_single_camera_sample(self) -> None:
+        """With one camera frame only its exact time has a value."""
+        got = self.calculator.interpolate_to_encoder_timestamps(
+            np.array([1.0]), np.array([5.0]), np.array([0.5, 1.0, 1.5]))
+        np.testing.assert_allclose(got, [np.nan, 5.0, np.nan], equal_nan=True)
+
+    @pytest.mark.parametrize("camera_t, camera_angles", [
+        ([0.0, 2.0, 1.0], [0.0, 1.0, 2.0]),  # not increasing
+        ([0.0, 1.0, 1.0], [0.0, 1.0, 2.0]),  # repeated time
+        ([0.0, 1.0], [0.0, 1.0, 2.0]),  # length mismatch
+    ])
+    def test_interpolation_rejects_bad_camera_input(self, camera_t, camera_angles) -> None:
+        """Invalid camera input raises instead of silently returning wrong angles."""
+        with pytest.raises(ValueError):
+            self.calculator.interpolate_to_encoder_timestamps(
+                np.array(camera_t), np.array(camera_angles), np.array([0.5]))

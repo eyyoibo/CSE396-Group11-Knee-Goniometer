@@ -138,26 +138,56 @@ class AngleCalculator:
         """
         Linearly interpolates optical angles onto continuous hardware encoder timestamps.
 
+        For an encoder time t between two camera frames t_i <= t <= t_i+1::
+
+            theta(t) = theta_i + (theta_i+1 - theta_i) * (t - t_i) / (t_i+1 - t_i)
+
+        Rules:
+            * t outside the camera recording -> NaN (no extrapolation).
+            * t exactly on a camera frame -> that frame's angle.
+            * a neighbouring frame is NaN (no valid pose) -> NaN; this follows
+              from the formula, since any arithmetic with NaN gives NaN.
+
+        The encoder times are visited in sorted order while a second index
+        walks forward through the camera frames, so each list is scanned once.
+
         Args:
-            camera_timestamps: 1D array of optical frame timestamps (seconds).
+            camera_timestamps: 1D array of optical frame timestamps (seconds),
+                strictly increasing.
             camera_angles: 1D array of optical joint angles (degrees).
-            encoder_timestamps: 1D array of hardware encoder timestamps (seconds).
+            encoder_timestamps: 1D array of hardware encoder timestamps
+                (seconds), in any order.
 
         Returns:
             Time-aligned angle array matching encoder timestamps.
-        """
-        if len(camera_timestamps) == 0 or len(camera_angles) == 0:
-            return np.full_like(encoder_timestamps, np.nan, dtype=np.float64)
 
-        # Linear interpolation with NaN filling for extrapolation bounds
-        aligned_angles = np.interp(
-            encoder_timestamps,
-            camera_timestamps,
-            camera_angles,
-            left=np.nan,
-            right=np.nan,
-        )
-        return aligned_angles
+        Raises:
+            ValueError: If the camera arrays differ in length or the camera
+                timestamps are not strictly increasing.
+        """
+        t = np.asarray(camera_timestamps, dtype=np.float64)
+        theta = np.asarray(camera_angles, dtype=np.float64)
+        query = np.asarray(encoder_timestamps, dtype=np.float64)
+        out = np.full(query.shape, np.nan)
+        if len(t) == 0 or len(theta) == 0:
+            return out
+        if len(t) != len(theta):
+            raise ValueError("camera_timestamps and camera_angles differ in length")
+        if not np.all(np.diff(t) > 0):
+            raise ValueError("camera_timestamps must be strictly increasing")
+
+        i = 0  # index of the last camera frame at or before the current query
+        for k in np.argsort(query):
+            q = query[k]
+            if not t[0] <= q <= t[-1]:  # also skips NaN query times
+                continue
+            while i + 1 < len(t) and t[i + 1] <= q:
+                i += 1
+            if t[i] == q:
+                out[k] = theta[i]
+            else:  # t[i] < q < t[i + 1]
+                out[k] = theta[i] + (theta[i + 1] - theta[i]) * (q - t[i]) / (t[i + 1] - t[i])
+        return out
 
 
 class OnlineMedianFilter:
