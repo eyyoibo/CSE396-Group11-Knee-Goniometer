@@ -6,11 +6,16 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#121212",
+    "backgroundColor": "#0E1A1C",
+    "ios": {
+      "infoPlist": {
+        "NSCameraUsageDescription": "The camera measures the knee angle with MediaPipe Pose to compare it with the goniometer."
+      }
+    },
     "android": {
       "package": "com.kneegoniometer.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#121212",
+        "backgroundColor": "#0E1A1C",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +24,8 @@
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.BLUETOOTH_SCAN"
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.CAMERA"
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -36,12 +42,14 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#121212"
+          "backgroundColor": "#0E1A1C"
         }
       ],
       "./plugins/withBluetoothClassicBuildConfig",
       "./plugins/withLegacyLocationPermission",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-font",
+      "expo-asset"
     ]
   }
 }

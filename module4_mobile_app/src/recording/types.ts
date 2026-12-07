@@ -13,6 +13,29 @@ export interface SessionSample {
   rightCount: number;
   leftAngle: number;
   rightAngle: number;
+  /**
+   * Camera columns, as in the desktop logger: the latest camera sample if it
+   * is at most 50 ms old, otherwise empty ('' / NaN / 0).
+   */
+  cameraSide?: 'left' | 'right' | '';
+  cameraAngle?: number;
+  cameraAnkle?: number;
+  visibility?: number;
+  /** 1 when cameraAngle is a valid knee angle. */
+  validFlag?: 0 | 1;
+}
+
+/** Encoder vs camera agreement over a session (Module 2's session statistics). */
+export interface CameraAgreement {
+  n: number;
+  mae: number;
+  rmse: number;
+  bias: number;
+  sd: number;
+  upperLoa: number;
+  lowerLoa: number;
+  peakFlexion: number;
+  peakDiscrepancy: number;
 }
 
 /** Angle statistics for one leg over a session (degrees). */
@@ -42,4 +65,9 @@ export interface SessionSummary {
   lostPackets: number;
   /** true when the recording hit MAX_RECORDING_SAMPLES and stopped adding rows. */
   truncated: boolean;
+  /** Participant code and movement task (issue_10 naming), if entered. */
+  subject?: string | null;
+  task?: string | null;
+  /** Camera agreement, when the camera ran during the session. */
+  camera?: CameraAgreement | null;
 }

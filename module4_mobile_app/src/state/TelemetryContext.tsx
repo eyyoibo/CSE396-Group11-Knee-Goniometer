@@ -27,17 +27,35 @@ import { UI_REFRESH_MS } from '../config/ui';
 import { ConnectionState, DataSource, DataSourceKind } from '../data/DataSource';
 import { MockEsp32Source } from '../data/MockEsp32Source';
 import { TelemetryClient } from '../data/TelemetryClient';
-import { SessionRecorder } from '../recording/SessionRecorder';
-import { SessionSummary } from '../recording/types';
+import { DEFAULT_DEVICE_SETTINGS, DeviceSettings } from '../protocol/deviceCommands';
+import { CameraColumns, SessionRecorder } from '../recording/SessionRecorder';
+import { CameraAgreement, SessionSummary } from '../recording/types';
 import { BluetoothSppSource, isBluetoothSupported } from '../services/BluetoothService';
 import { requestBluetoothPermissions } from '../services/permissions';
 import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
 import { FileSessionStore, SessionStore } from '../storage/SessionStore';
 import { FileSettingsStore, SettingsStore } from '../storage/SettingsStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
-import { clearLiveSeries, recordLiveSample } from '../components/liveSeries';
 import { buildStopSummary, getReps, getTargets, StopSummary } from '../components/targetReps';
 import { SessionClock } from '../telemetry/SessionClock';
+import { SeriesName, SeriesStore } from '../telemetry/SeriesStore';
+
+/**
+ * What the camera pipeline (MotionContext) offers the recording: the CSV
+ * camera columns for a packet and the session agreement statistics.
+ */
+export interface CameraBridge {
+  /** Camera columns for a packet received at `nowMs` (empty when no recent camera sample). */
+  columns(nowMs: number): CameraColumns | null;
+  /** Encoder vs camera agreement of the session, or null without camera data. */
+  agreement(): CameraAgreement | null;
+  /** A new recording starts: restart the session statistics. */
+  resetSession(): void;
+}
+
+const ENCODER_SERIES: SeriesName[] = [
+  'leftAngle', 'rightAngle', 'leftCount', 'rightCount', 'leftVelocity', 'rightVelocity',
+];
 
 /** The Bluetooth device chosen on the Connect screen. */
 export interface SelectedDevice {
@@ -82,6 +100,17 @@ export interface TelemetryContextValue {
   settings: AppSettings;
   /** Changes and persists settings. */
   updateSettings: (patch: Partial<AppSettings>) => void;
+  /** Full-rate time series for the charts (read outside React state). */
+  series: SeriesStore;
+  /** Settings the device runs with: the defaults after connecting, then what was applied. */
+  deviceSettings: DeviceSettings;
+  /** Validates and sends R / F / G / D / C. Throws (nothing sent) on an invalid value. */
+  applyDeviceSettings: (settings: DeviceSettings) => Promise<void>;
+  /** The camera pipeline registers itself here; returns an unregister function. */
+  registerCameraBridge: (bridge: CameraBridge) => () => void;
+  /** Simulator only: hold the knees at an angle (dragging the figure), null = automatic motion. */
+  setManualKnee: (angleDeg: number | null) => void;
+  manualKnee: number | null;
 }
 
 const TelemetryContext = createContext<TelemetryContextValue | null>(null);
@@ -131,6 +160,10 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const autoConnectClientRef = useRef<TelemetryClient | null>(null);
   const [selectedDevice, setSelectedDevice] = useState<SelectedDevice | null>(null);
   const trackerRef = useRef(new LiveMetricsTracker());
+  const [series] = useState(() => new SeriesStore());
+  const cameraBridgeRef = useRef<CameraBridge | null>(null);
+  const [deviceSettings, setDeviceSettings] = useState<DeviceSettings>(DEFAULT_DEVICE_SETTINGS);
+  const [manualKnee, setManualKneeState] = useState<number | null>(null);
   const clockRef = useRef(new SessionClock());
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => client.getState());
   const [metrics, setMetrics] = useState<LiveMetrics>(EMPTY_METRICS);
@@ -153,12 +186,6 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     setMetrics(snapshot);
     setSessionElapsedMs(clockRef.current.elapsedMs(now));
     setRecordedSamples(recorderRef.current.sampleCount);
-    recordLiveSample(
-      snapshot.leftAngle,
-      snapshot.rightAngle,
-      streamingRef.current,
-      client.getState() === 'CONNECTED',
-    );
   }, [client]);
 
   /** Closes the open recording and saves it (no-op if nothing was recorded). */
@@ -168,6 +195,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     const finished = recorderRef.current.finish(
       clockRef.current.elapsedMs(now),
       client.getStats().lostPackets,
+      cameraBridgeRef.current?.agreement() ?? null,
     );
     setIsRecording(false);
     setRecordedSamples(0);
@@ -192,15 +220,19 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
 
     const offState = client.onStateChange((state) => {
       if (state === 'CONNECTING') {
-        // New connection = new session.
+        // New connection = new session; the firmware boots with its config.h defaults.
         tracker.reset();
         clock.reset();
+        series.clear(...ENCODER_SERIES);
+        setDeviceSettings(DEFAULT_DEVICE_SETTINGS);
+        setManualKneeState(null);
         setStopSummary(null);
       }
       if (state === 'RECONNECTING') {
         // Keep the session; remember whether to restart the stream afterwards.
         resumeAfterReconnectRef.current = streamingRef.current;
         clock.pause(Date.now());
+        ENCODER_SERIES.forEach((name) => series.breakLine(name, Date.now()));
         setIsStreaming(false);
       }
       if (state === 'CONNECTED' && resumeAfterReconnectRef.current) {
@@ -239,9 +271,17 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       setConnectionState(state);
     });
     const offPacket = client.onPacket((packet) => {
-      tracker.addPacket(packet, Date.now());
+      const now = Date.now();
+      tracker.addPacket(packet, now);
+      const d = tracker.latestDeltas();
+      series.push('leftAngle', now, packet.leftAngle);
+      series.push('rightAngle', now, packet.rightAngle);
+      series.push('leftCount', now, packet.leftCount);
+      series.push('rightCount', now, packet.rightCount);
+      series.push('leftVelocity', now, d.left);
+      series.push('rightVelocity', now, d.right);
       if (streamingRef.current) {
-        recorderRef.current.add(packet);
+        recorderRef.current.add(packet, cameraBridgeRef.current?.columns(now) ?? null);
       }
     });
     const timer = setInterval(refresh, refreshMs);
@@ -251,7 +291,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     if (autoConnectClientRef.current === client) {
       autoConnectClientRef.current = null;
       client.connect().catch(() => {
-        // A failed attempt leaves the app disconnected; the Connect tab shows it.
+        // A failed attempt leaves the app disconnected; the Device tab shows it.
       });
     }
 
@@ -260,10 +300,9 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       clearInterval(timer);
       offState();
       offPacket();
-      clearLiveSeries();
       client.disconnect().catch(() => {});
     };
-  }, [client, refresh, refreshMs, setIsStreaming]);
+  }, [client, refresh, refreshMs, series, setIsStreaming]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     const next = { ...settingsRef.current, ...patch };
@@ -376,7 +415,10 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
               startedAt: now,
               sourceKind: client.sourceKind,
               deviceName: client.sourceKind === 'bluetooth' ? selectedDevice?.name ?? null : 'Simulation',
+              subject: settingsRef.current.subject || null,
+              task: settingsRef.current.task || null,
             });
+            cameraBridgeRef.current?.resetSession();
             setIsRecording(true);
           }
           clockRef.current.start(now);
@@ -391,6 +433,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
             getTargets(),
           ));
           clockRef.current.pause(now);
+          ENCODER_SERIES.forEach((name) => series.breakLine(name, now));
           setIsStreaming(false);
           break;
         }
@@ -403,8 +446,33 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       }
       refresh();
     },
-    [client, refresh, selectedDevice, setIsStreaming],
+    [client, refresh, selectedDevice, series, setIsStreaming],
   );
+
+  const applyDeviceSettings = useCallback(async (next: DeviceSettings) => {
+    await client.applyDeviceSettings(next);
+    setDeviceSettings({ ...next });
+    if (next.ratio !== deviceSettings.ratio || next.leftDirection !== deviceSettings.leftDirection
+      || next.rightDirection !== deviceSettings.rightDirection || next.clamp !== deviceSettings.clamp) {
+      // The angle scale changed, so the old range no longer applies.
+      trackerRef.current.resetRange();
+    }
+    refresh();
+  }, [client, deviceSettings, refresh]);
+
+  const registerCameraBridge = useCallback((bridge: CameraBridge) => {
+    cameraBridgeRef.current = bridge;
+    return () => {
+      if (cameraBridgeRef.current === bridge) {
+        cameraBridgeRef.current = null;
+      }
+    };
+  }, []);
+
+  const setManualKnee = useCallback((angleDeg: number | null) => {
+    client.setManualKnee(angleDeg);
+    setManualKneeState(client.supportsManualKnee ? angleDeg : null);
+  }, [client]);
 
   const endSession = useCallback(async () => {
     if (streamingRef.current) {
@@ -457,8 +525,20 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       saveError,
       settings,
       updateSettings,
+      series,
+      deviceSettings,
+      applyDeviceSettings,
+      registerCameraBridge,
+      setManualKnee,
+      manualKnee,
     }),
     [
+      series,
+      deviceSettings,
+      applyDeviceSettings,
+      registerCameraBridge,
+      setManualKnee,
+      manualKnee,
       client,
       selectSource,
       selectedDevice,

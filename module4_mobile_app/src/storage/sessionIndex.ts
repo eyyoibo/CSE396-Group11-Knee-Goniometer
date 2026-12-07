@@ -9,11 +9,15 @@
  * the CSV files themselves.
  */
 
-import { summarizeLeg } from '../recording/sessionStats';
-import { LegSummary, SessionSample, SessionSummary } from '../recording/types';
+import { cameraAgreement } from '../comparison/agreement';
+import { recordedPairs, summarizeLeg } from '../recording/sessionStats';
+import { CameraAgreement, LegSummary, SessionSample, SessionSummary } from '../recording/types';
 
-/** session_YYYYMMDD_HHMMSS, optionally with a _2, _3, ... suffix. */
-export const SESSION_ID_PATTERN = /^session_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$/;
+/**
+ * session_YYYYMMDD_HHMMSS, then up to two labels (subject, task: letters,
+ * digits and '-', with at least one letter), optionally a _2, _3, ... suffix.
+ */
+export const SESSION_ID_PATTERN = /^session_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{1,24}){0,2}(?:_\d+)?$/;
 
 /** Device name shown for sessions rebuilt from their CSV file. */
 export const RECOVERED_DEVICE_NAME = 'Recovered';
@@ -63,6 +67,27 @@ function sanitizeLeg(raw: unknown): LegSummary | null {
     : null;
 }
 
+const AGREEMENT_KEYS: (keyof CameraAgreement)[] = [
+  'n', 'mae', 'rmse', 'bias', 'sd', 'upperLoa', 'lowerLoa', 'peakFlexion', 'peakDiscrepancy',
+];
+
+function sanitizeAgreement(raw: unknown): CameraAgreement | null {
+  if (!isRecord(raw) || !isCount(raw.n) || raw.n === 0) {
+    return null;
+  }
+  const out = {} as CameraAgreement;
+  for (const key of AGREEMENT_KEYS) {
+    const value = raw[key];
+    // JSON turns NaN into null; keep it as NaN.
+    out[key] = typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN;
+  }
+  return out;
+}
+
+const sanitizeText = (value: unknown) => (
+  typeof value === 'string' && value.length > 0 ? value.slice(0, 64) : null
+);
+
 /**
  * Builds a valid summary from a stored index entry, or returns null if the
  * entry cannot be trusted (bad id, missing or invalid numbers, unknown source).
@@ -96,6 +121,9 @@ export function sanitizeSummary(raw: unknown): SessionSummary | null {
     right: sanitizeLeg(raw.right),
     lostPackets,
     truncated: raw.truncated === true,
+    subject: sanitizeText(raw.subject),
+    task: sanitizeText(raw.task),
+    camera: sanitizeAgreement(raw.camera),
   };
 }
 
@@ -114,6 +142,9 @@ function countLostPackets(samples: readonly SessionSample[]): number {
 /**
  * Recomputes a summary from a session's samples, for sessions whose index
  * entry was lost. The source is unknown, so it is labelled as recovered.
+ * Camera agreement is recomputed from the recorded camera columns (these
+ * rows are not latency-compensated, so it can differ slightly from the
+ * statistics saved at the end of the recording).
  */
 export function summaryFromSamples(id: string, samples: readonly SessionSample[]): SessionSummary {
   const first = samples.length > 0 ? samples[0].timestampMs : Number.NaN;
@@ -131,5 +162,11 @@ export function summaryFromSamples(id: string, samples: readonly SessionSample[]
     right: summarizeLeg(samples.map((s) => s.rightAngle)),
     lostPackets: countLostPackets(samples),
     truncated: false,
+    subject: null,
+    task: null,
+    camera: (() => {
+      const pairs = recordedPairs(samples);
+      return cameraAgreement(pairs.encoder, pairs.camera);
+    })(),
   };
 }

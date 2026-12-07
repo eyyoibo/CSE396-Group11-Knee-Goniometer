@@ -11,6 +11,7 @@ import { act, render } from '@testing-library/react-native';
 import React from 'react';
 
 import { MockEsp32Options, MockEsp32Source } from '../data/MockEsp32Source';
+import { MotionContextValue, MotionProvider, useMotion } from '../state/MotionContext';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../state/TelemetryContext';
 import { AppSettings } from '../settings/settings';
 import { MemorySessionStore } from '../storage/SessionStore';
@@ -63,4 +64,35 @@ export async function actAsync(fn: () => Promise<void> | void) {
   await act(async () => {
     await fn();
   });
+}
+
+/**
+ * Like renderWithTelemetry, with the MotionProvider (camera, comparison and
+ * pose feed) around the screen. The simulated camera's noise is zero.
+ */
+export async function renderWithMotion(
+  ui: React.ReactElement,
+  options: MockEsp32Options = {},
+  initialSettings: Partial<AppSettings> = {},
+) {
+  const ref: { current: MotionContextValue | null } = { current: null };
+  const Probe = () => {
+    ref.current = useMotion();
+    return null;
+  };
+  const rendered = await renderWithTelemetry(
+    <MotionProvider random={() => 0.5}>
+      {ui}
+      <Probe />
+    </MotionProvider>,
+    options,
+    initialSettings,
+  );
+  const motion = () => {
+    if (ref.current === null) {
+      throw new Error('Motion context is not ready.');
+    }
+    return ref.current;
+  };
+  return { ...rendered, motion };
 }

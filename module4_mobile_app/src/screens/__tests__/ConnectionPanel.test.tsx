@@ -1,6 +1,6 @@
 /**
- * @file ConnectionScreen.test.tsx
- * @brief Connect screen: source selection, permissions, device list, connecting.
+ * @file ConnectionPanel.test.tsx
+ * @brief Device tab connection panel: source selection, permissions, device list, connecting.
  *
  * The Bluetooth service and permission helpers are mocked; the provider gets
  * a FakeBluetoothSource for 'bluetooth' and a quiet mock ESP32 for 'mock'.
@@ -17,7 +17,7 @@ import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../../st
 import { MemorySessionStore } from '../../storage/SessionStore';
 import { MemorySettingsStore } from '../../storage/SettingsStore';
 import { FakeBluetoothSource } from '../../testing/FakeBluetoothSource';
-import { ConnectionScreen } from '../ConnectionScreen';
+import { ConnectionPanel } from '../device/ConnectionPanel';
 
 jest.mock('react-native-bluetooth-classic', () => ({ __esModule: true, default: {} }));
 jest.mock('../../services/BluetoothService', () => ({
@@ -29,7 +29,10 @@ jest.mock('../../services/BluetoothService', () => ({
   discoverDevices: jest.fn(),
   cancelDiscovery: jest.fn(),
 }));
-jest.mock('../../services/permissions', () => ({ requestBluetoothPermissions: jest.fn() }));
+jest.mock('../../services/permissions', () => ({
+  ...jest.requireActual('../../services/permissions'),
+  requestBluetoothPermissions: jest.fn(),
+}));
 
 const bt = bluetooth as jest.Mocked<typeof bluetooth>;
 const permissions = requestBluetoothPermissions as jest.Mock;
@@ -68,17 +71,17 @@ async function setup() {
       sessionStore={new MemorySessionStore()}
       settingsStore={new MemorySettingsStore()}
     >
-      <ConnectionScreen />
+      <ConnectionPanel />
       <Probe />
     </TelemetryProvider>,
   );
   return { ctx: () => ref.current! };
 }
 
-/** Walks up from a label to its pressable button and reads the disabled state. */
+/** Walks up from a label to its pressable (button or segment) and reads the disabled state. */
 function isDisabled(label: string): boolean {
   let node = screen.getByText(label).parent;
-  while (node && node.props.accessibilityRole !== 'button') {
+  while (node && !['button', 'tab'].includes(node.props.accessibilityRole)) {
     node = node.parent;
   }
   return Boolean(node?.props.accessibilityState?.disabled);
@@ -101,15 +104,15 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-describe('ConnectionScreen', () => {
+describe('ConnectionPanel', () => {
   it('starts in simulation mode and connects to the mock ESP32', async () => {
     const { ctx } = await setup();
     expect(screen.getByText('Disconnected')).toBeTruthy();
     expect(permissions).not.toHaveBeenCalled();
 
-    await press(screen.getByText('Connect (simulation)'));
+    await press(screen.getByText('Connect to the simulator'));
     expect(ctx().connectionState).toBe('CONNECTED');
-    expect(screen.getByText('Connected to simulation')).toBeTruthy();
+    expect(screen.getByText('Connected to the simulator')).toBeTruthy();
   });
 
   it('disables Bluetooth in Expo Go and explains why', async () => {
@@ -129,7 +132,8 @@ describe('ConnectionScreen', () => {
     expect(screen.getByText('Goniometer')).toBeTruthy();
     expect(screen.getByText('Headphones')).toBeTruthy();
     // Nothing selected yet, so the main button cannot connect.
-    expect(screen.getByText('Connect (no device)')).toBeTruthy();
+    expect(screen.getByText('Connect to no device')).toBeTruthy();
+    expect(isDisabled('Connect to no device')).toBe(true);
   });
 
   it('tapping a device selects it and connects', async () => {
@@ -160,7 +164,7 @@ describe('ConnectionScreen', () => {
     await press(screen.getByText('Bluetooth'));
 
     expect(screen.getByText(/permission was denied/)).toBeTruthy();
-    expect(screen.getByText('Open Settings')).toBeTruthy();
+    expect(screen.getByText('Open settings')).toBeTruthy();
     expect(bt.listBondedDevices).not.toHaveBeenCalled();
   });
 
@@ -171,7 +175,7 @@ describe('ConnectionScreen', () => {
     expect(screen.getByText('Bluetooth is turned off.')).toBeTruthy();
     expect(screen.queryByText('ESP32_GONIOMETER')).toBeNull();
 
-    await press(screen.getByText('Turn On'));
+    await press(screen.getByText('Turn on'));
     expect(bt.requestBluetoothEnabled).toHaveBeenCalled();
     expect(screen.getByText('ESP32_GONIOMETER')).toBeTruthy();
   });
@@ -197,7 +201,7 @@ describe('ConnectionScreen', () => {
 
   it('switching source disconnects and starts a new session', async () => {
     const { ctx } = await setup();
-    await press(screen.getByText('Connect (simulation)'));
+    await press(screen.getByText('Connect to the simulator'));
     await act(async () => {
       await ctx().sendCommand('S');
       await jest.advanceTimersByTimeAsync(2000);

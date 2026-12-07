@@ -3,12 +3,13 @@
  * @brief Layer between the data source and the screens.
  *
  * Runs the raw bytes from the source through PacketStreamParser and emits
- * decoded packets. Encodes Z/S/P commands into bytes and writes them to
- * the source. Works the same whether the source is the mock or real Bluetooth.
+ * decoded packets. Encodes Z/S/P commands and the R/F/G/D/C settings lines
+ * into bytes and writes them to the source. Works the same whether the source is the mock or real Bluetooth.
  */
 
 import { Command } from '../config/protocol';
 import { encodeCommand } from '../protocol/command';
+import { buildAll, DeviceSettings } from '../protocol/deviceCommands';
 import { TelemetryData } from '../protocol/packet';
 import { PacketStreamParser, StreamStats } from '../protocol/PacketStreamParser';
 import { Emitter, Unsubscribe } from '../utils/Emitter';
@@ -63,6 +64,31 @@ export class TelemetryClient {
 
   async sendCommand(command: Command): Promise<void> {
     await this.source.write(encodeCommand(command));
+  }
+
+  /** Writes ASCII text (a settings line command with its terminator). */
+  async sendText(text: string): Promise<void> {
+    await this.source.write(Uint8Array.from(text, (ch) => ch.charCodeAt(0) & 0x7f));
+  }
+
+  /**
+   * Sends all five settings commands, the rate last. Values are validated
+   * first (DeviceCommandError), so nothing is written for an invalid set.
+   */
+  async applyDeviceSettings(settings: DeviceSettings): Promise<void> {
+    const lines = buildAll(settings);
+    for (const line of lines) {
+      await this.sendText(line); // one line at a time, in order
+    }
+  }
+
+  /** Simulator only: hold the knees at an angle, or null for the automatic motion. */
+  setManualKnee(angleDeg: number | null): void {
+    this.source.setManualKnee?.(angleDeg);
+  }
+
+  get supportsManualKnee(): boolean {
+    return typeof this.source.setManualKnee === 'function';
   }
 
   onPacket(listener: (packet: TelemetryData) => void): Unsubscribe {

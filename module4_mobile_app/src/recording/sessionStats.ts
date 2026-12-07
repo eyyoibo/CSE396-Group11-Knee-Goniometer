@@ -74,3 +74,23 @@ export function minMaxDecimate(
   }
   return out;
 }
+
+/**
+ * Encoder and camera angle pairs from the recorded rows that carry a valid
+ * camera sample; the encoder value is the camera's measured leg.
+ */
+export function recordedPairs(samples: readonly SessionSample[]): { encoder: number[]; camera: number[] } {
+  const encoder: number[] = [];
+  const camera: number[] = [];
+  samples.forEach((s) => {
+    if (s.validFlag !== 1 || s.cameraAngle === undefined || !Number.isFinite(s.cameraAngle)) {
+      return;
+    }
+    const enc = s.cameraSide === 'right' ? s.rightAngle : s.cameraSide === 'left' ? s.leftAngle : Number.NaN;
+    if (Number.isFinite(enc)) {
+      encoder.push(enc);
+      camera.push(s.cameraAngle);
+    }
+  });
+  return { encoder, camera };
+}

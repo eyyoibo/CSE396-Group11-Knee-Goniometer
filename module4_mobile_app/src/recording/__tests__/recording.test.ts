@@ -29,19 +29,37 @@ const packet = (i: number, left: number, right: number): TelemetryData => ({
 });
 
 describe('session CSV', () => {
-  it('uses the same first six columns as the desktop logger', () => {
+  it('uses the same columns as the desktop logger, camera columns included', () => {
     expect(CSV_COLUMNS).toEqual([
       'timestamp_ms', 'seq', 'left_count', 'right_count', 'left_angle', 'right_angle',
+      'camera_side', 'camera_angle', 'camera_ankle', 'visibility', 'valid_flag',
     ]);
   });
 
   it('writes a header and one row per sample with 3-decimal angles', () => {
     const csv = samplesToCsv([sample(0, 0, 0), { ...sample(1), leftAngle: 45.123456, rightAngle: -0.018 }]);
     expect(csv).toBe(
-      'timestamp_ms,seq,left_count,right_count,left_angle,right_angle\n'
-      + '0,0,0,0,0.000,0.000\n'
-      + '20,1,56,28,45.123,-0.018\n',
+      'timestamp_ms,seq,left_count,right_count,left_angle,right_angle,camera_side,camera_angle,camera_ankle,visibility,valid_flag\n'
+      + '0,0,0,0,0.000,0.000,,,,,0\n'
+      + '20,1,56,28,45.123,-0.018,,,,,0\n',
     );
+  });
+
+  it('writes and reads the camera columns', () => {
+    const withCamera: SessionSample = {
+      ...sample(2, 30, 31),
+      cameraSide: 'left', cameraAngle: 32.4567, cameraAnkle: -4.5, visibility: 0.876, validFlag: 1,
+    };
+    const csv = samplesToCsv([withCamera]);
+    expect(csv.split('\n')[1]).toBe('40,2,1667,1722,30.000,31.000,left,32.457,-4.500,0.876,1');
+    expect(csvToSamples(csv)).toEqual([{ ...withCamera, cameraAngle: 32.457 }]);
+  });
+
+  it('still reads encoder-only files from older app versions', () => {
+    const old = 'timestamp_ms,seq,left_count,right_count,left_angle,right_angle\n0,0,0,0,1.500,2.500\n';
+    expect(csvToSamples(old)).toEqual([
+      { timestampMs: 0, seq: 0, leftCount: 0, rightCount: 0, leftAngle: 1.5, rightAngle: 2.5 },
+    ]);
   });
 
   it('round-trips through the parser (Windows line endings too)', () => {

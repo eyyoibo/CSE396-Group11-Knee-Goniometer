@@ -20,6 +20,11 @@ export class Emitter<T> {
     this.listeners.forEach((listener) => listener(value));
   }
 
+  /** Number of listeners. */
+  get size(): number {
+    return this.listeners.size;
+  }
+
   clear(): void {
     this.listeners.clear();
   }

@@ -1,114 +1,113 @@
 # Mobile UI Screen Specifications
 
-This document outlines the user interface screens, layout requirements, data flows, and state interactions for the companion mobile application.
+This document describes the screens of the companion mobile application: what each screen is for, what it shows and how it behaves.
 
-The app has five bottom tabs in this order: **Connect**, **Dashboard**, **Control**, **History**, **Settings**. It opens on Connect. Each section below lists the specified elements and then, under *Implementation*, how the current app behaves.
+The app has five bottom tabs in this order: **Live**, **Motion**, **Device**, **History**, **Settings**. It opens on Live. A status strip at the top of every tab shows the source, the connection state, the packet rate against the target, the loss percentage and the session timer.
 
-All screens share one state container (`src/state/TelemetryContext.tsx`). It owns the data source, the connection state, live metrics, the session clock, recording and settings, so switching tabs never interrupts a stream or a recording.
+Two state containers are shared by all screens, so switching tabs never interrupts a stream, the camera or a recording:
 
----
+- `src/state/TelemetryContext.tsx`: the data source, the connection, live metrics, link health, chart series, the session clock, recording and settings.
+- `src/state/MotionContext.tsx`: the camera source (phone camera or simulated), the camera pipeline (`src/state/motionPipeline.ts`), the encoder-camera comparison and the pose feed of the 2D and 3D figures.
 
-## 1. Connection Screen
-
-### Objective
-Enables scanning, discovery, and pairing with the ESP32 hardware (`ESP32_GONIOMETER`) over Bluetooth Classic SPP.
-
-### Key UI Elements
-- **Scan Button:** Initiates / terminates Bluetooth discovery.
-- **Discovered Device List:** Displays device names, MAC addresses, and RSSI signal indicators.
-- **Connection Status Banner:** Top status indicator (Red: Disconnected, Yellow: Connecting, Green: Connected).
-- **Permissions Warning:** Prompts for Bluetooth scanning and location runtime permissions if not granted.
-
-### Implementation
-- **Data source selector:** *Simulation* (built-in mock ESP32, the default) or *Bluetooth*. Bluetooth is disabled in Expo Go, where the native module is not available.
-- **Status banner:** red / yellow / green as specified. Yellow also covers "Connection lost. Reconnecting..." during automatic reconnect.
-- **Permissions:** Android 12+ asks for `BLUETOOTH_CONNECT` and `BLUETOOTH_SCAN`; older versions ask for location. If permission was refused, the warning offers "Open Settings".
-- **Bluetooth off:** a warning with a "Turn On" button that opens the system enable dialog.
-- **Device list:** shows the paired devices when the screen opens; "Scan" replaces them with the devices found nearby, with RSSI. `ESP32_GONIOMETER` is tagged "Goniometer" and always sorted to the top, then devices by signal strength; paired devices are tagged "Paired". Tapping a device selects it and connects.
+Hidden tabs stay mounted but are hidden from screen readers.
 
 ---
 
-## 2. Live Dashboard Screen
+## 1. Live
 
 ### Objective
-Displays high-visibility real-time angular flexion telemetry for rapid field assessment.
+The measurement screen: both knee angles at a glance, with the commands needed to run a session.
 
-### Key UI Elements
-- **Semicircular Dynamic Gauge (0°–150°):** Color-coded ranges:
-  - $0^\circ - 30^\circ$: Red / Warning (Hyperextension / Terminal Extension)
-  - $30^\circ - 120^\circ$: Green (Normal Functional Range of Motion)
-  - $120^\circ - 150^\circ$: Blue (Deep Flexion)
-- **Numerical Angle Readout:** Large digital display showing instantaneous angle to 1 decimal place (e.g. `87.4°`).
-- **Telemetry Health Indicators:** Live sample rate display (~50 Hz) and dropped packet counter.
-- **ROM Min / Max Trackers:** Displays minimum and maximum flexion angles recorded during the active session.
-
-### Implementation
-- **Two gauges side by side**, one per encoder (Left, Right). Values outside 0–150° are clamped on the dial but shown unclamped in the read-out.
-- **Read-out:** one decimal in degrees (`87.4°`) or three decimals in radians (`1.525 rad`), following the Settings unit. The dial scale always stays in degrees.
-- **Health:** "Data Rate: N Hz (Target: 50 Hz)" over a 1-second window, and the lost packet count from sequence-number gaps.
-- **Range table:** Min, Max and ROM for each leg, with a "Reset Range" button.
-- **Status line:** tells the user what to do next when the stream is paused, reconnecting or disconnected.
-- The screen refreshes every 100 ms; packets are processed at the full 50 Hz in the background.
+### Elements
+- **Notices:** "Not connected." with a Connect button (opens the Device tab), "Connection lost. Reconnecting." and "Stream paused. Press Start to measure."
+- **Angle read-outs:** left and right knee, one decimal in degrees (`87.4°`) or three decimals in radians, following Settings. The transmitted value is shown as it is, so a negative value means hyperextension or a direction setting that needs flipping on the Device tab.
+- **Figure:** the 2D figure driven by the encoders (or by the camera body when the camera is on). Drag a shank to bend that knee in the simulator; double tap or "Release" hands it back to the encoder.
+- **Charts:** a 10-second live chart with four views: *Angles* (both encoders and the camera trace, dashed), *Camera Δ* (camera minus encoder), *Counts* (raw encoder counts) and *dN* (count change per packet).
+- **Range of motion:** min, max and ROM per leg, with "Reset".
+- **Target angle:** a target from 10° to 150° in 10° steps per leg. Each time the knee passes the target and comes back, the repetition count goes up and the phone vibrates. "Reset count" clears it.
+- **Recording:** subject and task labels (used in the file name) and the sample count.
+- **Command dock:** "Hold to zero" (`Z`, 1-second press-and-hold with a fill animation; released early, nothing is sent), Start / Pause (`S` / `P`), and "Save" (sends `P` if streaming and saves the session to History). Commands are disabled while not connected.
 
 ---
 
-## 3. Remote Control Screen
+## 2. Motion
 
 ### Objective
-Dispatches single-byte calibration and session recording commands to the ESP32 firmware.
+Measure the knee with the phone camera, compare it with the encoders and show the movement as a 2D or 3D figure, as the Module 2 desktop app does.
 
-### Key UI Elements
-- **Zero Calibration Button (`'Z'`):** Orange button. Requires a 1-second press-and-hold to prevent accidental triggers. Transmits `'Z'` to set current posture as $0.0^\circ$.
-- **Start Recording Button (`'S'`):** Green button. Transmits `'S'` to initiate high-speed telemetry streaming and starts the session timer.
-- **Pause Recording Button (`'P'`):** Red button. Transmits `'P'` to halt transmission.
-- **Session Stopwatch:** Displays elapsed active capture time (`HH:MM:SS`).
-
-### Implementation
-- **Device card:** the active source and device, with Connect / Disconnect. In Bluetooth mode a device must first be chosen on the Connect tab.
-- **`Z`:** press-and-hold with a fill animation; released early, nothing is sent. Screen readers get a "long press" action instead.
-- **`S`:** the first `S` starts a new recording; `S` after `P` continues the same session.
-- **`P`:** pauses the stream and the stopwatch. Paused time is not counted.
-- **Recording indicator:** "● REC" with the number of recorded samples.
-- **End & Save Session:** sends `P` if streaming, saves the recording to History and resets the stopwatch and range. If the connection drops for good, the recording is saved automatically.
-- Command buttons are disabled while not connected.
+### Elements
+- **Camera source:** *Off*, *Phone camera* or *Simulated*.
+  - *Phone camera* opens the camera inside a web view running MediaPipe Pose (Tasks Vision 1.3.0). The image shows all 33 landmarks and the skeleton; the measured leg is highlighted with its knee angle.
+  - *Simulated* reads the encoder angle with a 2° bias, 1.5° noise and a 40 ms delay and builds a synthetic side-view body, so the whole screen can be shown without a person.
+- **Camera states:** "Asking for the camera", permission refused (with "Open settings"), an error with "Try again", and "No person in view. Step back so hips, knees and ankles are visible."
+- **HUD footer:** frame rate, measured leg and its visibility, pose estimation time.
+- **Simulation:** a 2D / 3D switch.
+  - The whole body follows the camera landmarks; only the knee angles are measured.
+  - With "Knees from the encoders" on and the encoders streaming, the knee bend comes from the goniometer.
+  - *2D:* a side-view stick figure with a protractor at the measured knee.
+  - *3D:* a rigged low-poly character in a three.js web view, legs tinted left and right. Drag to turn, double tap to reset the view.
+  - Without the camera, the figures are built from the encoder angles alone.
+- **Encoder and camera:** shown when the encoders stream.
+  - Encoder angle of the measured leg, camera angle, difference and ankle angle. The difference is the camera minus the encoder at the same instant, latency compensated.
+  - *Last 5 seconds:* MAE, RMSE, bias and the share of valid pairs, coloured green under 3°, amber 3–6°, red over 6°.
+  - *Session:* number of pairs, bias, 95% limits of agreement, RMSE, peak flexion and the difference at the peak. "Reset" starts the statistics over.
+- **Camera options:**
+  - Measured leg: Auto (the leg facing the camera), Left, Right.
+  - Smoothing: off, light, medium, strong (median filter plus a 2nd-order Butterworth low-pass for the display).
+  - Latency compensation in ms (camera samples are paired with the encoder this much earlier).
+  - Metrics on: raw angle (true accuracy) or smoothed angle.
+  - Phone camera: back or front, lite model (faster) or full model.
+  - Knees from the encoders: on or off.
 
 ---
 
-## 4. Session History Screen
+## 3. Device
 
 ### Objective
-Stores and visualizes historical recording sessions cached locally on device storage.
+Choose the data source, connect to the ESP32, change the encoder settings at run time and watch the link.
 
-### Key UI Elements
-- **Session List:** Chronological card list showing date, task type, duration, and peak Range of Motion (ROM).
-- **Session Detail View:**
-  - Angular trajectory vs. time line chart.
-  - Summary metrics: Mean angle, Peak angle, ROM ($\theta_{max} - \theta_{min}$).
-- **Export Action:** Exports session data in CSV format via the native OS share sheet.
-
-### Implementation
-- **List:** newest first; each card shows date and time, duration, source and peak ROM. The detail view adds the sample count. *Task type is not recorded yet*: the protocol has no field for it and no task selection exists in the app.
-- **Chart:** angle vs. time for both legs. Long sessions are reduced to at most 300 points per leg with min-max decimation, so peaks and valleys stay visible.
-- **Metrics:** Min, Max, Mean and ROM per leg, lost packets, and a warning if the recording hit the 1-hour cap.
-- **Export CSV:** shares `session_YYYYMMDD_HHMMSS.csv` through the Android share sheet. Columns: `timestamp_ms, seq, left_count, right_count, left_angle, right_angle` (same as the first six columns of the Module 2 export).
-- **Delete Session:** removes the session after a confirmation.
+### Elements
+- **Connection:**
+  - Source: *Simulator* (built-in mock ESP32, the default) or *Bluetooth*. Bluetooth is disabled in Expo Go, where the native module is not available.
+  - Permissions: Android 12+ asks for `BLUETOOTH_CONNECT` and `BLUETOOTH_SCAN`; older versions ask for location. If permission was refused, the notice offers "Open settings".
+  - Bluetooth off: a notice with "Turn on".
+  - Devices: the paired devices when the screen opens; "Scan" replaces them with the devices found nearby, with RSSI. `ESP32_GONIOMETER` is tagged "Goniometer" and sorted to the top, then devices by signal strength; paired devices are tagged "Paired".
+  - The connect button names what it does ("Connect to the simulator", "Connect to ESP32_GONIOMETER", "Disconnect"). Automatic reconnect makes 5 attempts, 2 s apart, and resumes the stream.
+- **Device settings:** stream rate (1–200 Hz), glitch filter (0–10000 ns), brace ratio (0.1–10), counting direction per leg and "Clamp angle to 0–180°".
+  - "Apply to device" sends the `R` / `F` / `G` / `D` / `C` line commands (the same as Module 2) and reports what was applied.
+  - Values are checked before anything is sent; a comma is accepted as the decimal separator.
+  - Nothing is stored on the ESP32: a power cycle returns to the firmware defaults. Changing the glitch filter restarts the counters, so the angle can jump; zero again afterwards.
+  - "Defaults" fills in the firmware defaults.
+- **Link health:** packet rate, received and lost packets, CRC errors, bytes skipped while resynchronizing, device restarts (timestamp going backwards), the ESP32 time step between packets and the age of the last packet.
 
 ---
 
-## 5. Settings Screen
+## 4. History
 
 ### Objective
-Configures app preferences, units, connection timeouts, and storage management.
+Browse, analyse and export the sessions stored on the phone.
 
-### Key UI Elements
-- **Auto-Connect Toggle:** Automatically connects to the last paired device on launch.
-- **Unit Selector:** Toggle between Degrees (°) and Radians (rad).
-- **Storage Management:** Clear cached session logs and display local disk footprint.
+### Elements
+- **List:** newest first. Each row shows the date and time, duration, source, subject and task, and the camera RMSE when the camera was on.
+- **Empty state:** "No saved sessions", with a hint to record one on the Live tab.
+- **Detail:**
+  - Angle vs. time for both legs and the camera (dashed). Long sessions are reduced to at most 300 points per line with min-max decimation, so peaks and valleys stay visible.
+  - Range table: min, max, mean and ROM per leg, lost packets, and a warning if the recording hit the 1-hour cap.
+  - *Encoder and camera:* MAE, RMSE, bias, 95% limits and peak values of the recorded pairs, with a Bland-Altman plot (difference against mean).
+  - "Export CSV" shares the file through the share sheet. The columns are the same as the Module 2 desktop export (see the README).
+  - "Delete session" removes it after a confirmation.
 
-### Implementation
-- **Connection:** the auto-connect switch and the last used device, with "Forget Device" (which also turns auto-connect off). The last data source and device are restored on every launch; auto-connect additionally connects to that device.
-- **Display:** Degrees / Radians for numeric read-outs (Dashboard, History). Gauge scales, charts and CSV files always use degrees.
-- **Storage:** number of saved sessions and their size, with "Delete All Sessions" behind a confirmation. Deleting removes the whole sessions folder, so no session file stays on the phone.
-- **About:** app version, device name, link type, packet format, encoder resolution, project, university and advisor.
-- **Connection timeouts** are not user settings. Reconnect uses fixed values (5 attempts, 2 s apart) in `src/config/bluetooth.ts`.
+---
+
+## 5. Settings
+
+### Objective
+App preferences, storage and information about the system.
+
+### Elements
+- **Connection:** "Connect on launch" and the last used device with its address. "Forget device" clears it and turns auto-connect off. The last data source and device are restored on every launch; auto-connect also connects to that device.
+- **Display:** angle unit, Degrees (°) or Radians, for numeric read-outs. Charts and CSV files always use degrees.
+- **Storage:** number of saved sessions and their size, with "Delete all sessions" behind a confirmation. Deleting removes the whole sessions folder.
+- **About:** app version, device name, link type, packet format (28 bytes, CRC-16), encoder resolution (5000 PPR × 4, 0.018°/count), pose model, project, university and advisor.
+- Reconnect timing is not a user setting: 5 attempts, 2 s apart, in `src/config/bluetooth.ts`.
 - Settings are stored as `settings.json` in the app's document folder. A missing or corrupt file falls back to the defaults.

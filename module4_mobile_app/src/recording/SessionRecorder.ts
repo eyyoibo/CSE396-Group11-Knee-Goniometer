@@ -12,13 +12,18 @@ import { DataSourceKind } from '../data/DataSource';
 import { TelemetryData } from '../protocol/packet';
 import { sessionId } from './csv';
 import { summarizeLeg } from './sessionStats';
-import { SessionSample, SessionSummary } from './types';
+import { CameraAgreement, SessionSample, SessionSummary } from './types';
 
 export interface RecordingInfo {
   startedAt: number;
   sourceKind: DataSourceKind;
   deviceName: string | null;
+  subject?: string | null;
+  task?: string | null;
 }
+
+/** The camera columns of one CSV row (see SessionSample). */
+export type CameraColumns = Pick<SessionSample, 'cameraSide' | 'cameraAngle' | 'cameraAnkle' | 'visibility' | 'validFlag'>;
 
 export interface FinishedRecording {
   summary: SessionSummary;
@@ -48,7 +53,7 @@ export class SessionRecorder {
     this.truncated = false;
   }
 
-  add(packet: TelemetryData): void {
+  add(packet: TelemetryData, camera?: CameraColumns | null): void {
     if (this.info === null) {
       return;
     }
@@ -63,11 +68,12 @@ export class SessionRecorder {
       rightCount: packet.rightCount,
       leftAngle: packet.leftAngle,
       rightAngle: packet.rightAngle,
+      ...(camera ?? {}),
     });
   }
 
   /** Ends the session. Returns null (and saves nothing) if no samples were recorded. */
-  finish(durationMs: number, lostPackets: number): FinishedRecording | null {
+  finish(durationMs: number, lostPackets: number, camera: CameraAgreement | null = null): FinishedRecording | null {
     const { info, samples, truncated } = this;
     this.info = null;
     this.samples = [];
@@ -75,7 +81,7 @@ export class SessionRecorder {
     if (info === null || samples.length === 0) {
       return null;
     }
-    const id = sessionId(info.startedAt);
+    const id = sessionId(info.startedAt, info.subject, info.task);
     return {
       samples,
       summary: {
@@ -90,6 +96,9 @@ export class SessionRecorder {
         right: summarizeLeg(samples.map((s) => s.rightAngle)),
         lostPackets,
         truncated,
+        subject: info.subject ?? null,
+        task: info.task ?? null,
+        camera: camera !== null && camera.n > 0 ? camera : null,
       },
     };
   }

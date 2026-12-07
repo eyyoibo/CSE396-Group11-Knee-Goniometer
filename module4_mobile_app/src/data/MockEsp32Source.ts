@@ -7,16 +7,23 @@
  *  - On 'S' it sends real 28-byte packets (with CRC) at 50 Hz.
  *  - On 'P' it stops sending.
  *  - On 'Z' it zeroes the encoder counts at the current position.
+ *  - Line commands R / F / G / D / C change the stream rate, brace ratio,
+ *    counting direction and clamping exactly like the firmware does
+ *    (the glitch filter is accepted but has no effect: there is no pulse train).
  * Packets are split into arbitrary chunks, as over Bluetooth.
  * Packet loss and corruption can be simulated (for tests and demos).
  */
 
-import { Command, DEG_PER_COUNT, TX_PERIOD_MS } from '../config/protocol';
+import { Command, DEG_PER_COUNT } from '../config/protocol';
 import { isCommand } from '../protocol/command';
+import { DEFAULT_DEVICE_SETTINGS, DeviceSettings, parseLine } from '../protocol/deviceCommands';
 import { encodePacket } from '../protocol/packet';
 import { Emitter } from '../utils/Emitter';
 import { ConnectionState, DataSource } from './DataSource';
 import { DEFAULT_MOTION, MotionProfile, simulateKneeAngles } from './motion';
+
+/** Line buffer size of the firmware (CONFIG_LINE_MAX): at most 31 characters per settings line. */
+const CONFIG_LINE_MAX = 32;
 
 export interface MockEsp32Options {
   motion?: MotionProfile;
@@ -52,6 +59,17 @@ export class MockEsp32Source implements DataSource {
   private leftZeroCount = 0;
 
   private rightZeroCount = 0;
+
+  /** Live firmware settings, reset to the config.h defaults on every connect. */
+  private settings: DeviceSettings = { ...DEFAULT_DEVICE_SETTINGS };
+
+  /** Bytes of a line command received so far. */
+  private lineBuffer = '';
+
+  private lineOverflow = false;
+
+  /** Knee angle held by dragging the figure (simulator only); null = squat motion. */
+  private manualKnee: number | null = null;
 
   private readonly options: Required<MockEsp32Options>;
 
@@ -94,6 +112,9 @@ export class MockEsp32Source implements DataSource {
     this.sequence = 0;
     this.leftZeroCount = 0;
     this.rightZeroCount = 0;
+    this.settings = { ...DEFAULT_DEVICE_SETTINGS };
+    this.lineBuffer = '';
+    this.lineOverflow = false;
     this.setState('CONNECTED');
     if (this.options.autoStart) {
       this.startStreaming();
@@ -109,13 +130,83 @@ export class MockEsp32Source implements DataSource {
     if (this.state !== 'CONNECTED') {
       throw new Error('Device is not connected.');
     }
-    // Like the firmware, treat each byte as a separate command; \r, \n etc. are ignored.
-    bytes.forEach((byte) => {
-      const ch = String.fromCharCode(byte);
-      if (isCommand(ch)) {
-        this.handleCommand(ch);
+    bytes.forEach((byte) => this.feedByte(byte));
+  }
+
+  /**
+   * Byte demultiplexer of the firmware (feed_command_byte in main.c):
+   * Z / S / P act at once; other printable bytes collect into a line that
+   * CR or LF hands to the settings parser. Over-long lines are dropped.
+   */
+  private feedByte(byte: number): void {
+    if (byte === 0x0a || byte === 0x0d) {
+      if (!this.lineOverflow && this.lineBuffer.length > 0) {
+        this.handleLine(this.lineBuffer);
       }
-    });
+      this.lineBuffer = '';
+      this.lineOverflow = false;
+      return;
+    }
+    const ch = String.fromCharCode(byte);
+    if (isCommand(ch)) {
+      this.handleCommand(ch);
+      return;
+    }
+    if (byte < 0x20 || byte > 0x7e) {
+      return;
+    }
+    if (this.lineBuffer.length + 1 >= CONFIG_LINE_MAX) {
+      this.lineOverflow = true;
+      return;
+    }
+    this.lineBuffer += ch;
+  }
+
+  /** Applies one R / F / G / D / C line; invalid lines are ignored like the firmware does. */
+  private handleLine(line: string): void {
+    const parsed = parseLine(line);
+    if (parsed === null) {
+      return;
+    }
+    switch (parsed.letter) {
+      case 'R':
+        this.settings = { ...this.settings, rateHz: parsed.value };
+        if (this.streaming) {
+          this.restartTimer();
+        }
+        break;
+      case 'F':
+        this.settings = { ...this.settings, filterNs: parsed.value };
+        break;
+      case 'G':
+        this.settings = { ...this.settings, ratio: parsed.value };
+        break;
+      case 'D':
+        this.settings = { ...this.settings, leftDirection: parsed.value[0], rightDirection: parsed.value[1] };
+        break;
+      case 'C':
+        this.settings = { ...this.settings, clamp: parsed.value };
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Settings the simulated firmware runs with now. */
+  getDeviceSettings(): DeviceSettings {
+    return { ...this.settings };
+  }
+
+  /**
+   * Holds both simulated knees at `angleDeg` (0-150, dragging the 2D figure),
+   * or returns to the squat motion with null.
+   */
+  setManualKnee(angleDeg: number | null): void {
+    this.manualKnee = angleDeg === null || !Number.isFinite(angleDeg) ? null : Math.max(0, Math.min(150, angleDeg));
+  }
+
+  getManualKnee(): number | null {
+    return this.manualKnee;
   }
 
   onData(listener: (chunk: Uint8Array) => void) {
@@ -153,7 +244,14 @@ export class MockEsp32Source implements DataSource {
     if (this.motionStart === null) {
       this.motionStart = Date.now();
     }
-    this.timer = setInterval(() => this.tick(), TX_PERIOD_MS);
+    this.restartTimer();
+  }
+
+  private restartTimer(): void {
+    if (this.timer !== null) {
+      clearInterval(this.timer);
+    }
+    this.timer = setInterval(() => this.tick(), 1000 / this.settings.rateHz);
   }
 
   private stopStreaming(): void {
@@ -164,8 +262,16 @@ export class MockEsp32Source implements DataSource {
     }
   }
 
-  /** Raw encoder counts for the simulated true knee angle. */
+  /**
+   * Raw encoder counts for the simulated true knee angle. The simulated brace
+   * is a 1:1 hinge, so the shaft turns by the knee angle; the firmware's
+   * ratio (G) and direction (D) settings are applied to these counts later.
+   */
   private readRawCounts(): { left: number; right: number } {
+    if (this.manualKnee !== null) {
+      const raw = Math.round(this.manualKnee / DEG_PER_COUNT);
+      return { left: raw, right: raw };
+    }
     const elapsed = this.motionStart === null ? 0 : Date.now() - this.motionStart;
     const angles = simulateKneeAngles(
       elapsed,
@@ -178,11 +284,17 @@ export class MockEsp32Source implements DataSource {
     };
   }
 
+  /** Transmitted angle for a count, as the firmware computes it. */
+  private countToAngle(count: number): number {
+    const angle = count * DEG_PER_COUNT * this.settings.ratio;
+    return this.settings.clamp ? Math.max(0, Math.min(180, angle)) : angle;
+  }
+
   private tick(): void {
     const { random, packetLossRate, corruptionRate } = this.options;
     const raw = this.readRawCounts();
-    const leftCount = raw.left - this.leftZeroCount;
-    const rightCount = raw.right - this.rightZeroCount;
+    const leftCount = this.settings.leftDirection * (raw.left - this.leftZeroCount);
+    const rightCount = this.settings.rightDirection * (raw.right - this.rightZeroCount);
 
     const sequenceNumber = this.sequence;
     this.sequence += 1;
@@ -197,8 +309,8 @@ export class MockEsp32Source implements DataSource {
       timestampMs: Date.now() - this.bootTime,
       leftCount,
       rightCount,
-      leftAngle: leftCount * DEG_PER_COUNT,
-      rightAngle: rightCount * DEG_PER_COUNT,
+      leftAngle: this.countToAngle(leftCount),
+      rightAngle: this.countToAngle(rightCount),
     });
 
     if (random() < corruptionRate) {
