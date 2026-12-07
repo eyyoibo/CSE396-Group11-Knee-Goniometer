@@ -9,7 +9,7 @@ import { LayoutChangeEvent, Text, View } from 'react-native';
 import Svg, { Circle, Line, Text as SvgText } from 'react-native-svg';
 
 import { blandAltman } from '../../comparison/agreement';
-import { palette, type } from '../../theme';
+import { palette, type, svgFont } from '../../theme';
 import { niceStep } from './TraceChart';
 
 const PAD = { left: 38, right: 54, top: 10, bottom: 22 };
@@ -74,7 +74,7 @@ export const BlandAltmanPlot: React.FC<{
           {ticks.map((v) => (
             <React.Fragment key={v}>
               <Line x1={PAD.left} x2={PAD.left + plotW} y1={y(v)} y2={y(v)} stroke={palette.line} strokeWidth={v === 0 ? 1 : 0.5} />
-              <SvgText x={PAD.left - 6} y={y(v) + 4} fill={palette.faint} fontSize={10} textAnchor="end">{`${v}`}</SvgText>
+              <SvgText fontFamily={svgFont} x={PAD.left - 6} y={y(v) + 4} fill={palette.faint} fontSize={10} textAnchor="end">{`${v}`}</SvgText>
             </React.Fragment>
           ))}
           {data.pts.map((p, i) => (
@@ -84,10 +84,10 @@ export const BlandAltmanPlot: React.FC<{
             <React.Fragment key={l.label}>
               <Line x1={PAD.left} x2={PAD.left + plotW} y1={y(l.v)} y2={y(l.v)} stroke={palette.text} strokeWidth={1.2}
                 strokeDasharray={l.dash} />
-              <SvgText x={PAD.left + plotW + 4} y={y(l.v) + 4} fill={palette.muted} fontSize={9}>{l.label.split(' ').pop()}</SvgText>
+              <SvgText fontFamily={svgFont} x={PAD.left + plotW + 4} y={y(l.v) + 4} fill={palette.muted} fontSize={9}>{l.label.split(' ').pop()}</SvgText>
             </React.Fragment>
           ))}
-          <SvgText x={PAD.left + plotW / 2} y={height - 4} fill={palette.faint} fontSize={10} textAnchor="middle">
+          <SvgText fontFamily={svgFont} x={PAD.left + plotW / 2} y={height - 4} fill={palette.faint} fontSize={10} textAnchor="middle">
             Mean of encoder and camera (°)
           </SvgText>
         </Svg>

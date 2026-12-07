@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 
-import { palette, space, type } from '../../theme';
+import { palette, space, type, svgFont } from '../../theme';
 import { SeriesName, SeriesStore } from '../../telemetry/SeriesStore';
 
 export interface Trace {
@@ -145,13 +145,13 @@ export const TraceChart: React.FC<TraceChartProps> = ({
               <React.Fragment key={v}>
                 <Line x1={PAD.left} x2={width - PAD.right} y1={y(v)} y2={y(v)} stroke={palette.line}
                   strokeWidth={v === 0 && zeroLine ? 1.2 : StyleSheet.hairlineWidth} />
-                <SvgText x={PAD.left - 6} y={y(v) + 4} fill={palette.faint} fontSize={10} textAnchor="end">
+                <SvgText fontFamily={svgFont} x={PAD.left - 6} y={y(v) + 4} fill={palette.faint} fontSize={10} textAnchor="end">
                   {`${v}`}
                 </SvgText>
               </React.Fragment>
             ))}
             {[0, 0.5, 1].map((f) => (
-              <SvgText key={f} x={PAD.left + f * plotW} y={height - 4} fill={palette.faint} fontSize={10}
+              <SvgText fontFamily={svgFont} key={f} x={PAD.left + f * plotW} y={height - 4} fill={palette.faint} fontSize={10}
                 textAnchor={f === 0 ? 'start' : f === 1 ? 'end' : 'middle'}>
                 {f === 1 ? 'now' : `−${((1 - f) * windowMs / 1000).toFixed(0)} s`}
               </SvgText>

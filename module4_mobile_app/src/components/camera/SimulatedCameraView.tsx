@@ -9,9 +9,9 @@ import { LayoutChangeEvent, View } from 'react-native';
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { edgeSide, LEG, POSE_CONNECTIONS } from '../../pose/landmarks';
-import { flexionTowards, protractor } from '../../sim/figure2d';
+import { flexionTowards, kneeTagAt, protractor } from '../../sim/figure2d';
 import { PoseUpdate, useMotion } from '../../state/MotionContext';
-import { palette } from '../../theme';
+import { palette, svgFont } from '../../theme';
 
 const COLORS = { left: palette.left, right: palette.right, center: palette.text };
 
@@ -45,6 +45,8 @@ export const SimulatedCameraView: React.FC<{ height: number }> = ({ height }) =>
   const sign = Math.sign((pts[leg.knee].x - pts[leg.hip].x) * (pts[leg.ankle].y - pts[leg.knee].y)
     - (pts[leg.knee].y - pts[leg.hip].y) * (pts[leg.ankle].x - pts[leg.knee].x)) || 1;
   const p = protractor(pts[leg.hip], pts[leg.knee], angle, 30, sign);
+  const TAG = { w: 48, h: 24 };
+  const tag = kneeTagAt(pts[leg.hip], pts[leg.knee], sign, 12, TAG, { width, height, top: 0, bottom: height });
   return (
     <View style={{ height }} onLayout={onLayout} accessibilityLabel="Simulated camera picture">
       <Svg width={width} height={height}>
@@ -63,7 +65,9 @@ export const SimulatedCameraView: React.FC<{ height: number }> = ({ height }) =>
         {p.ticks.map(([a, b], i) => (
           <Line key={`t${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={palette.camera} strokeWidth={1.2} />
         ))}
-        <SvgText x={p.labelAt.x} y={p.labelAt.y + 5} fill={palette.camera} fontSize={15} fontWeight="600" textAnchor="middle">
+        <Rect x={tag.x - TAG.w / 2} y={tag.y - TAG.h / 2} width={TAG.w} height={TAG.h} rx={5}
+          fill={palette.base} fillOpacity={0.85} stroke={palette.camera} strokeWidth={1.5} />
+        <SvgText fontFamily={svgFont} x={tag.x} y={tag.y + 5} fill={palette.camera} fontSize={15} fontWeight="700" textAnchor="middle">
           {`${Math.round(angle)}°`}
         </SvgText>
       </Svg>

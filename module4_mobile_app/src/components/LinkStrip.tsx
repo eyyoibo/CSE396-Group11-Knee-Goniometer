@@ -1,19 +1,19 @@
 /**
  * @file LinkStrip.tsx
- * @brief Always-visible stream state: source, connection, packet rate,
- *        loss and the recording timer. Tapping it opens the Device tab.
+ * @brief App header of the original app: the title and a solid connection
+ *        badge, plus the packet rate and the recording timer while they
+ *        matter. Tapping it opens the Connect tab.
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useTelemetry } from '../state/TelemetryContext';
-import { palette, space, type } from '../theme';
+import { palette, space } from '../theme';
 import { formatDuration } from '../utils/format';
-import { Dot } from './ui/primitives';
 
 const STATE_TEXT = {
-  DISCONNECTED: 'Not connected',
+  DISCONNECTED: 'Disconnected',
   SCANNING: 'Scanning',
   CONNECTING: 'Connecting',
   CONNECTED: 'Connected',
@@ -25,73 +25,75 @@ export const LinkStrip: React.FC<{ onPress: () => void }> = ({ onPress }) => {
     connectionState, sourceKind, selectedDevice, metrics, isStreaming, isRecording, sessionElapsedMs, deviceSettings,
   } = useTelemetry();
   const connected = connectionState === 'CONNECTED';
-  const dotColor = connected
-    ? (isStreaming ? palette.ok : palette.action)
-    : connectionState === 'DISCONNECTED' ? palette.bad : palette.warn;
+  const badge = connected ? palette.bannerOk : connectionState === 'DISCONNECTED' ? palette.bannerBad : palette.bannerWait;
   const name = sourceKind === 'mock' ? 'Simulator' : selectedDevice?.name ?? 'Bluetooth';
   const loss = metrics.link.lossPercent;
-  const lossColor = loss < 1 ? palette.muted : loss < 5 ? palette.warn : palette.bad;
   const state = connected ? (isStreaming ? 'Streaming' : 'Paused') : STATE_TEXT[connectionState];
 
   return (
-    <Pressable onPress={onPress} style={styles.strip} accessibilityRole="button"
-      accessibilityLabel={`${name}, ${state}. Open the device tab.`} testID="link-strip">
-      <View style={styles.left}>
-        <Dot color={dotColor} />
-        <Text style={[type.heading, styles.name]} numberOfLines={1}>{name}</Text>
-        <Text style={type.label} numberOfLines={1}>{state}</Text>
+    <Pressable onPress={onPress} style={styles.header} accessibilityRole="button"
+      accessibilityLabel={`${name}, ${state}. Open the connect tab.`} testID="link-strip">
+      <View style={styles.titleBlock}>
+        <Text style={styles.title} numberOfLines={1}>Knee Goniometer</Text>
+        <Text style={styles.meta} numberOfLines={1}>
+          {connected && isStreaming
+            ? `${name} · ${metrics.link.rateHz.toFixed(0)}/${deviceSettings.rateHz} Hz · ${loss.toFixed(1)}% lost`
+            : name}
+        </Text>
       </View>
       <View style={styles.right}>
-        {connected && isStreaming && (
-          <>
-            <Text style={type.label}>{`${metrics.link.rateHz.toFixed(0)}/${deviceSettings.rateHz} Hz`}</Text>
-            <Text style={[type.label, { color: lossColor }]}>{`${loss.toFixed(1)}% lost`}</Text>
-          </>
-        )}
-        {isRecording && (
-          <View style={styles.rec}>
-            <Dot color={palette.bad} size={7} />
-            <Text style={[type.label, styles.recText]}>{formatDuration(sessionElapsedMs)}</Text>
-          </View>
-        )}
+        {isRecording && <Text style={styles.rec}>{`● ${formatDuration(sessionElapsedMs)}`}</Text>}
+        <View style={[styles.badge, { backgroundColor: badge }]}>
+          <Text style={styles.badgeText}>{state}</Text>
+        </View>
       </View>
     </Pressable>
   );
 };
 
 const styles = StyleSheet.create({
-  strip: {
+  header: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
     paddingHorizontal: space.l,
-    paddingVertical: space.s,
-    minHeight: 44,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: palette.line,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: palette.surfaceHigh,
     gap: space.m,
   },
-  left: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.s,
+  titleBlock: {
     flexShrink: 1,
   },
-  name: {
-    flexShrink: 1,
+  title: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: palette.text,
+  },
+  meta: {
+    fontSize: 12,
+    color: palette.faint,
+    fontVariant: ['tabular-nums'],
   },
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.m,
+    gap: space.s,
   },
   rec: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  recText: {
-    color: palette.text,
+    color: palette.bad,
+    fontSize: 13,
+    fontWeight: 'bold',
     fontVariant: ['tabular-nums'],
+  },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });

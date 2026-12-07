@@ -16,7 +16,7 @@ import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 import { CHART_MAX_POINTS } from '../config/recording';
 import { ChartPoint, minMaxDecimate } from '../recording/sessionStats';
 import { SessionSample } from '../recording/types';
-import { fonts, palette, space, type } from '../theme';
+import { palette, svgFont, space, type } from '../theme';
 import { formatDuration } from '../utils/format';
 
 export const CHART_MIN_DEG = 0;
@@ -85,7 +85,7 @@ export const SessionChart: React.FC<SessionChartProps> = ({ samples, height = 20
   const t0 = samples.length > 0 ? samples[0].timestampMs : 0;
   const durationMs = samples.length > 1 ? samples[samples.length - 1].timestampMs - t0 : 0;
   const yOf = (v: number) => box.y + (1 - (v - CHART_MIN_DEG) / (CHART_MAX_DEG - CHART_MIN_DEG)) * box.height;
-  const axisText = { fill: palette.faint, fontSize: 10, fontFamily: fonts.regular };
+  const axisText = { fill: palette.faint, fontSize: 10, fontFamily: svgFont };
 
   return (
     <View accessible accessibilityLabel="Knee angle over time chart" onLayout={onLayout}>

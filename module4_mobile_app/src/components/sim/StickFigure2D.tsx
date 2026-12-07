@@ -14,16 +14,22 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { GestureResponderEvent, LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, G, Line, Path, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { edgeSide, LEG, POSE_CONNECTIONS, Side } from '../../pose/landmarks';
 import {
-  applyFit, bendSign, blendFit, Fit, fitBody, flexionTowards, imagePoints, protractor, shankAt, Vec,
+  applyFit, bendSign, blendFit, Box, Fit, fitBody, flexionTowards, GROUND, imagePoints, kneeTagAt, protractor, separateTags,
+  shankAt, Vec,
 } from '../../sim/figure2d';
 import { PoseUpdate, useMotion } from '../../state/MotionContext';
-import { palette, space, type } from '../../theme';
+import { palette, space, type, svgFont } from '../../theme';
 
 const FRAME_MS = 50;
+
+/** Knee angle tag size (px) and the space kept for the caption. */
+const TAG = { w: 46, h: 22 };
+const CAPTION_H = 38;
+const ARC_R = 26;
 
 interface StickFigure2DProps {
   height: number;
@@ -45,6 +51,7 @@ interface LegDraw {
 const SIDE_COLOR: Record<Side | 'center', string> = { left: palette.left, right: palette.right, center: palette.muted };
 
 interface Drawing {
+  tags: Record<Side, Vec>;
   pts: Vec[];
   visible: boolean[];
   legs: Record<Side, LegDraw>;
@@ -77,9 +84,16 @@ function layoutPose(update: PoseUpdate, width: number, height: number, prevFit: 
     legs[side] = { side, hip, knee, ankle, toe: { x: ankle.x + footVec.x, y: ankle.y + footVec.y }, angle, sign };
   });
   const midShoulder = { x: (pts[11].x + pts[12].x) / 2, y: (pts[11].y + pts[12].y) / 2 };
+  const box: Box = { width, height, top: CAPTION_H, bottom: height * GROUND - 2 };
+  const tagOf = (side: Side) => {
+    const l = legs[side];
+    return kneeTagAt(l.hip, l.knee, l.sign, 14, TAG, box);
+  };
+  const [left, right] = separateTags(tagOf('left'), tagOf('right'), TAG, box);
   return {
     fit,
     drawing: {
+      tags: { left, right },
       pts,
       visible: frame.image.map((p) => p.visibility >= 0.3),
       legs,
@@ -164,8 +178,7 @@ export const StickFigure2D: React.FC<StickFigure2DProps> = ({ height, onDragKnee
       accessibilityLabel={drawing === null ? '2D figure' : `2D figure, left knee ${drawing.legs.left.angle.toFixed(0)} degrees, right knee ${drawing.legs.right.angle.toFixed(0)} degrees`}>
       {drawing !== null && width > 0 && (
         <Svg width={width} height={height}>
-          {/* ground line with 10 cm ticks */}
-          <Line x1={16} x2={width - 16} y1={height * 0.88} y2={height * 0.88} stroke={palette.line} strokeWidth={1} />
+          <Line x1={16} x2={width - 16} y1={height * GROUND} y2={height * GROUND} stroke={palette.line} strokeWidth={1} />
           {POSE_CONNECTIONS.map(([a, b]) => {
             // Shanks and feet are drawn per leg below (encoder or camera).
             if (legIndices.has(a) && legIndices.has(b)) {
@@ -192,7 +205,8 @@ export const StickFigure2D: React.FC<StickFigure2DProps> = ({ height, onDragKnee
             const l = drawing.legs[side];
             const color = SIDE_COLOR[side];
             const camLeg = drawing.fromCamera && drawing.measuredSide === side;
-            const p = protractor(l.hip, l.knee, l.angle, 26, l.sign);
+            const p = protractor(l.hip, l.knee, l.angle, ARC_R, l.sign);
+            const tag = drawing.tags[side];
             const camAnkle = drawing.pts[LEG[side].ankle];
             return (
               <G key={side}>
@@ -207,13 +221,25 @@ export const StickFigure2D: React.FC<StickFigure2DProps> = ({ height, onDragKnee
                   <Line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={1} />
                 ))}
                 <Circle cx={l.knee.x} cy={l.knee.y} r={5} fill={palette.base} stroke={color} strokeWidth={2} />
-                <SvgText x={p.labelAt.x} y={p.labelAt.y + 4} fill={color} fontSize={13} fontWeight="600" textAnchor="middle">
+                <Line x1={l.knee.x} y1={l.knee.y} x2={tag.x} y2={tag.y} stroke={color} strokeOpacity={0.5} strokeWidth={1} />
+                <Rect x={tag.x - TAG.w / 2} y={tag.y - TAG.h / 2} width={TAG.w} height={TAG.h} rx={4}
+                  fill={palette.base} stroke={color} strokeWidth={1.5} />
+                <SvgText fontFamily={svgFont} x={tag.x} y={tag.y + 5} fill={color} fontSize={14} fontWeight="700" textAnchor="middle">
                   {`${Math.round(l.angle)}°`}
                 </SvgText>
               </G>
             );
           })}
         </Svg>
+      )}
+      {drawing !== null && (
+        <View style={[styles.readout, { top: height * GROUND + 6 }]} pointerEvents="none" testID={testID === undefined ? undefined : `${testID}-readout`}>
+          {(['left', 'right'] as Side[]).map((side) => (
+            <Text key={side} style={[styles.readoutText, { color: SIDE_COLOR[side] }]}>
+              {`${side === 'left' ? 'Left' : 'Right'} knee ${Math.round(drawing.legs[side].angle)}°`}
+            </Text>
+          ))}
+        </View>
       )}
       {drawing !== null && (
         <View style={styles.caption} pointerEvents="none">
@@ -228,6 +254,17 @@ export const StickFigure2D: React.FC<StickFigure2DProps> = ({ height, onDragKnee
 };
 
 const styles = StyleSheet.create({
+  readout: {
+    position: 'absolute',
+    left: space.m,
+    right: space.m,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+  },
+  readoutText: {
+    ...type.value,
+    fontWeight: '700',
+  },
   caption: {
     position: 'absolute',
     left: space.m,

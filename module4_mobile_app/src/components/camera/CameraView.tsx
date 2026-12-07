@@ -94,7 +94,7 @@ const PhoneCamera: React.FC<{ height: number }> = ({ height }) => {
           <Text style={[type.body, styles.message, status.state === 'error' && { color: palette.bad }]}>
             {status.state === 'error' ? status.message : status.message || 'Starting the camera'}
           </Text>
-          {status.state === 'error' && <Button label="Try again" icon="refresh" onPress={sendConfig} />}
+          {status.state === 'error' && <Button label="Try again" onPress={sendConfig} />}
         </View>
       )}
       {status.state === 'ready' && snapshot.noPerson && (
@@ -138,7 +138,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: space.xl,
     gap: space.m,
-    backgroundColor: 'rgba(14,26,28,0.8)',
+    backgroundColor: 'rgba(18,18,18,0.8)',
   },
   message: {
     textAlign: 'center',
@@ -148,7 +148,7 @@ const styles = StyleSheet.create({
     left: space.s,
     right: space.s,
     bottom: space.s,
-    backgroundColor: 'rgba(14,26,28,0.85)',
+    backgroundColor: 'rgba(18,18,18,0.85)',
     borderLeftWidth: 3,
     borderLeftColor: palette.warn,
     padding: space.s,

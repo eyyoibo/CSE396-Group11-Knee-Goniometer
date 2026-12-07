@@ -172,11 +172,11 @@ export const ConnectionPanel: React.FC = () => {
             <Text style={type.label}>Devices</Text>
             {scanning
               ? <Button label="Stop" kind="quiet" onPress={() => cancelDiscovery().catch(() => {})} />
-              : <Button label="Scan" kind="quiet" icon="refresh" onPress={scan} disabled={!permission.canScan || busy} />}
+              : <Button label="Scan" kind="quiet" onPress={scan} disabled={!permission.canScan || busy} />}
           </View>
           {scanning && (
             <View style={styles.scanning}>
-              <ActivityIndicator color={palette.action} />
+              <ActivityIndicator color={palette.accent} />
               <Text style={type.small}>Scanning for nearby devices</Text>
             </View>
           )}
@@ -253,7 +253,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   deviceSelected: {
-    borderColor: palette.action,
+    borderColor: palette.accent,
   },
   deviceInfo: {
     flex: 1,
@@ -263,7 +263,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   tagTarget: {
-    color: palette.action,
+    color: palette.accent,
   },
   error: {
     color: palette.bad,

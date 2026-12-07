@@ -12,13 +12,16 @@ import {
   bendSign,
   blendFit,
   fitBody,
+  GROUND,
+  kneeTagAt,
+  separateTags,
   flexionTowards,
   imagePoints,
   protractor,
   rotate,
   shankAt,
 } from '../figure2d';
-import { basisRotation, Retargeter, rotateAbout, segmentFlexion, toScene } from '../retarget';
+import { basisRotation, limbHinge, Retargeter, rotateAbout, segmentFlexion, toScene } from '../retarget';
 
 /** Bone at `pos` in its parent, whose +y is turned onto `dir` (parent frame). */
 function bone(name: string, parent: Bone | null, pos: [number, number, number], dir?: Vector3): Bone {
@@ -67,6 +70,20 @@ describe('retarget helpers', () => {
     expect(v.y).toBeCloseTo(0, 9);
     expect(v.z).toBeCloseTo(-1, 9);
     expect(segmentFlexion(new Vector3(0, -1, 0), v)).toBeCloseTo(90, 9);
+  });
+
+  it('takes the hinge from the bent limb and the fallback when straight', () => {
+    const down = new Vector3(0, -1, 0);
+    const back = new Vector3(0, -1, -1);
+    // Bent backwards: the normal is +x (left) and agrees with the fallback.
+    const bent = limbHinge(down, back, new Vector3(1, 0, 0));
+    expect(bent.x).toBeCloseTo(1, 6);
+    // A hyperextended knee keeps the same hinge instead of flipping the leg.
+    expect(limbHinge(down, new Vector3(0, -1, 0.5), new Vector3(1, 0, 0)).x).toBeCloseTo(1, 6);
+    // Straight: the fallback, made perpendicular to the limb.
+    const straight = limbHinge(down, down, new Vector3(1, 0.3, 0));
+    expect(straight.x).toBeCloseTo(1, 6);
+    expect(straight.y).toBeCloseTo(0, 6);
   });
 
   it('builds a basis rotation and rejects degenerate input', () => {
@@ -118,6 +135,30 @@ describe('Retargeter', () => {
     expect(r.direction('thigh.L').angleTo(thigh)).toBeLessThan(1e-6);
   });
 
+  it('bends knees and elbows as hinges: no twist between the two segments', () => {
+    const r = new Retargeter(makeRig());
+    r.apply(syntheticPose(90, 40, { timestampMs: 0 }).world ?? [], visible());
+    const xOf = (name: string) => new Vector3(1, 0, 0).applyQuaternion(r.bone(name)?.getWorldQuaternion(new Quaternion()) ?? new Quaternion());
+    (['L', 'R'] as const).forEach((s) => {
+      const t = r.direction(`thigh.${s}`);
+      const sh = r.direction(`shin.${s}`);
+      const n = new Vector3().crossVectors(t, sh).normalize();
+      // Both leg bones turn about the knee axis: their x axes stay on it.
+      expect(Math.abs(xOf(`thigh.${s}`).dot(n))).toBeGreaterThan(0.999);
+      expect(Math.abs(xOf(`shin.${s}`).dot(n))).toBeGreaterThan(0.999);
+    });
+  });
+
+  it('turns the trunk once: the chest follows the shoulders, not twice the pelvis', () => {
+    const r = new Retargeter(makeRig());
+    const w = syntheticPose(100, 100, { timestampMs: 0 }).world ?? [];
+    r.apply(w, visible());
+    const p = (i: number) => toScene(w[i]);
+    const up = p(Landmark.leftShoulder).add(p(Landmark.rightShoulder)).sub(p(Landmark.leftHip)).sub(p(Landmark.rightHip)).normalize();
+    expect(r.direction('chest').angleTo(up)).toBeLessThan(1e-6);
+    expect(r.direction('hips').angleTo(up)).toBeLessThan(1e-6);
+  });
+
   it('takes the knee bend from the encoder when given, keeping the camera body', () => {
     const r = new Retargeter(makeRig());
     const pose = syntheticPose(20, 20, { timestampMs: 0 });
@@ -164,7 +205,7 @@ describe('2D figure geometry', () => {
     const hipX = (pts[LEG.left.hip].x + pts[LEG.right.hip].x) / 2;
     expect(hipX).toBeCloseTo(150, 6);
     const lowest = Math.max(...[LEG.left.heel, LEG.left.foot, LEG.right.heel, LEG.right.foot].map((i) => pts[i].y));
-    expect(lowest).toBeCloseTo(0.88 * 400, 6);
+    expect(lowest).toBeCloseTo(GROUND * 400, 6);
   });
 
   it('blends fits exponentially', () => {
@@ -193,6 +234,26 @@ describe('2D figure geometry', () => {
     // Straight leg, toes pointing right: the knee would bend to the left.
     expect(bendSign(hip, knee, { x: 0, y: 200 }, { x: 0, y: 200 }, { x: 30, y: 200 })).toBe(1);
     expect(bendSign(hip, knee, { x: 0, y: 200 }, { x: 0, y: 200 }, { x: -30, y: 200 })).toBe(-1);
+  });
+
+  it('puts the knee tag in front of the knee and inside the view', () => {
+    const box = { width: 300, height: 260, top: 38, bottom: 206 };
+    const tag = { w: 46, h: 22 };
+    // Thigh straight down, knee bending with sign +1 (shank swings to screen-left): the tag goes right.
+    const t = kneeTagAt({ x: 150, y: 50 }, { x: 150, y: 150 }, 1, 14, tag, box);
+    expect(t.x).toBeCloseTo(150 + 14 + 23, 6);
+    expect(t.y).toBeCloseTo(150, 6);
+    expect(kneeTagAt({ x: 150, y: 50 }, { x: 150, y: 150 }, -1, 14, tag, box).x).toBeCloseTo(150 - 37, 6);
+    // Near the edge it is pulled back in, never under the caption or the read-out.
+    const edge = kneeTagAt({ x: 290, y: 100 }, { x: 290, y: 200 }, 1, 14, tag, box);
+    expect(edge.x).toBe(300 - 23 - 2);
+    expect(edge.y).toBe(206 - 11);
+    expect(kneeTagAt({ x: 10, y: 10 }, { x: 10, y: 10 }, -1, 0, tag, box)).toEqual({ x: 25, y: 49 });
+    // Overlapping tags are stacked; separate ones stay where they are.
+    const [a, b] = separateTags({ x: 100, y: 100 }, { x: 110, y: 105 }, tag, box);
+    expect(b.y - a.y).toBe(26);
+    expect(a.x).toBe(b.x);
+    expect(separateTags({ x: 0, y: 0 }, { x: 100, y: 0 }, tag, box)).toEqual([{ x: 0, y: 0 }, { x: 100, y: 0 }]);
   });
 
   it('builds the protractor arc with a tick every 10 degrees', () => {

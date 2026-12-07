@@ -4,7 +4,7 @@
  *        charts, range of motion, target repetitions and the Z / S / P dock.
  *
  * Read-outs show the transmitted angle as it is (a negative value means
- * hyperextension, or a direction setting that needs flipping on the Device
+ * hyperextension, or a direction setting that needs flipping on the Connect
  * tab); the figure and the repetition counter clamp it to 0-150°.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
@@ -28,8 +28,7 @@ import {
   TARGET_MIN,
   TARGET_STEP,
 } from '../components/targetReps';
-import { Icon } from '../components/ui/Icon';
-import { Button, Dot, Field, Notice, Panel, Segmented } from '../components/ui/primitives';
+import { Button, Field, Notice, Panel, Segmented } from '../components/ui/primitives';
 import { Command } from '../config/protocol';
 import { HOLD_TO_ZERO_MS } from '../config/ui';
 import { useTelemetry } from '../state/TelemetryContext';
@@ -88,10 +87,7 @@ const KneeReadout: React.FC<{
   return (
     <View style={styles.readout} accessibilityLabel={`${side === 'left' ? 'Left' : 'Right'} knee ${text}`}
       testID={`readout-${side}`}>
-      <View style={styles.readoutHead}>
-        <Dot color={color} />
-        <Text style={type.label}>{side === 'left' ? 'Left knee' : 'Right knee'}</Text>
-      </View>
+      <Text style={[styles.readoutTitle, { color }]}>{side === 'left' ? 'Left knee' : 'Right knee'}</Text>
       <Text style={[type.readout, { color }, angle < 0 && styles.negative]} adjustsFontSizeToFit numberOfLines={1}>
         {text}
       </Text>
@@ -200,7 +196,6 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
 
         <View style={styles.readouts}>
           <KneeReadout side="left" angle={metrics.leftAngle} count={metrics.leftCount} velocity={metrics.leftVelocity} unit={unit} />
-          <View style={styles.readoutDivider} />
           <KneeReadout side="right" angle={metrics.rightAngle} count={metrics.rightCount} velocity={metrics.rightVelocity} unit={unit} />
         </View>
 
@@ -231,7 +226,7 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
           </View>
         </Panel>
 
-        <Panel title="Range of motion" aside={<Button label="Reset" kind="quiet" icon="refresh" onPress={resetRange} />}>
+        <Panel title="Range of motion" aside={<Button label="Reset" kind="quiet" onPress={resetRange} />}>
           <RangeTable left={metrics.leftRange} right={metrics.rightRange} unit={unit} />
           {stopSummary !== null && !isStreaming && (
             <Text style={[type.small, styles.summary]} testID="stop-summary">
@@ -292,7 +287,7 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
           <Text style={[type.small, styles.summary]}>
             {isRecording
               ? `Recording, ${recordedSamples} samples. The file name uses the subject and task.`
-              : 'Start begins a recording; Save ends it and adds it to History.'}
+              : 'Start begins a recording; End and save adds it to History.'}
           </Text>
         </Panel>
       </ScrollView>
@@ -305,30 +300,30 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
           style={[styles.dockButton, (!connected || busy) && styles.dockOff]}
           accessibilityLabel="Zero calibration"
         >
-          <Icon name="zero" size={20} color={palette.text} />
-          <Text style={styles.dockText}>Hold to zero</Text>
+          <Text style={styles.dockText}>Zero (Z)</Text>
+          <Text style={styles.dockSub}>Hold 1 s</Text>
         </HoldButton>
         <Pressable
           onPress={() => send(isStreaming ? 'P' : 'S')}
           disabled={!connected || busy}
-          style={[styles.dockButton, styles.dockPrimary, (!connected || busy) && styles.dockOff]}
+          style={[styles.dockButton, { backgroundColor: isStreaming ? palette.pause : palette.start }, (!connected || busy) && styles.dockOff]}
           accessibilityRole="button"
           accessibilityLabel={isStreaming ? 'Pause measurement' : 'Start measurement'}
           testID="start-pause"
         >
-          <Icon name={isStreaming ? 'pause' : 'play'} size={20} color={palette.onAction} />
-          <Text style={[styles.dockText, { color: palette.onAction }]}>{isStreaming ? 'Pause' : 'Start'}</Text>
+          <Text style={styles.dockText}>{isStreaming ? 'Pause (P)' : 'Start (S)'}</Text>
+          <Text style={styles.dockSub}>{isStreaming ? 'Stop the stream' : isRecording ? 'Continue' : 'New recording'}</Text>
         </Pressable>
         <Pressable
           onPress={save}
           disabled={!isRecording || busy}
-          style={[styles.dockButton, (!isRecording || busy) && styles.dockOff]}
+          style={[styles.dockButton, styles.dockSave, (!isRecording || busy) && styles.dockOff]}
           accessibilityRole="button"
           accessibilityLabel="Save session"
           testID="save-session"
         >
-          <Icon name="save" size={20} color={palette.text} />
-          <Text style={styles.dockText}>Save</Text>
+          <Text style={styles.dockText}>End and save</Text>
+          <Text style={styles.dockSub}>To History</Text>
         </Pressable>
       </View>
     </View>
@@ -345,22 +340,23 @@ const styles = StyleSheet.create({
   },
   readouts: {
     flexDirection: 'row',
-    alignItems: 'stretch',
-    marginBottom: space.m,
+    gap: space.m,
+    marginBottom: space.l,
   },
   readout: {
     flex: 1,
+    backgroundColor: palette.surface,
+    borderRadius: radius.panel,
+    borderWidth: 1,
+    borderColor: palette.line,
+    paddingVertical: space.m,
+    paddingHorizontal: space.m,
+    alignItems: 'center',
     gap: 2,
   },
-  readoutHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  readoutDivider: {
-    width: StyleSheet.hairlineWidth,
-    backgroundColor: palette.line,
-    marginHorizontal: space.l,
+  readoutTitle: {
+    fontSize: 13,
+    fontWeight: 'bold',
   },
   negative: {
     textDecorationLine: 'underline',
@@ -396,7 +392,8 @@ const styles = StyleSheet.create({
     width: TOUCH,
     height: TOUCH,
     borderRadius: radius.control,
-    backgroundColor: palette.surfaceHigh,
+    borderWidth: 1,
+    borderColor: palette.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -425,23 +422,27 @@ const styles = StyleSheet.create({
   },
   dockButton: {
     flex: 1,
-    minHeight: 52,
+    minHeight: 56,
     borderRadius: radius.control,
-    backgroundColor: palette.surfaceHigh,
+    backgroundColor: palette.zero,
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: space.s,
+    paddingHorizontal: 4,
   },
-  dockPrimary: {
-    flex: 1.3,
-    backgroundColor: palette.action,
+  dockSave: {
+    backgroundColor: palette.neutral,
   },
   dockOff: {
     opacity: 0.4,
   },
   dockText: {
-    ...type.heading,
+    color: '#FFFFFF',
     fontSize: 15,
+    fontWeight: 'bold',
+  },
+  dockSub: {
+    color: '#EEEEEE',
+    fontSize: 11,
+    marginTop: 2,
   },
 });

@@ -17,7 +17,6 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View
 import { BlandAltmanPlot } from '../components/charts/BlandAltmanPlot';
 import { displayedLegSummary } from '../components/legGeometry';
 import { SessionChart } from '../components/SessionChart';
-import { Icon } from '../components/ui/Icon';
 import { Button, Notice, Panel, Stat } from '../components/ui/primitives';
 import { errorGrade } from '../comparison/agreement';
 import { recordedPairs } from '../recording/sessionStats';
@@ -131,8 +130,7 @@ export const HistoryScreen: React.FC = () => {
     return (
       <ScrollView contentContainerStyle={styles.content}>
         <Pressable onPress={() => setSelected(null)} accessibilityRole="button" style={styles.back} hitSlop={8}>
-          <View style={styles.backIcon}><Icon name="chevron" size={16} color={palette.action} /></View>
-          <Text style={[type.body, styles.backText]}>Sessions</Text>
+          <Text style={[type.body, styles.backText]}>‹ Sessions</Text>
         </Pressable>
         <Text style={type.title}>{formatDateTime(selected.startedAt)}</Text>
         <Text style={[type.small, styles.subtitle]}>
@@ -140,7 +138,7 @@ export const HistoryScreen: React.FC = () => {
         </Text>
 
         <Panel title="Knee angle">
-          {samples === null ? <ActivityIndicator color={palette.action} /> : <SessionChart samples={samples} />}
+          {samples === null ? <ActivityIndicator color={palette.accent} /> : <SessionChart samples={samples} />}
         </Panel>
 
         <Panel title="Range">
@@ -182,7 +180,7 @@ export const HistoryScreen: React.FC = () => {
 
         {error !== null && <Notice tone="bad" text={error} />}
 
-        <Button label="Export CSV" icon="save" kind="primary" onPress={() => exportCsv(selected)} testID="export-csv" />
+        <Button label="Export CSV" kind="primary" onPress={() => exportCsv(selected)} testID="export-csv" />
         <Button label="Delete session" kind="danger" onPress={() => confirmDelete(selected)} style={styles.delete} />
       </ScrollView>
     );
@@ -192,12 +190,12 @@ export const HistoryScreen: React.FC = () => {
   return (
     <ScrollView contentContainerStyle={styles.content}>
       {error !== null && <Notice tone="bad" text={error} />}
-      {sessions === null && <ActivityIndicator color={palette.action} />}
+      {sessions === null && <ActivityIndicator color={palette.accent} />}
       {sessions !== null && sessions.length === 0 && (
         <View style={styles.empty}>
           <Text style={type.heading}>No saved sessions</Text>
           <Text style={[type.body, styles.emptyText]}>
-            Press Start on the Live tab to record, then Save when you are done. Sessions are stored here as CSV files.
+            Press Start on the Dashboard tab to record, then End and save when you are done. Sessions are stored here as CSV files.
           </Text>
         </View>
       )}
@@ -257,6 +255,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: palette.surface,
     borderRadius: radius.panel,
+    borderWidth: 1,
+    borderColor: palette.line,
     padding: space.m,
     marginBottom: space.s,
     gap: space.m,
@@ -278,11 +278,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     gap: 2,
   },
-  backIcon: {
-    transform: [{ rotate: '180deg' }],
-  },
   backText: {
-    color: palette.action,
+    color: palette.accent,
+    fontWeight: '600',
   },
   subtitle: {
     marginBottom: space.m,

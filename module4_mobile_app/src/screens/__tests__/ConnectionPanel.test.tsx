@@ -1,6 +1,6 @@
 /**
  * @file ConnectionPanel.test.tsx
- * @brief Device tab connection panel: source selection, permissions, device list, connecting.
+ * @brief Connect tab connection panel: source selection, permissions, device list, connecting.
  *
  * The Bluetooth service and permission helpers are mocked; the provider gets
  * a FakeBluetoothSource for 'bluetooth' and a quiet mock ESP32 for 'mock'.

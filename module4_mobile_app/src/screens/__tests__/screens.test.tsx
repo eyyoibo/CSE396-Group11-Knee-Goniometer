@@ -301,7 +301,7 @@ describe('DeviceScreen', () => {
 });
 
 describe('AppShell', () => {
-  it('switches tabs, keeps visited screens and opens Device from the link strip', async () => {
+  it('switches tabs, keeps visited screens and opens Connect from the header', async () => {
     const r = await renderWithMotion(
       <SafeAreaProvider initialMetrics={{
         frame: { x: 0, y: 0, width: 360, height: 720 },
@@ -310,7 +310,10 @@ describe('AppShell', () => {
         <AppShell />
       </SafeAreaProvider>,
     );
-    expect(screen.getByTestId('link-strip')).toHaveTextContent(/SimulatorNot connected/);
+    expect(screen.getByTestId('link-strip')).toHaveTextContent(/Knee GoniometerSimulatorDisconnected/);
+    // The tabs of the original app, in its order.
+    expect(screen.getAllByRole('tab').slice(-5).map((t) => t.props.accessibilityLabel))
+      .toEqual(['Connect', 'Dashboard', 'Camera', 'History', 'Settings']);
     await pressId('tab-motion');
     expect(screen.getByTestId('camera-source')).toBeTruthy();
     await pressId('tab-history');
@@ -323,7 +326,8 @@ describe('AppShell', () => {
     await pressId('tab-live');
     await pressId('start-pause');
     await advance(1500);
-    expect(screen.getByTestId('link-strip')).toHaveTextContent(/SimulatorStreaming\d+\/50 Hz0\.0% lost/);
+    expect(screen.getByTestId('link-strip')).toHaveTextContent(/Simulator · \d+\/50 Hz · 0\.0% lost/);
+    expect(screen.getByTestId('link-strip')).toHaveTextContent(/Streaming/);
     expect(screen.getByTestId('link-strip')).toHaveTextContent(/00:00:0\d/);
     expect(r.telemetry().isRecording).toBe(true);
   });

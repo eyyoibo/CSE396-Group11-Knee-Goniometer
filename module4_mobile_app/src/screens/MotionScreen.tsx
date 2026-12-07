@@ -65,12 +65,12 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
         onChange={setSource}
         options={[
           { value: 'off', label: 'Off' },
-          { value: 'phone', label: 'Phone camera', icon: 'camera' },
+          { value: 'phone', label: 'Phone camera' },
           { value: 'simulated', label: 'Simulated' },
         ]}
       />
       {source !== 'off' && !(connected && isStreaming) && (
-        <Notice tone="info" text="Start the encoder stream on the Live tab to compare the camera with the encoders." />
+        <Notice tone="info" text="Start the encoder stream on the Dashboard tab to compare the camera with the encoders." />
       )}
 
       <Panel flush style={styles.stage}>
@@ -96,7 +96,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
             <Segmented<'2d' | '3d'>
               value={simView}
               onChange={setSimView}
-              options={[{ value: '2d', label: '2D', icon: 'figure' }, { value: '3d', label: '3D', icon: 'cube' }]}
+              options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]}
             />
           </View>
         )}
@@ -108,7 +108,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
         {!active && <View style={{ height: stageHeight }} />}
       </Panel>
 
-      <Panel title="Encoder and camera" aside={<Button label="Reset" kind="quiet" icon="refresh" onPress={resetComparison} />}>
+      <Panel title="Encoder and camera" aside={<Button label="Reset" kind="quiet" onPress={resetComparison} />}>
         <View style={styles.compareRow} testID="compare-now">
           <Stat label={`Encoder ${latest?.side ?? ''}`.trim()} value={deg(snapshot.encoderNow)}
             color={latest?.side === 'right' ? palette.right : palette.left} />

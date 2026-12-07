@@ -21,6 +21,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 
 import { Command } from '../config/protocol';
 import { UI_REFRESH_MS } from '../config/ui';
@@ -33,8 +34,8 @@ import { CameraAgreement, SessionSummary } from '../recording/types';
 import { BluetoothSppSource, isBluetoothSupported } from '../services/BluetoothService';
 import { requestBluetoothPermissions } from '../services/permissions';
 import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
-import { FileSessionStore, SessionStore } from '../storage/SessionStore';
-import { FileSettingsStore, SettingsStore } from '../storage/SettingsStore';
+import { FileSessionStore, MemorySessionStore, SessionStore } from '../storage/SessionStore';
+import { FileSettingsStore, MemorySettingsStore, SettingsStore } from '../storage/SettingsStore';
 import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
 import { buildStopSummary, getReps, getTargets, StopSummary } from '../components/targetReps';
 import { SessionClock } from '../telemetry/SessionClock';
@@ -140,8 +141,10 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   settingsStore,
   refreshMs = UI_REFRESH_MS,
 }) => {
-  const [store] = useState<SessionStore>(() => sessionStore ?? new FileSessionStore());
-  const [prefs] = useState<SettingsStore>(() => settingsStore ?? new FileSettingsStore());
+  // The web build (a layout preview) has no file system: it keeps sessions and settings in memory.
+  const web = Platform.OS === 'web';
+  const [store] = useState<SessionStore>(() => sessionStore ?? (web ? new MemorySessionStore() : new FileSessionStore()));
+  const [prefs] = useState<SettingsStore>(() => settingsStore ?? (web ? new MemorySettingsStore() : new FileSettingsStore()));
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   /** An explicit `source` prop (tests) wins over the saved source choice. */
@@ -291,7 +294,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     if (autoConnectClientRef.current === client) {
       autoConnectClientRef.current = null;
       client.connect().catch(() => {
-        // A failed attempt leaves the app disconnected; the Device tab shows it.
+        // A failed attempt leaves the app disconnected; the Connect tab shows it.
       });
     }
 

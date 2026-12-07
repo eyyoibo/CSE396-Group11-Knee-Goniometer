@@ -1,45 +1,44 @@
 /**
  * @file TabBar.tsx
- * @brief Bottom navigation: icon + label, the active tab in the action colour.
+ * @brief Bottom navigation of the original app: text tabs, the active one
+ *        marked by a cyan line on top.
  */
 
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { palette, space, type } from '../theme';
-import { Icon, IconName } from './ui/Icon';
+import { palette } from '../theme';
 
 export type TabKey = 'live' | 'motion' | 'device' | 'history' | 'settings';
 
-export const TABS: { key: TabKey; label: string; icon: IconName }[] = [
-  { key: 'live', label: 'Live', icon: 'live' },
-  { key: 'motion', label: 'Motion', icon: 'motion' },
-  { key: 'device', label: 'Device', icon: 'device' },
-  { key: 'history', label: 'History', icon: 'history' },
-  { key: 'settings', label: 'Settings', icon: 'settings' },
+export const TABS: { key: TabKey; label: string }[] = [
+  { key: 'device', label: 'Connect' },
+  { key: 'live', label: 'Dashboard' },
+  { key: 'motion', label: 'Camera' },
+  { key: 'history', label: 'History' },
+  { key: 'settings', label: 'Settings' },
 ];
 
 export const TabBar: React.FC<{ active: TabKey; onChange: (tab: TabKey) => void }> = ({ active, onChange }) => {
   const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.xs) }]} accessibilityRole="tablist">
+    <View style={[styles.bar, { paddingBottom: insets.bottom }]} accessibilityRole="tablist">
       {TABS.map((tab) => {
         const selected = tab.key === active;
-        const color = selected ? palette.action : palette.muted;
         return (
           <Pressable
             key={tab.key}
             onPress={() => onChange(tab.key)}
-            style={styles.tab}
+            style={[styles.tab, selected && styles.tabActive]}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             accessibilityLabel={tab.label}
             testID={`tab-${tab.key}`}
           >
-            <View style={[styles.indicator, selected && { backgroundColor: palette.action }]} />
-            <Icon name={tab.icon} size={22} color={color} />
-            <Text style={[styles.label, { color }]} numberOfLines={1}>{tab.label}</Text>
+            <Text style={[styles.label, selected && styles.labelActive]} numberOfLines={1} adjustsFontSizeToFit>
+              {tab.label}
+            </Text>
           </Pressable>
         );
       })}
@@ -51,28 +50,27 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     backgroundColor: palette.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: palette.line,
+    borderTopWidth: 1,
+    borderTopColor: palette.surfaceHigh,
   },
   tab: {
     flex: 1,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 6,
-    paddingBottom: 4,
-    minHeight: 54,
-    gap: 2,
+    borderTopWidth: 2,
+    borderTopColor: 'transparent',
   },
-  indicator: {
-    position: 'absolute',
-    top: 0,
-    width: 28,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: 'transparent',
+  tabActive: {
+    borderTopColor: palette.accent,
   },
   label: {
-    ...type.small,
-    fontSize: 11,
+    color: '#E0E0E0',
+    fontSize: 12,
+    paddingHorizontal: 2,
+  },
+  labelActive: {
+    color: palette.accent,
+    fontWeight: 'bold',
   },
 });

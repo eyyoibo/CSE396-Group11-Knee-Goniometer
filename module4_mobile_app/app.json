@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0E1A1C",
+    "backgroundColor": "#121212",
     "ios": {
       "infoPlist": {
         "NSCameraUsageDescription": "The camera measures the knee angle with MediaPipe Pose to compare it with the goniometer."
@@ -15,7 +15,7 @@
     "android": {
       "package": "com.kneegoniometer.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#0E1A1C",
+        "backgroundColor": "#121212",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -42,14 +42,12 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#0E1A1C"
+          "backgroundColor": "#121212"
         }
       ],
       "./plugins/withBluetoothClassicBuildConfig",
       "./plugins/withLegacyLocationPermission",
-      "expo-sharing",
-      "expo-font",
-      "expo-asset"
+      "expo-sharing"
     ]
   }
 }

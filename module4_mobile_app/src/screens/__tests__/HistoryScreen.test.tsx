@@ -83,7 +83,7 @@ describe('HistoryScreen', () => {
     await renderWithTelemetry(<HistoryScreen />);
     await flush();
     expect(screen.getByText('No saved sessions')).toBeTruthy();
-    expect(screen.getByText(/Press Start on the Live tab/)).toBeTruthy();
+    expect(screen.getByText(/Press Start on the Dashboard tab/)).toBeTruthy();
   });
 
   it('lists sessions newest first with duration, source and ROM', async () => {
@@ -111,7 +111,7 @@ describe('HistoryScreen', () => {
     expect(screen.queryByTestId('chart-camera')).toBeNull();
     expect(screen.queryByTestId('history-agreement')).toBeNull();
 
-    await press('Sessions');
+    await press('‹ Sessions');
     expect(screen.getByText('2026-11-27 09:00')).toBeTruthy();
   });
 

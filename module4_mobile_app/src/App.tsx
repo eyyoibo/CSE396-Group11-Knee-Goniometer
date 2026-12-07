@@ -2,24 +2,15 @@
  * @file App.tsx
  * @brief Mobile Application Entry Point - Dual-Encoder Knee Goniometer
  *
- * Shell: the link strip on top (connection, stream rate, loss, recording),
- * five screens and the tab bar. Screens stay mounted once opened, so a
+ * Shell: the header on top (title, connection badge, stream rate, recording),
+ * five screens and the tab bar (Connect, Dashboard, Camera, History,
+ * Settings), as in the team's first mobile app. Screens stay mounted once opened, so a
  * chart, the camera or a form keeps its state when the user switches tabs;
  * heavy views (camera, 3D) pause while their tab is hidden.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-import {
-  Barlow_400Regular,
-  Barlow_500Medium,
-  Barlow_600SemiBold,
-} from '@expo-google-fonts/barlow';
-import {
-  BarlowSemiCondensed_500Medium,
-  BarlowSemiCondensed_600SemiBold,
-} from '@expo-google-fonts/barlow-semi-condensed';
-import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -37,17 +28,6 @@ import { TelemetryProvider } from './state/TelemetryContext';
 import { palette } from './theme';
 
 export default function App() {
-  const [fontsLoaded, fontError] = useFonts({
-    Barlow_400Regular,
-    Barlow_500Medium,
-    Barlow_600SemiBold,
-    BarlowSemiCondensed_500Medium,
-    BarlowSemiCondensed_600SemiBold,
-  });
-  // Without the fonts the system font is used; never block the app on them.
-  if (!fontsLoaded && fontError === null) {
-    return <View style={styles.container} />;
-  }
   return (
     <SafeAreaProvider>
       <TelemetryProvider>

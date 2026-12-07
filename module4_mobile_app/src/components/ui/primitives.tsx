@@ -2,8 +2,9 @@
  * @file primitives.tsx
  * @brief Small building blocks shared by the screens.
  *
- * Panels are structural (square-ish corners, a hairline), controls are
- * softer and taller (44 px touch targets). Labels are sentence case.
+ * The look of the team's first mobile app: #1E1E1E cards with a 1 px
+ * border, blue segmented controls, cyan outlined buttons, solid colour
+ * banners. Controls keep 44 px touch targets; labels are sentence case.
  */
 
 import React from 'react';
@@ -21,7 +22,6 @@ import {
 } from 'react-native';
 
 import { palette, radius, space, TOUCH, type } from '../../theme';
-import { Icon, IconName } from './Icon';
 
 /** A titled section of a screen. `aside` sits on the right of the title. */
 export const Panel: React.FC<{
@@ -67,7 +67,6 @@ export const Stat: React.FC<{ label: string; value: string; color?: string; test
 export interface SegmentOption<T extends string> {
   value: T;
   label: string;
-  icon?: IconName;
   disabled?: boolean;
 }
 
@@ -95,7 +94,6 @@ export function Segmented<T extends string>({
             accessibilityState={{ selected: active, disabled: off }}
             accessibilityLabel={o.label}
           >
-            {o.icon !== undefined && <Icon name={o.icon} size={16} color={active ? palette.text : palette.muted} />}
             <Text style={[styles.segmentText, active && styles.segmentTextActive]} numberOfLines={1}>{o.label}</Text>
           </Pressable>
         );
@@ -110,15 +108,14 @@ export const Button: React.FC<{
   label: string;
   onPress: () => void;
   kind?: ButtonKind;
-  icon?: IconName;
   disabled?: boolean;
   busy?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   testID?: string;
-}> = ({ label, onPress, kind = 'secondary', icon, disabled = false, busy = false, style, accessibilityLabel, accessibilityHint, testID }) => {
-  const color = kind === 'primary' ? palette.onAction : kind === 'danger' ? palette.bad : palette.text;
+}> = ({ label, onPress, kind = 'secondary', disabled = false, busy = false, style, accessibilityLabel, accessibilityHint, testID }) => {
+  const color = kind === 'primary' ? palette.onAction : kind === 'danger' ? palette.bad : palette.accent;
   return (
     <Pressable
       onPress={onPress}
@@ -138,7 +135,7 @@ export const Button: React.FC<{
         style,
       ]}
     >
-      {busy ? <ActivityIndicator size="small" color={color} /> : icon !== undefined && <Icon name={icon} size={18} color={color} />}
+      {busy && <ActivityIndicator size="small" color={color} />}
       <Text style={[styles.buttonText, { color }]} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
@@ -161,8 +158,8 @@ export const ToggleRow: React.FC<{
       onValueChange={onChange}
       disabled={disabled}
       accessibilityLabel={label}
-      trackColor={{ false: palette.line, true: palette.action }}
-      thumbColor={palette.text}
+      trackColor={{ false: '#424242', true: palette.action }}
+      thumbColor={value ? palette.accent : '#BDBDBD'}
     />
   </View>
 );
@@ -186,15 +183,27 @@ export const Field: React.FC<TextInputProps & { label: string; unit?: string; in
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info';
 
-const TONE: Record<Tone, string> = { ok: palette.ok, warn: palette.warn, bad: palette.bad, info: palette.action };
+/** Banner colours: solid for states, dark brown with amber text for warnings (as on the old Connect screen). */
+const TONE: Record<Tone, { bg: string; fg: string }> = {
+  ok: { bg: palette.bannerOk, fg: '#FFFFFF' },
+  bad: { bg: palette.bannerBad, fg: '#FFFFFF' },
+  warn: { bg: '#3E2723', fg: '#FFCC80' },
+  info: { bg: palette.surface, fg: palette.muted },
+};
 
-/** A one-line state message with a coloured edge; `action` adds a button. */
+/** A one-line state banner; `action` adds a button on the right. */
 export const Notice: React.FC<{ tone: Tone; text: string; action?: { label: string; onPress: () => void }; testID?: string }> = ({
   tone, text, action, testID,
 }) => (
-  <View style={[styles.notice, { borderLeftColor: TONE[tone] }]} accessibilityRole="alert" testID={testID}>
-    <Text style={[type.body, styles.noticeText]}>{text}</Text>
-    {action !== undefined && <Button label={action.label} onPress={action.onPress} kind="quiet" />}
+  <View style={[styles.notice, { backgroundColor: TONE[tone].bg }, tone === 'info' && styles.noticeInfo]}
+    accessibilityRole="alert" testID={testID}>
+    <Text style={[styles.noticeText, { color: TONE[tone].fg }]}>{text}</Text>
+    {action !== undefined && (
+      <Pressable onPress={action.onPress} style={[styles.noticeAction, { borderColor: TONE[tone].fg }]}
+        accessibilityRole="button" accessibilityLabel={action.label}>
+        <Text style={[styles.noticeActionText, { color: TONE[tone].fg }]}>{action.label}</Text>
+      </Pressable>
+    )}
   </View>
 );
 
@@ -207,10 +216,10 @@ const styles = StyleSheet.create({
   panel: {
     backgroundColor: palette.surface,
     borderRadius: radius.panel,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: palette.line,
     padding: space.l,
-    marginBottom: space.m,
+    marginBottom: space.l,
   },
   panelFlush: {
     padding: 0,
@@ -232,8 +241,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    minHeight: 30,
+    minHeight: 32,
     gap: space.m,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: palette.line,
   },
   stat: {
     minWidth: 64,
@@ -241,30 +252,29 @@ const styles = StyleSheet.create({
   },
   segment: {
     flexDirection: 'row',
-    backgroundColor: palette.base,
     borderRadius: radius.control,
-    padding: 3,
-    gap: 3,
+    borderWidth: 1,
+    borderColor: palette.line,
+    overflow: 'hidden',
   },
   segmentItem: {
     flex: 1,
-    minHeight: 38,
-    borderRadius: radius.control - 3,
+    minHeight: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 6,
     paddingHorizontal: 6,
+    backgroundColor: palette.surface,
   },
   segmentActive: {
-    backgroundColor: palette.surfaceHigh,
+    backgroundColor: palette.action,
   },
   segmentText: {
-    ...type.label,
+    fontSize: 14,
+    fontWeight: '600',
     color: palette.muted,
   },
   segmentTextActive: {
-    color: palette.text,
+    color: '#FFFFFF',
   },
   button: {
     minHeight: TOUCH,
@@ -274,24 +284,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: space.s,
-    backgroundColor: palette.surfaceHigh,
+    borderWidth: 1,
+    borderColor: palette.accent,
   },
   buttonPrimary: {
     backgroundColor: palette.action,
+    borderColor: palette.action,
   },
   buttonDanger: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
     borderColor: palette.bad,
   },
   buttonQuiet: {
-    backgroundColor: 'transparent',
+    borderWidth: 0,
     minHeight: 36,
     paddingHorizontal: space.s,
   },
   buttonText: {
-    ...type.heading,
     fontSize: 15,
+    fontWeight: 'bold',
   },
   pressed: {
     opacity: 0.75,
@@ -335,16 +345,30 @@ const styles = StyleSheet.create({
   notice: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: palette.surface,
-    borderLeftWidth: 3,
     borderRadius: radius.panel,
-    paddingVertical: space.s,
-    paddingLeft: space.m,
-    paddingRight: space.s,
-    marginBottom: space.m,
+    paddingVertical: space.m,
+    paddingHorizontal: space.m,
+    marginBottom: space.l,
     gap: space.s,
+  },
+  noticeInfo: {
+    borderWidth: 1,
+    borderColor: palette.line,
   },
   noticeText: {
     flex: 1,
+    fontSize: 15,
+    fontWeight: 'bold',
+  },
+  noticeAction: {
+    borderWidth: 1,
+    borderRadius: 6,
+    paddingHorizontal: space.m,
+    minHeight: 34,
+    justifyContent: 'center',
+  },
+  noticeActionText: {
+    fontSize: 13,
+    fontWeight: 'bold',
   },
 });

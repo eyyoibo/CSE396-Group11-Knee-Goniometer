@@ -48,7 +48,10 @@ export function imagePoints(frame: PoseFrame): Vec[] {
  * horizontally. Using body length rather than the
  * bounding box keeps the size steady while squatting.
  */
-export function fitBody(frame: PoseFrame, viewW: number, viewH: number, fill = 0.52): Fit {
+/** Ground line height as a share of the view; the read-out strip sits below it. */
+export const GROUND = 0.8;
+
+export function fitBody(frame: PoseFrame, viewW: number, viewH: number, fill = 0.5): Fit {
   const pts = imagePoints(frame);
   const side: Side = frame.image[LEG.left.knee].visibility >= frame.image[LEG.right.knee].visibility ? 'left' : 'right';
   const leg = LEG[side];
@@ -64,7 +67,7 @@ export function fitBody(frame: PoseFrame, viewW: number, viewH: number, fill = 0
   return {
     scale,
     offsetX: viewW / 2 - hipX * scale,
-    offsetY: viewH * 0.88 - lowest * scale,
+    offsetY: viewH * GROUND - lowest * scale,
   };
 }
 
@@ -151,4 +154,44 @@ export function protractor(hip: Vec, knee: Vec, flexionDeg: number, radius: numb
     ticks.push([at((deg * Math.PI) / 180, r0), at((deg * Math.PI) / 180, radius)]);
   }
   return { arc, ticks, labelAt: at(sweep / 2, radius + 16) };
+}
+
+export interface Box {
+  width: number;
+  height: number;
+  /** Top of the free area (below the caption). */
+  top: number;
+  /** Bottom of the free area (above the read-out strip). */
+  bottom: number;
+}
+
+/**
+ * Centre of a knee's angle tag: in front of the knee, on the side opposite
+ * the bend (the thigh direction turned by -sign x 90°), `distance` from the
+ * knee, and kept wholly inside the free area of the view. In front of the
+ * knee it never covers the thigh or the shank, bent or straight.
+ */
+export function kneeTagAt(hip: Vec, knee: Vec, sign: number, distance: number, tag: { w: number; h: number }, box: Box): Vec {
+  const d = sub(knee, hip);
+  const n = len(d);
+  const thigh = n > 1e-6 ? { x: d.x / n, y: d.y / n } : { x: 0, y: 1 };
+  const dir = rotate(thigh, -(sign >= 0 ? 1 : -1) * (Math.PI / 2));
+  const x = knee.x + dir.x * (distance + tag.w / 2);
+  const y = knee.y + dir.y * (distance + tag.h / 2);
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  return {
+    x: clamp(x, tag.w / 2 + 2, box.width - tag.w / 2 - 2),
+    y: clamp(y, box.top + tag.h / 2, box.bottom - tag.h / 2),
+  };
+}
+
+/** Stacks two overlapping tags around their middle (the first on top), kept in the view. */
+export function separateTags(a: Vec, b: Vec, tag: { w: number; h: number }, box: Box): [Vec, Vec] {
+  if (Math.abs(a.x - b.x) >= tag.w + 2 || Math.abs(a.y - b.y) >= tag.h + 2) {
+    return [a, b];
+  }
+  const gap = tag.h + 4;
+  const mid = Math.max(box.top + tag.h / 2 + gap / 2, Math.min(box.bottom - tag.h / 2 - gap / 2, (a.y + b.y) / 2));
+  const x = (a.x + b.x) / 2;
+  return [{ x, y: mid - gap / 2 }, { x, y: mid + gap / 2 }];
 }

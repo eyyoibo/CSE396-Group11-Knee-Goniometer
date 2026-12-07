@@ -2,38 +2,30 @@
  * @file index.ts
  * @brief Design tokens: colours, type scale and spacing.
  *
- * One type family, Barlow (a DIN-like grotesque with an instrument feel):
- * Barlow Semi Condensed for the large angle numerals, Barlow for everything
- * else. Numbers use tabular figures so read-outs do not jitter. Sentence
- * case throughout; no all-caps labels.
+ * The system font throughout, as in the team's first mobile app; bold
+ * weights for values, tabular figures so read-outs do not jitter.
  */
 
-import { TextStyle } from 'react-native';
+import { Platform, TextStyle } from 'react-native';
 
 import { palette } from './palette';
 
 export { palette } from './palette';
 
-export const fonts = {
-  regular: 'Barlow_400Regular',
-  medium: 'Barlow_500Medium',
-  semibold: 'Barlow_600SemiBold',
-  numeral: 'BarlowSemiCondensed_500Medium',
-  numeralStrong: 'BarlowSemiCondensed_600SemiBold',
-} as const;
+/** Font family for SVG text (the web build would otherwise fall back to a serif). */
+export const svgFont = Platform.OS === 'web' ? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' : undefined;
 
 const tabular: TextStyle['fontVariant'] = ['tabular-nums'];
 
-/** Type scale (modular, ratio ~1.25 from a 15 px body). */
 export const type = {
-  readout: { fontFamily: fonts.numeralStrong, fontSize: 54, lineHeight: 58, fontVariant: tabular, color: palette.text },
-  readoutSmall: { fontFamily: fonts.numeral, fontSize: 30, lineHeight: 34, fontVariant: tabular, color: palette.text },
-  title: { fontFamily: fonts.semibold, fontSize: 20, lineHeight: 26, color: palette.text },
-  heading: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 22, color: palette.text },
-  body: { fontFamily: fonts.regular, fontSize: 15, lineHeight: 21, color: palette.text },
-  label: { fontFamily: fonts.medium, fontSize: 13, lineHeight: 18, color: palette.muted },
-  value: { fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, fontVariant: tabular, color: palette.text },
-  small: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: palette.muted },
+  readout: { fontSize: 44, lineHeight: 50, fontWeight: 'bold', fontVariant: tabular, color: palette.text },
+  readoutSmall: { fontSize: 26, lineHeight: 30, fontWeight: 'bold', fontVariant: tabular, color: palette.text },
+  title: { fontSize: 18, lineHeight: 24, fontWeight: 'bold', color: palette.text },
+  heading: { fontSize: 15, lineHeight: 20, fontWeight: '600', color: palette.text },
+  body: { fontSize: 15, lineHeight: 21, color: '#E0E0E0' },
+  label: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: palette.muted },
+  value: { fontSize: 15, lineHeight: 20, fontWeight: '600', fontVariant: tabular, color: palette.text },
+  small: { fontSize: 12, lineHeight: 16, color: palette.faint },
 } satisfies Record<string, TextStyle>;
 
 export const space = {
@@ -45,10 +37,9 @@ export const space = {
   xxl: 32,
 } as const;
 
-/** Radii by role: controls are softer than structural panels. */
 export const radius = {
-  panel: 6,
-  control: 10,
+  panel: 8,
+  control: 8,
   pill: 999,
 } as const;
 

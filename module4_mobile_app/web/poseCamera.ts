@@ -226,22 +226,35 @@ interface Px {
 
 const COLORS = { left: palette.left, right: palette.right, center: palette.text };
 
+/** A label in a dark rounded tag (readable over any picture), kept inside the canvas. */
 function drawText(text: string, x: number, y: number, color: string, size: number): void {
   ctx.save();
+  ctx.font = `bold ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  const w = ctx.measureText(text).width + size * 0.9;
+  const h = size * 1.45;
+  const cx = Math.max(w / 2 + 2, Math.min(canvas.width - w / 2 - 2, x));
+  const cy = Math.max(h / 2 + 2, Math.min(canvas.height - h / 2 - 2, y));
   if (config?.facing === 'user') {
     // The stage is mirrored for the selfie camera; un-mirror the labels.
-    ctx.translate(x, y);
+    ctx.translate(cx, cy);
     ctx.scale(-1, 1);
-    ctx.translate(-x, -y);
+    ctx.translate(-cx, -cy);
   }
-  ctx.font = `600 ${size}px Barlow, system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(18,18,18,0.85)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1.5, size / 9);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(cx - w / 2, cy - h / 2, w, h, h / 4);
+  } else {
+    ctx.rect(cx - w / 2, cy - h / 2, w, h);
+  }
+  ctx.fill();
+  ctx.stroke();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.lineWidth = Math.max(3, size / 5);
-  ctx.strokeStyle = 'rgba(14,26,28,0.85)';
-  ctx.strokeText(text, x, y);
   ctx.fillStyle = color;
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, cx, cy + size * 0.04);
   ctx.restore();
 }
 
@@ -281,8 +294,10 @@ function drawProtractor(hip: Px, knee: Px, ankle: Px, angle: number, color: stri
     ctx.stroke();
   }
   ctx.restore();
-  const mid = zero + sweep / 2;
-  drawText(`${angle.toFixed(0)}°`, knee.x + Math.cos(mid) * (r + unit * 12), knee.y + Math.sin(mid) * (r + unit * 12), color, unit * 11);
+  // In front of the knee, opposite the bend, so it never covers the leg.
+  const front = zero - (sweep >= 0 ? 1 : -1) * (Math.PI / 2);
+  const d = r * 0.6 + unit * 26;
+  drawText(`${angle.toFixed(0)}°`, knee.x + Math.cos(front) * d, knee.y + Math.sin(front) * d, color, unit * 12);
 }
 
 function drawHud(points: Px[]): void {

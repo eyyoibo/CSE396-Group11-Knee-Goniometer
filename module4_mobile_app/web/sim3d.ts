@@ -11,17 +11,27 @@
  *                        {type:'reset'}   (default camera angle)
  * Messages to the app:   {type:'status', state:'ready' | 'error', message}
  *
- * The character's legs are tinted by skin weight: the left thigh and shank
- * blue, the right ones amber, as everywhere else in the app. A protractor
- * arc at each knee shows the bend; the floor carries a 10° scale ring.
+ * The character is the team's low-poly rig with two corrections made when it
+ * loads: the knee is moved down so the thigh is a little longer than the
+ * shank (the source model has a cartoon shank 1.5 x the thigh), and the head
+ * is scaled to a human 1:7.5 body. It is coloured like a person (skin,
+ * shirt, trousers, shoes) and shaded smoothly.
+ *
+ * MediaPipe's body landmarks are marked on the character (dots joined like
+ * POSE_CONNECTIONS, left side blue, right side amber, as everywhere in the
+ * app), drawn over the body so they are never hidden. Each knee carries a
+ * protractor arc and its angle; a soft shadow keeps the feet on the floor.
  */
 
 import {
   AmbientLight,
+  Bone,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   CircleGeometry,
   Color,
+  CylinderGeometry,
   DirectionalLight,
   Group,
   HemisphereLight,
@@ -31,17 +41,23 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  Object3D,
   PerspectiveCamera,
+  Quaternion,
   Scene,
   SkinnedMesh,
+  SphereGeometry,
+  Sprite,
+  SpriteMaterial,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import modelBase64 from '../assets/models/lowpolyboy.glb';
 import { Side } from '../src/pose/landmarks';
-import { KneeOverride, Retargeter, ScenePoint } from '../src/sim/retarget';
+import { boneKey, KneeOverride, Retargeter, ScenePoint } from '../src/sim/retarget';
 import { palette } from '../src/theme/palette';
 
 interface RNWindow extends Window {
@@ -68,12 +84,12 @@ document.body.append(renderer.domElement);
 
 const scene = new Scene();
 const camera = new PerspectiveCamera(32, 1, 0.05, 50);
-scene.add(new HemisphereLight(0xdfeeee, 0x0e1a1c, 1.4));
+scene.add(new HemisphereLight(0xf0f0f0, 0x202020, 1.3));
 scene.add(new AmbientLight(0xffffff, 0.25));
 const key = new DirectionalLight(0xffffff, 1.6);
 key.position.set(2.5, 4, 3);
 scene.add(key);
-const rim = new DirectionalLight(new Color(palette.action), 0.6);
+const rim = new DirectionalLight(new Color(palette.accent), 0.35);
 rim.position.set(-3, 2, -2);
 scene.add(rim);
 
@@ -101,41 +117,339 @@ scene.add(model);
 let retargeter: Retargeter | null = null;
 let modelScale = 1;
 const arcs: Record<Side, Line> = {
-  left: new Line(new BufferGeometry(), new LineBasicMaterial({ color: new Color(palette.left) })),
-  right: new Line(new BufferGeometry(), new LineBasicMaterial({ color: new Color(palette.right) })),
+  left: new Line(new BufferGeometry(), new LineBasicMaterial({ color: new Color(palette.left), depthTest: false })),
+  right: new Line(new BufferGeometry(), new LineBasicMaterial({ color: new Color(palette.right), depthTest: false })),
 };
+arcs.left.renderOrder = 14;
+arcs.right.renderOrder = 14;
 scene.add(arcs.left, arcs.right);
 
-/** Tints vertices whose strongest bone is a leg bone (left blue, right amber). */
-function tintLegs(mesh: SkinnedMesh): void {
-  const geo = mesh.geometry;
-  const skinIndex = geo.getAttribute('skinIndex');
-  const skinWeight = geo.getAttribute('skinWeight');
-  if (skinIndex === undefined || skinWeight === undefined) {
-    return;
+/** Clothing colours by the bone that moves a vertex most. */
+const SKIN = new Color('#D7A98A');
+const SHIRT = new Color('#C9D2D8');
+const TROUSERS = new Color('#3B4B5C');
+const SHOES = new Color('#26292C');
+
+function clothing(bone: string): Color {
+  if (/^(thigh|shin|hips)/.test(bone)) {
+    return TROUSERS;
   }
-  const names = mesh.skeleton.bones.map((b) => b.name);
-  const base = new Color('#A9BDBA');
-  const left = new Color(palette.left);
-  const right = new Color(palette.right);
-  const colors = new Float32Array(skinIndex.count * 3);
-  for (let i = 0; i < skinIndex.count; i += 1) {
-    let best = 0;
-    let bestW = -1;
-    for (let k = 0; k < 4; k += 1) {
-      const w = skinWeight.getComponent(i, k);
-      if (w > bestW) {
-        bestW = w;
-        best = skinIndex.getComponent(i, k);
-      }
+  if (/^(foot|toe)/.test(bone)) {
+    return SHOES;
+  }
+  if (/^(spine|chest|shoulder|upper_arm)/.test(bone)) {
+    return SHIRT;
+  }
+  return SKIN;
+}
+
+/** Index of the bone with the largest skin weight of vertex i. */
+function dominantBone(mesh: SkinnedMesh, i: number): string {
+  const skinIndex = mesh.geometry.getAttribute('skinIndex');
+  const skinWeight = mesh.geometry.getAttribute('skinWeight');
+  let best = 0;
+  let bestW = -1;
+  for (let k = 0; k < 4; k += 1) {
+    const w = skinWeight.getComponent(i, k);
+    if (w > bestW) {
+      bestW = w;
+      best = skinIndex.getComponent(i, k);
     }
-    const name = names[best] ?? '';
-    // GLTFLoader drops the '.' of Blender names: thigh.L arrives as thighL.
-    const c = /^(thigh|shin)\.?L$/.test(name) ? left : /^(thigh|shin)\.?R$/.test(name) ? right : base;
+  }
+  return mesh.skeleton.bones[best]?.name ?? '';
+}
+
+/** Colours the body like a dressed person (vertex colours by dominant bone). */
+function dress(mesh: SkinnedMesh): void {
+  const count = mesh.geometry.getAttribute('position').count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    const c = clothing(dominantBone(mesh, i));
     colors.set([c.r, c.g, c.b], i * 3);
   }
-  geo.setAttribute('color', new BufferAttribute(colors, 3));
+  mesh.geometry.setAttribute('color', new BufferAttribute(colors, 3));
 }
+
+/** Welds the faceted low-poly surface so it can be shaded smoothly. */
+function smoothSurface(mesh: Mesh): void {
+  const geo = mesh.geometry.clone();
+  geo.deleteAttribute('normal');
+  geo.deleteAttribute('uv');
+  const merged = mergeVertices(geo, 1e-4);
+  merged.computeVertexNormals();
+  mesh.geometry = merged;
+}
+
+/** Thigh share of the hip-to-ankle length after the correction (adult thigh : shank is about 52 : 48). */
+const THIGH_SHARE = 0.52;
+/** Head scale: brings the cartoon head (18 % of the height) to about 13 %. */
+const HEAD_SCALE = 0.78;
+
+const bindPos = (mesh: SkinnedMesh, i: number, out: Vector3) => out.fromBufferAttribute(mesh.geometry.getAttribute('position') as BufferAttribute, i).applyMatrix4(mesh.bindMatrix);
+
+/**
+ * Moves each knee down along the leg so the thigh takes THIGH_SHARE of the
+ * hip-to-ankle length, stretching the thigh and shortening the shank part
+ * of the mesh, and rebinds the skeleton. Returns false if the bones are missing.
+ */
+function fixLegProportions(root: Object3D, mesh: SkinnedMesh): boolean {
+  const get = (n: string) => root.getObjectByName(boneKey(n)) as Bone | undefined;
+  root.updateMatrixWorld(true);
+  const legs = (['L', 'R'] as const).map((s) => {
+    const thigh = get(`thigh.${s}`);
+    const shin = get(`shin.${s}`);
+    const foot = get(`foot.${s}`);
+    if (thigh === undefined || shin === undefined || foot === undefined) {
+      return null;
+    }
+    const H = thigh.getWorldPosition(new Vector3());
+    const K = shin.getWorldPosition(new Vector3());
+    const A = foot.getWorldPosition(new Vector3());
+    const tOld = (H.y - K.y) / Math.max(1e-6, H.y - A.y);
+    const K2 = K.clone().add(H.clone().lerp(A, THIGH_SHARE).sub(H.clone().lerp(A, tOld)));
+    return { s, thigh, shin, foot, H, K, A, K2 };
+  });
+  if (legs.some((l) => l === null)) {
+    return false;
+  }
+  const v = new Vector3();
+  const pos = mesh.geometry.getAttribute('position') as BufferAttribute;
+  const inv = mesh.bindMatrixInverse;
+  for (let i = 0; i < pos.count; i += 1) {
+    if (!/^(thigh|shin|foot|toe|hips)/.test(dominantBone(mesh, i))) {
+      continue;
+    }
+    bindPos(mesh, i, v);
+    const leg = legs[v.x >= 0 ? 0 : 1];
+    if (leg === null || v.y <= leg.A.y || v.y >= leg.H.y) {
+      continue;
+    }
+    // Axis point at this height on the old and on the new leg polyline.
+    let shift: Vector3;
+    if (v.y >= leg.K.y) {
+      const t = (v.y - leg.K.y) / (leg.H.y - leg.K.y);
+      shift = leg.K2.clone().sub(leg.K).multiplyScalar(1 - t);
+      // Stretch the thigh: the same fraction of the longer segment.
+      const yNew = leg.K2.y + t * (leg.H.y - leg.K2.y);
+      shift.y = yNew - v.y;
+    } else {
+      const t = (v.y - leg.A.y) / (leg.K.y - leg.A.y);
+      shift = leg.K2.clone().sub(leg.K).multiplyScalar(t);
+      const yNew = leg.A.y + t * (leg.K2.y - leg.A.y);
+      shift.y = yNew - v.y;
+    }
+    v.add(shift).applyMatrix4(inv);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  pos.needsUpdate = true;
+  legs.forEach((leg) => {
+    if (leg === null) {
+      return;
+    }
+    leg.shin.position.copy(leg.thigh.worldToLocal(leg.K2.clone()));
+    leg.shin.updateMatrixWorld(true);
+    leg.foot.position.copy(leg.shin.worldToLocal(leg.A.clone()));
+    leg.foot.updateMatrixWorld(true);
+  });
+  root.updateMatrixWorld(true);
+  mesh.skeleton.calculateInverses();
+  return true;
+}
+
+/* ---- landmarks drawn on the character ---- */
+
+type Anchor = { bone: Bone; offset: Vector3; side: Side | 'center' };
+
+const LANDMARK_RADIUS = 0.024;
+const LINK_RADIUS = 0.008;
+const sideColor = (side: Side | 'center') => new Color(side === 'left' ? palette.left : side === 'right' ? palette.right : '#F2F5F4');
+
+const overlay = new Group();
+overlay.renderOrder = 10;
+scene.add(overlay);
+let anchors: Record<string, Anchor> = {};
+let dots: { key: string; mesh: Mesh }[] = [];
+let links: { a: string; b: string; mesh: Mesh }[] = [];
+
+/** Landmark name -> [bone, how to find the point]. Bone heads are the joints; foot points come from the mesh. */
+const LANDMARK_BONES: [string, string, Side | 'center'][] = [
+  ['shoulderL', 'upper_arm.L', 'left'], ['shoulderR', 'upper_arm.R', 'right'],
+  ['elbowL', 'forearm.L', 'left'], ['elbowR', 'forearm.R', 'right'],
+  ['wristL', 'hand.L', 'left'], ['wristR', 'hand.R', 'right'],
+  ['handL', 'f_middle03.L', 'left'], ['handR', 'f_middle03.R', 'right'],
+  ['hipL', 'thigh.L', 'left'], ['hipR', 'thigh.R', 'right'],
+  ['kneeL', 'shin.L', 'left'], ['kneeR', 'shin.R', 'right'],
+  ['ankleL', 'foot.L', 'left'], ['ankleR', 'foot.R', 'right'],
+];
+
+/** Pairs joined by a bar (the body part of MediaPipe's POSE_CONNECTIONS). */
+const LANDMARK_LINKS: [string, string][] = [
+  ['shoulderL', 'shoulderR'], ['hipL', 'hipR'], ['shoulderL', 'hipL'], ['shoulderR', 'hipR'],
+  ['shoulderL', 'elbowL'], ['elbowL', 'wristL'], ['wristL', 'handL'],
+  ['shoulderR', 'elbowR'], ['elbowR', 'wristR'], ['wristR', 'handR'],
+  ['hipL', 'kneeL'], ['kneeL', 'ankleL'], ['ankleL', 'heelL'], ['heelL', 'toeL'], ['ankleL', 'toeL'],
+  ['hipR', 'kneeR'], ['kneeR', 'ankleR'], ['ankleR', 'heelR'], ['heelR', 'toeR'], ['ankleR', 'toeR'],
+];
+
+function overlayMaterial(color: Color, opacity: number): MeshBasicMaterial {
+  return new MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false });
+}
+
+/** Finds the landmark anchors on the bind pose and builds the dots and bars. */
+function buildLandmarks(root: Object3D, mesh: SkinnedMesh): void {
+  const get = (n: string) => root.getObjectByName(boneKey(n)) as Bone | undefined;
+  root.updateMatrixWorld(true);
+  const next: Record<string, Anchor> = {};
+  LANDMARK_BONES.forEach(([key, bone, side]) => {
+    const b = get(bone);
+    if (b !== undefined) {
+      next[key] = { bone: b, offset: new Vector3(), side };
+    }
+  });
+  // Nose: the most forward point of the head. Heel and toe: the back and front of each shoe.
+  const v = new Vector3();
+  const pos = mesh.geometry.getAttribute('position');
+  const extreme: Record<string, { z: number; p: Vector3 }> = {};
+  const keep = (key: string, z: number, better: (a: number, b: number) => boolean) => {
+    if (extreme[key] === undefined || better(z, extreme[key].z)) {
+      extreme[key] = { z, p: v.clone() };
+    }
+  };
+  for (let i = 0; i < pos.count; i += 1) {
+    const bone = dominantBone(mesh, i);
+    bindPos(mesh, i, v);
+    if (/^head/.test(bone)) {
+      keep('nose', v.z, (a, b) => a > b);
+    } else if (/^(foot|toe)/.test(bone)) {
+      const s = v.x >= 0 ? 'L' : 'R';
+      keep(`toe${s}`, v.z, (a, b) => a > b);
+      keep(`heel${s}`, v.z, (a, b) => a < b);
+    }
+  }
+  const attach = (key: string, bone: string, side: Side | 'center') => {
+    const b = get(bone);
+    const e = extreme[key];
+    if (b !== undefined && e !== undefined) {
+      next[key] = { bone: b, offset: b.worldToLocal(e.p.clone()), side };
+    }
+  };
+  attach('nose', 'head', 'center');
+  attach('toeL', 'toe.L', 'left');
+  attach('toeR', 'toe.R', 'right');
+  attach('heelL', 'foot.L', 'left');
+  attach('heelR', 'foot.R', 'right');
+  anchors = next;
+
+  overlay.clear();
+  const dotGeo = new SphereGeometry(LANDMARK_RADIUS, 16, 12);
+  const ringGeo = new SphereGeometry(LANDMARK_RADIUS * 1.45, 16, 12);
+  dots = Object.keys(anchors).map((key) => {
+    const g = new Group();
+    const ring = new Mesh(ringGeo, overlayMaterial(new Color('#0B1416'), 0.55));
+    ring.renderOrder = 11;
+    const dot = new Mesh(dotGeo, overlayMaterial(sideColor(anchors[key].side), 1));
+    dot.renderOrder = 13;
+    g.add(ring, dot);
+    overlay.add(g);
+    return { key, mesh: g as unknown as Mesh };
+  });
+  const barGeo = new CylinderGeometry(LINK_RADIUS, LINK_RADIUS, 1, 8, 1);
+  links = LANDMARK_LINKS.filter(([a, b]) => anchors[a] !== undefined && anchors[b] !== undefined).map(([a, b]) => {
+    const side = anchors[a].side === anchors[b].side ? anchors[a].side : 'center';
+    const bar = new Mesh(barGeo, overlayMaterial(sideColor(side), 0.8));
+    bar.renderOrder = 12;
+    overlay.add(bar);
+    return { a, b, mesh: bar };
+  });
+}
+
+const UP = new Vector3(0, 1, 0);
+
+/** Moves the dots and bars onto the posed character. */
+function updateLandmarks(): void {
+  const at: Record<string, Vector3> = {};
+  Object.entries(anchors).forEach(([key, a]) => {
+    at[key] = a.bone.localToWorld(a.offset.clone());
+  });
+  dots.forEach(({ key, mesh }) => mesh.position.copy(at[key]));
+  links.forEach(({ a, b, mesh }) => {
+    const d = at[b].clone().sub(at[a]);
+    const len = d.length();
+    mesh.position.copy(at[a]).addScaledVector(d, 0.5);
+    mesh.scale.set(1, Math.max(1e-4, len), 1);
+    if (len > 1e-6) {
+      mesh.quaternion.copy(new Quaternion().setFromUnitVectors(UP, d.normalize()));
+    }
+  });
+}
+
+/* ---- knee angle labels ---- */
+
+function makeLabel(side: Side): { sprite: Sprite; canvas: HTMLCanvasElement; texture: CanvasTexture; text: string } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 72;
+  const texture = new CanvasTexture(canvas);
+  const sprite = new Sprite(new SpriteMaterial({ map: texture, depthTest: false, depthWrite: false, transparent: true }));
+  sprite.scale.set(0.3, 0.135, 1);
+  sprite.renderOrder = 20;
+  sprite.visible = false;
+  scene.add(sprite);
+  void side;
+  return { sprite, canvas, texture, text: '' };
+}
+
+const labels: Record<Side, ReturnType<typeof makeLabel>> = { left: makeLabel('left'), right: makeLabel('right') };
+
+function drawLabel(side: Side, text: string): void {
+  const l = labels[side];
+  if (l.text === text) {
+    return;
+  }
+  l.text = text;
+  const ctx = l.canvas.getContext('2d');
+  if (ctx === null) {
+    return;
+  }
+  ctx.clearRect(0, 0, l.canvas.width, l.canvas.height);
+  ctx.fillStyle = 'rgba(18, 18, 18, 0.82)';
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(4, 6, l.canvas.width - 8, l.canvas.height - 12, 12);
+  } else {
+    ctx.rect(4, 6, l.canvas.width - 8, l.canvas.height - 12);
+  }
+  ctx.fill();
+  ctx.fillStyle = side === 'left' ? palette.left : palette.right;
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, l.canvas.width / 2, l.canvas.height / 2 + 2);
+  l.texture.needsUpdate = true;
+}
+
+/* ---- soft contact shadow ---- */
+
+function shadowTexture(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  if (ctx !== null) {
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    g.addColorStop(0, 'rgba(0,0,0,0.55)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  return new CanvasTexture(c);
+}
+
+const shadow = new Mesh(new CircleGeometry(0.42, 40), new MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false }));
+shadow.rotation.x = -Math.PI / 2;
+shadow.position.y = 0.004;
+shadow.scale.set(1, 0.7, 1);
+scene.add(shadow);
 
 function decodeBase64(text: string): ArrayBuffer {
   const bin = atob(text);
@@ -151,48 +465,59 @@ new GLTFLoader().parse(
   '',
   (gltf) => {
     const root = gltf.scene;
+    let body: SkinnedMesh | null = null;
     root.traverse((o) => {
       const mesh = o as SkinnedMesh;
       if (mesh.isMesh) {
         mesh.frustumCulled = false;
-        const isEye = !(mesh as SkinnedMesh).isSkinnedMesh;
+        const isEye = !mesh.isSkinnedMesh;
         if (!isEye) {
-          tintLegs(mesh);
+          body = mesh;
+          dress(mesh);
         }
         mesh.material = new MeshStandardMaterial({
-          color: isEye ? new Color('#18282B') : new Color('#FFFFFF'),
+          color: isEye ? new Color('#1B1B1B') : new Color('#FFFFFF'),
           vertexColors: !isEye,
-          flatShading: true,
-          roughness: 0.7,
+          roughness: isEye ? 0.3 : 0.82,
           metalness: 0,
         });
       }
     });
     model.add(root);
     root.updateMatrixWorld(true);
+    if (body === null || !fixLegProportions(root, body)) {
+      send({ type: 'status', state: 'error', message: 'The 3D model is missing leg or arm bones.' });
+      return;
+    }
+    const skinned: SkinnedMesh = body;
+    smoothSurface(skinned);
     retargeter = new Retargeter(root);
     if (!retargeter.complete) {
       send({ type: 'status', state: 'error', message: 'The 3D model is missing leg or arm bones.' });
       return;
     }
-    // Scale to a 1.75 m person standing on the floor.
+    // Anchors are found on the unscaled bind pose (model at the origin, scale 1).
+    buildLandmarks(root, skinned);
+    const head = root.getObjectByName('head');
+    // Height without the part of the head that the scale below removes.
     const box = { min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY };
     const v = new Vector3();
-    root.traverse((o) => {
-      if ((o as SkinnedMesh).isMesh) {
-        const pos = (o as SkinnedMesh).geometry.getAttribute('position');
-        for (let i = 0; i < pos.count; i += 1) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
-          box.min = Math.min(box.min, v.y);
-          box.max = Math.max(box.max, v.y);
-        }
-      }
-    });
-    modelScale = BODY_HEIGHT / Math.max(1e-3, box.max - box.min);
+    const pos = skinned.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i += 1) {
+      bindPos(skinned, i, v);
+      box.min = Math.min(box.min, v.y);
+      box.max = Math.max(box.max, v.y);
+    }
+    const headY = head?.getWorldPosition(new Vector3()).y ?? box.max;
+    head?.scale.setScalar(HEAD_SCALE);
+    const height = box.max - box.min - (box.max - headY) * (1 - HEAD_SCALE);
+    modelScale = BODY_HEIGHT / Math.max(1e-3, height);
     model.scale.setScalar(modelScale);
     model.position.y = -box.min * modelScale;
     groundOffset = model.position.y;
     restFootY = null;
+    model.updateMatrixWorld(true);
+    updateLandmarks();
     send({ type: 'status', state: 'ready', message: '' });
     requestRender();
   },
@@ -234,6 +559,13 @@ function updateArc(side: Side): void {
   geo.setAttribute('position', new BufferAttribute(new Float32Array(pts), 3));
   arcs[side].geometry.dispose();
   arcs[side].geometry = geo;
+  // Angle label beside the knee, on the outside of the leg.
+  const label = labels[side];
+  const left = retargeter.joint('thigh.L').sub(retargeter.joint('thigh.R'));
+  const outward = left.lengthSq() > 1e-10 ? left.normalize().multiplyScalar(side === 'left' ? 1 : -1) : new Vector3();
+  label.sprite.position.copy(kneePos).addScaledVector(outward, 0.2).add(new Vector3(0, 0.05, 0));
+  drawLabel(side, `${Math.round((angle * 180) / Math.PI)}°`);
+  label.sprite.visible = true;
 }
 
 function applyPose(flat: number[], visibility: number[] | null, knees: KneeOverride | null): void {
@@ -256,7 +588,6 @@ function applyPose(flat: number[], visibility: number[] | null, knees: KneeOverr
   retargeter.apply(smoothed, visibility ?? undefined, knees ?? undefined);
   // Keep the feet on the floor while squatting.
   model.updateMatrixWorld(true);
-  const foot = retargeter.lowestFootY();
   if (restFootY === null) {
     retargeter.resetPose();
     model.updateMatrixWorld(true);
@@ -266,10 +597,12 @@ function applyPose(flat: number[], visibility: number[] | null, knees: KneeOverr
   }
   const footNow = retargeter.lowestFootY() - model.position.y;
   model.position.y = groundOffset + (restFootY - footNow);
-  void foot;
   model.updateMatrixWorld(true);
   updateArc('left');
   updateArc('right');
+  updateLandmarks();
+  const feet = retargeter.joint('foot.L').add(retargeter.joint('foot.R')).multiplyScalar(0.5);
+  shadow.position.set(feet.x, 0.004, feet.z);
   requestRender();
 }
 

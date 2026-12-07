@@ -8,14 +8,14 @@ For the screen-by-screen specification, see [docs/SCREENS.md](docs/SCREENS.md).
 
 ## Features
 
-- **Live tab:** both knee angles, a 2D figure driven by the encoders, live charts (angles with the camera trace, camera minus encoder, raw counts, count velocity), min / max / ROM per leg, target repetitions with a vibration on each rep, and the `Z` / `S` / `P` dock (`Z` is a 1-second press-and-hold). "End and save" stores the session in History.
-- **Motion tab (camera):**
+- **Dashboard tab:** both knee angles in two cards, a 2D figure driven by the encoders, live charts (angles with the camera trace, camera minus encoder, raw counts, count velocity), min / max / ROM per leg, target repetitions with a vibration on each rep, and the `Z` / `S` / `P` buttons in the original Control screen colours (`Z` is a 1-second press-and-hold). "End and save" stores the session in History.
+- **Camera tab:**
   - **Phone camera:** the camera preview runs in a web view with MediaPipe Pose (Tasks Vision 1.3.0, lite or full model, front or back camera) and draws all 33 landmarks over the image.
   - **Simulated:** a synthetic camera that reads the encoder angle with a 2° bias, 1.5° noise and a 40 ms delay, for demos without a person in front of the phone.
   - Measured leg (auto picks the leg facing the camera, or left / right), knee and ankle angle, median + Butterworth smoothing, latency compensation, raw or smoothed metrics.
   - **Encoder and camera:** the camera angle paired with the encoder angle of the same leg at the same instant, a 5-second window (MAE, RMSE, bias, valid pairs) and session statistics (bias, 95% limits of agreement, RMSE, peak flexion and the difference at the peak).
-  - **2D and 3D simulation:** the whole body follows the camera landmarks; only the knee angles are measured. With "Knees from the encoders" on, the knee bend comes from the goniometer. The 3D view poses a rigged character (`assets/models/lowpolyboy.glb`) with three.js; drag to turn, double tap to reset.
-- **Device tab:** data source (simulator or Bluetooth), device scan with RSSI, permission and Bluetooth-off handling, automatic reconnect (5 attempts, 2 s apart), live encoder settings (stream rate, glitch filter, brace ratio, counting direction, clamp; the same `R` / `F` / `G` / `D` / `C` line commands as Module 2) and link health (rate, lost packets, CRC errors, resyncs).
+  - **2D and 3D simulation:** the whole body follows the camera landmarks; only the knee angles are measured. With "Knees from the encoders" on, the knee bend comes from the goniometer. The 3D view poses the rigged character (`assets/models/lowpolyboy.glb`) with three.js, with knees and elbows bending as hinges and MediaPipe's landmarks marked on the body; drag to turn, double tap to reset.
+- **Connect tab:** data source (simulator or Bluetooth), device scan with RSSI, permission and Bluetooth-off handling, automatic reconnect (5 attempts, 2 s apart), live encoder settings (stream rate, glitch filter, brace ratio, counting direction, clamp; the same `R` / `F` / `G` / `D` / `C` line commands as Module 2) and link health (rate, lost packets, CRC errors, resyncs).
 - **History tab:** saved sessions with an angle-vs-time chart (encoders and camera), min / max / mean / ROM, the encoder-camera agreement with a Bland-Altman plot, CSV export through the share sheet, and delete.
 - **Settings tab:** auto-connect, last device, degrees / radians, storage use and "Delete all sessions", and an About section.
 - **Packet validation:** 28-byte little-endian packets with CRC-16/CCITT-FALSE, stream resynchronization after corrupted bytes, and sequence-gap based loss counting.
@@ -46,7 +46,7 @@ module4_mobile_app/
 ├── scripts/                  # Web bundle build, Blender export of the model
 ├── docs/SCREENS.md           # Screen specification
 └── src/
-    ├── App.tsx               # Tab navigation (Live, Motion, Device, History, Settings)
+    ├── App.tsx               # Tab navigation (Connect, Dashboard, Camera, History, Settings)
     ├── config/               # Protocol, Bluetooth, recording, UI and MediaPipe constants
     ├── protocol/             # CRC-16, packet decode, stream parser, Z/S/P and line commands
     ├── data/                 # DataSource interface, mock ESP32, TelemetryClient
@@ -78,13 +78,13 @@ TelemetryClient ── PacketStreamParser (header search, CRC check, loss count)
    ▼
 TelemetryContext ── LiveMetrics, LinkStats, SeriesStore, SessionClock, SessionRecorder, settings
    │
-   ├──────────────► Live, Device, History, Settings
+   ├──────────────► Connect, Dashboard, History, Settings
    │
    ▼  encoder angles
 MotionContext ◄── camera web view (MediaPipe landmarks) | simulated camera
    │  MotionPipeline: measured leg, smoothing, pairing at (capture time − latency)
    ▼
-Motion tab (camera HUD, 2D / 3D simulation, agreement), camera columns of the recording
+Camera tab (camera HUD, 2D / 3D simulation, agreement), camera columns of the recording
 ```
 
 All protocol values live in `src/config/protocol.ts`. If the team changes the packet format, the device name or the command terminator, only that file needs to change.
@@ -108,7 +108,7 @@ blender -b assets/models/lowpolyboy.blend --python scripts/export_model_glb.py -
 npm run build:web
 ```
 
-The retargeter looks the bones up by their Rigify names (`hips`, `chest`, `thigh.L`, `shin.L`, `foot.L`, ...). Another model works if it uses the same names. The model's license has not been confirmed yet; check it before publishing the app.
+When the page loads the model it moves each knee down so the thigh is a little longer than the shank and scales the head to adult proportions (the source model has a cartoon shank 1.5 times the thigh and a large head). The retargeter looks the bones up by their Rigify names (`hips`, `chest`, `thigh.L`, `shin.L`, `foot.L`, ...). Another model works if it uses the same names. The model's license has not been confirmed yet; check it before publishing the app.
 
 ## Getting Started
 
@@ -132,7 +132,7 @@ npx expo start
 
 Scan the QR code with Expo Go. Expo Go cannot load the Bluetooth library, so the app runs with the mock ESP32 only. Everything else (live view, camera, 2D / 3D simulation, recording, history, settings) works.
 
-`npx expo start --web` runs the same app in a desktop browser, which is handy for checking the layout. The phone camera there uses the computer's webcam.
+`npx expo start --web` runs the same app in a desktop browser, which is handy for checking the layout. The phone camera there uses the computer's webcam. The web build keeps sessions and settings in memory only (it has no file system), so CSV export works only on the phone.
 
 ### Android development build
 
@@ -197,7 +197,7 @@ The recorded knee angles are health-related data, so the app keeps them on the p
   | `BLUETOOTH_SCAN` (`neverForLocation`) | 12+ | Find nearby devices; not used to derive location |
   | `ACCESS_FINE_LOCATION` | 11 and older only | Required by older Android for Bluetooth discovery |
   | `BLUETOOTH`, `BLUETOOTH_ADMIN` | 11 and older only | Legacy Bluetooth access |
-  | `CAMERA` | all | Camera pose estimation on the Motion tab, asked when the camera starts |
+  | `CAMERA` | all | Camera pose estimation on the Camera tab, asked when the camera starts |
 
   Location is limited to Android 11 and older by `plugins/withLegacyLocationPermission.js`. Storage and overlay permissions added by dependencies are removed with `android.blockedPermissions` in `app.json`.
 - **Bluetooth link.** The SPP socket is opened with `secure: true`: the link is encrypted and the phone must be paired with the ESP32.
@@ -230,7 +230,7 @@ These problems came up when building on Windows and are already handled in the r
 Run this with the ESP32 firmware before a demo or a release.
 
 **Connection**
-- [ ] The Device tab shows the permission prompt on first use; after allowing it, no warning remains. On Android 12+ only "Nearby devices" is asked, never location.
+- [ ] The Connect tab shows the permission prompt on first use; after allowing it, no warning remains. On Android 12+ only "Nearby devices" is asked, never location.
 - [ ] With Bluetooth turned off, the warning and the "Turn On" button appear.
 - [ ] Scan finds `ESP32_GONIOMETER` with the "Goniometer" tag and an RSSI value.
 - [ ] Tapping the device connects; the banner turns green.
@@ -263,7 +263,7 @@ Run this with the ESP32 firmware before a demo or a release.
 - [ ] A recording made with the camera on has filled camera columns in the CSV, and History shows the agreement and the Bland-Altman plot.
 
 **Settings**
-- [ ] Radians changes the numeric read-outs on Live and History; charts stay in degrees.
+- [ ] Radians changes the numeric read-outs on Dashboard and History; charts stay in degrees.
 - [ ] With auto-connect on, closing and reopening the app connects to the last device.
 - [ ] Forget device clears the device and turns auto-connect off.
 - [ ] Delete all sessions asks for confirmation and empties History.
