@@ -131,11 +131,14 @@ class PoseStream:
             (sample, preview) or None if no frame was available.
             sample keys: t (PC perf_counter time of the frame; file position
             for a video), side, knee, knee_filtered, ankle, ankle_filtered,
-            valid, ankle_valid, visibility, fps, landmarks, frame_aspect. Angles are
+            valid, ankle_valid, visibility, fps, landmarks, frame_aspect and
+            world_landmarks. Angles are
             NaN when invalid. ``landmarks`` is the full pose as 33 (x, y, z, visibility)
             tuples (see landmarks_as_tuples), None if nobody was found, and
             ``frame_aspect`` is the frame width / height needed to undo the
-            normalization of x and z.
+            normalization of x and z. ``world_landmarks`` is the same pose in metres,
+            centred between the hips (y down, z towards the camera) as 33
+            (x, y, z, visibility) tuples, or None.
             preview: annotated RGB uint8 image, ``preview_width`` wide.
         """
         import cv2
@@ -169,6 +172,8 @@ class PoseStream:
             "fps": fps,
             "landmarks": landmarks_as_tuples(landmarks),
             "frame_aspect": w / h,
+            "world_landmarks": landmarks_as_tuples(
+                getattr(self._detector, "last_world_landmarks", None) if landmarks else None),
         }
         _draw(frame, self._renderer, result, knee_f, fps, ankle_f)
         scale = self.preview_width / w

@@ -20,7 +20,7 @@ Features:
 * Comparison: the camera knee angle is paired with the encoder angle of the
   same leg at the same moment (comparison.py); live 5 s MAE / RMSE / bias,
   session Bland–Altman bias and limits of agreement, difference plot.
-* Stick figure: side-view figure animated by the encoder knees, with the
+* Stick figure: side-view figure animated by the encoder knees, with a 2D | 3D switch, the
   camera leg (knee + ankle) drawn dashed on top.
 * CSV recording through CSVLogger (one row per encoder packet, latest
   camera sample attached).
@@ -73,8 +73,9 @@ from .comparison import CameraPairer, EncoderHistory, LiveComparison
 from .csv_logger import CSVLogger
 from .figure3d import encoder_pose
 from .link_stats import LinkStats
+from .body_motion import synthetic_world_landmarks
 from .pose_retarget import synthetic_landmarks
-from .stick_figure import StickFigureWidget
+from .figure_panel import FigurePanel
 
 PLOT_WINDOW_S = 10.0
 BUFFER_LEN = int(PLOT_WINDOW_S * 50 * 1.5)
@@ -133,6 +134,9 @@ SECTION_STYLE = """
 QGroupBox { font-weight: bold; }
 QGroupBox QWidget { font-weight: normal; }
 QLabel[emphasis="true"] { font-weight: bold; }
+QPushButton[segment="left"] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QPushButton[segment="right"] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QPushButton[segment]:checked { background-color: #2f6fed; color: white; }
 """
 
 
@@ -609,7 +613,7 @@ class MainWindow(QMainWindow):
         self.posture_combo = QComboBox()
         self.posture_combo.addItem("Standing", False)
         self.posture_combo.addItem("Sitting", True)
-        self.figure = StickFigureWidget()
+        self.figure = FigurePanel()
         self.posture_combo.currentIndexChanged.connect(
             lambda: self.figure.set_sitting(bool(self.posture_combo.currentData())))
         self.figure.knee_dragged.connect(self._on_figure_dragged)
@@ -1173,16 +1177,18 @@ class MainWindow(QMainWindow):
         enc = self._enc_hist.value_at(now - 0.04, "left")
         knee = enc + 2.0 + self._sim_rng.normal(0, 1.5) if math.isfinite(enc) else NAN
         ankle = 8.0 * math.sin(now * 1.3) + self._sim_rng.normal(0, 1.0)
-        landmarks = None
+        landmarks = world_landmarks = None
         if math.isfinite(knee):  # a fake person whose knees follow the encoders
             enc_right = self._enc_hist.value_at(now - 0.04, "right")
             right = enc_right if math.isfinite(enc_right) else knee
             landmarks = synthetic_landmarks(encoder_pose(knee, right), SIM_ASPECT)
+            world_landmarks = synthetic_world_landmarks(knee, right)
         self.on_camera_sample({
             "t": now, "side": "left", "knee": knee, "knee_filtered": knee,
             "ankle": ankle, "ankle_filtered": ankle, "valid": math.isfinite(knee),
             "ankle_valid": True, "visibility": 0.95, "fps": 30.0,
             "landmarks": landmarks, "frame_aspect": SIM_ASPECT,
+            "world_landmarks": world_landmarks,
         })
 
     @pyqtSlot(dict)

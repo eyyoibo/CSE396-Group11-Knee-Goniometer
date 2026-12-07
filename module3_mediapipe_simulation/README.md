@@ -98,7 +98,7 @@ Press `q` or `ESC` to stop. Useful options: `--width/--height/--fps` (default 12
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
 
-Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles, the full pose (`landmarks`: 33 `(x, y, z, visibility)` tuples, plus `frame_aspect`) and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
+Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles, the full pose (`landmarks`: 33 `(x, y, z, visibility)` tuples, plus `frame_aspect`, and `world_landmarks`: the same pose in metres centred between the hips, or `None`) and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
 
 ### Which camera index?
 

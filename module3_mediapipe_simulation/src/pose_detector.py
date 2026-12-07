@@ -112,6 +112,8 @@ class PoseDetector:
         self._landmarker: Any = None
         self._last_timestamp_ms: int = -1
         self._current_side: Optional[str] = None
+        # Metric, hip-centred landmarks of the last detect_landmarks() call (None = no person).
+        self.last_world_landmarks: Optional[Sequence[Any]] = None
 
     # ------------------------------------------------------------------
     # MediaPipe inference
@@ -155,7 +157,9 @@ class PoseDetector:
 
         Returns:
             The 33 normalized landmarks of the detected person (objects with
-            ``x``, ``y``, ``visibility``), or None if no person was found.
+            ``x``, ``y``, ``visibility``), or None if no person was found. The metric
+            world landmarks of the same frame (metres, origin at the hip centre, y down)
+            are left in ``last_world_landmarks``.
         """
         import cv2
         import mediapipe as mp
@@ -171,7 +175,11 @@ class PoseDetector:
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
         result = self._landmarker.detect_for_video(image, timestamp_ms)
 
+        world = getattr(result, "pose_world_landmarks", None)
+        self.last_world_landmarks = world[0] if world else None
+
         if not result.pose_landmarks:
+            self.last_world_landmarks = None
             return None
         return result.pose_landmarks[0]
 
