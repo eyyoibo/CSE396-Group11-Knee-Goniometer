@@ -24,10 +24,11 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `module2_interface_rmse/test_analysis_engine.py` | Module 2 | Sliding-window RMSE / MAE, Bland-Altman bias, SD and limits of agreement, NaN masking, peak discrepancy at maximum flexion, PNG export of the figure |
 | `module2_interface_rmse/test_comparison.py` | Module 2 | Encoder history on the PC clock, linear interpolation, camera pairing, window and session statistics, peak discrepancy |
 | `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
+| `module2_interface_rmse/test_pose_retarget.py` | Module 2 | Camera landmarks to figure pose: round trip, mirrored person, hidden joints, fixed body size, smoothing |
 | `module2_interface_rmse/test_figure3d.py` | Module 2 | Pure 3D geometry of the stick figure: leg maths, orbit camera, projection, figure parts, leg dragging on the screen (no Qt widget is shown) |
 | `module2_interface_rmse/test_simulated_link.py` | Module 2 | Built-in ESP32 simulator: idle until `S`, valid packets, `Z` zeroing, and the `R` / `F` / `G` / `D` / `C` settings commands |
 | `module3_mediapipe_simulation/test_angle_calculator.py` | Module 3 | 2D vector dot-product angle, degenerate geometry, ankle angle, zero-phase Butterworth filter, interpolation onto encoder timestamps |
-| `module3_mediapipe_simulation/test_pose_pipeline.py` | Module 3 | Normalized-to-pixel conversion, landmark extraction, camera-facing leg selection with hysteresis, visibility screening, causal online filters, `analyze_landmarks()` with fake landmarks |
+| `module3_mediapipe_simulation/test_pose_pipeline.py` | Module 3 | Normalized-to-pixel conversion, landmark extraction, camera-facing leg selection with hysteresis, visibility screening, causal online filters, `analyze_landmarks()` with fake landmarks, `landmarks_as_tuples()` |
 | `module3_mediapipe_simulation/test_simulation_renderer.py` | Module 3 | Skeleton overlay, angle arc and HUD drawing on a synthetic frame |
 | `shared/test_packet_parser.py` | Shared | 28-byte packet parsing, CRC verification, header search, malformed input rejection |
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
