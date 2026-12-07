@@ -46,6 +46,9 @@ This module provides a responsive PyQt6 desktop application designed to acquire,
 | `src/analysis_engine.py` | Sliding-window RMSE/MAE and post-hoc Bland-Altman statistical methods |
 | `src/comparison.py` | Encoder history on the PC clock, camera-to-encoder pairing and interpolation, window and session statistics |
 | `src/camera_worker.py` | Module 3's pose stream in a `QThread` (`CameraWorker`) and background camera discovery (`CameraScanner`) |
+| `src/figure_panel.py` | The figure area: a segmented **2D \| 3D** switch (2D is the default) over the two views; only the visible view is fed, the hidden one catches up when shown |
+| `src/stick_figure_2d.py` | 2D side-view stick figure with the dashed camera leg; drag the leg in simulator mode (pure leg geometry is unit-tested) |
+| `src/body_motion.py` | Qt-free camera-to-skeleton conversion for the 3D character: world landmarks in one body frame, visibility hysteresis 0.5 / 0.3, One Euro smoothing, 1 s hold then ease to the rest pose, root and ground, encoder knee override (hinge, 0–160°) |
 | `src/stick_figure.py` | 3D stick figure widget (rotate with the mouse, drag the leg in simulator mode) driven by the encoder knees and the camera leg |
 | `src/figure3d.py` | Pure 3D geometry behind the stick figure: leg maths, orbit camera, perspective projection, leg dragging on the screen, `Pose` (segment directions) |
 | `src/pose_retarget.py` | Turns the 33 camera landmarks into a `Pose` for the figure (fixed body size, visibility check, smoothing) and makes fake landmarks for the simulated camera |
@@ -92,7 +95,7 @@ The window combines both measurement chains:
 | Device settings (Module 1) | Changes the firmware's encoder settings live: stream rate, PCNT glitch filter, brace ratio, per-encoder direction, angle clamping |
 | Camera (Module 3) | Camera source, measured leg (auto = the leg facing the camera), latency compensation, start / stop |
 | Encoder vs camera | Current encoder and camera angle of the camera leg, their difference, **MAE / RMSE / bias over the last 5 s** (green < 3°, amber 3–6°, red > 6°), valid pair ratio, **session Bland–Altman bias and 95 % limits of agreement**, **peak discrepancy at maximum flexion**, camera ankle angle |
-| Stick figure | Side-view figure: both knees follow the encoders, the camera leg (knee + ankle) is drawn dashed on top. Standing or sitting posture |
+| Stick figure | Switch **2D \| 3D** above the figure (2D by default; the choice is kept while the program runs and never interrupts the serial link, the camera, the recording or the RMSE). 2D: side-view figure: both knees follow the encoders, the camera leg (knee + ankle) is drawn dashed on top. Standing or sitting posture |
 | Camera preview | Live annotated camera image (skeleton, knee arc, foot segment and ankle angle) |
 | Tabs | Knee angles (encoders + camera), Difference (camera − encoder), Ankle, Encoder counts, Velocity (dN per sample), Bland–Altman scatter with PNG export |
 

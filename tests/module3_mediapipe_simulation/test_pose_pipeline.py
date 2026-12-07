@@ -275,6 +275,37 @@ class TestLandmarksAsTuples:
         assert out == [(0.4, 0.6, 0.0, 0.0)]
 
 
+class TestWorldLandmarks:
+    """``PoseDetector`` keeps the metric world landmarks next to the normalized ones."""
+
+    @staticmethod
+    def _detector(result):
+        from module3_mediapipe_simulation.src.pose_detector import PoseDetector
+        det = PoseDetector()
+        det._landmarker = SimpleNamespace(detect_for_video=lambda image, ts: result)
+        return det
+
+    def test_world_landmarks_are_stored_and_return_value_is_unchanged(self):
+        np = pytest.importorskip("numpy")
+        pytest.importorskip("cv2")
+        pytest.importorskip("mediapipe")
+        norm = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=1.0)] * 33
+        world = [SimpleNamespace(x=0.1, y=-0.2, z=0.3, visibility=0.9)] * 33
+        det = self._detector(SimpleNamespace(pose_landmarks=[norm], pose_world_landmarks=[world]))
+        frame = np.zeros((8, 8, 3), np.uint8)
+        assert det.detect_landmarks(frame, 0) is norm
+        assert det.last_world_landmarks is world
+
+    def test_no_person_clears_the_world_landmarks(self):
+        np = pytest.importorskip("numpy")
+        pytest.importorskip("cv2")
+        pytest.importorskip("mediapipe")
+        det = self._detector(SimpleNamespace(pose_landmarks=[], pose_world_landmarks=[]))
+        det.last_world_landmarks = ["stale"]
+        assert det.detect_landmarks(np.zeros((8, 8, 3), np.uint8), 0) is None
+        assert det.last_world_landmarks is None
+
+
 class TestCaptureBackends:
     @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
     def test_every_system_uses_only_the_default_backend(self, monkeypatch, platform):
