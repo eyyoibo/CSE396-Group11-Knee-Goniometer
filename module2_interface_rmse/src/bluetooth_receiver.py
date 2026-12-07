@@ -100,8 +100,12 @@ class SimulatedLink:
         self._clamp = False
         self._filter_ns = 1000
         self._line = ""  # accumulates a settings line until its terminator
+        # Raw counts held by set_manual_knee(); None = automatic squat motion.
+        self._manual_counts: Optional[tuple] = None
 
     def _sample_counts(self) -> tuple:
+        if self._manual_counts is not None:
+            return self._manual_counts
         elapsed = time.monotonic() - self._t0
         left = self._gen.generate_angle(elapsed)
         right = left + self._gen.config.left_right_offset
@@ -109,6 +113,27 @@ class SimulatedLink:
             self._base_counts[0] + self._gen.angle_to_counts(left),
             self._base_counts[1] + self._gen.angle_to_counts(right),
         )
+
+    def _counts_for(self, angle: float, offset: int, direction: int) -> int:
+        """Inverse of _angle(): the raw count that displays ``angle`` degrees."""
+        return offset + round(angle / (direction * DEG_PER_COUNT * self._ratio))
+
+    def set_manual_knee(self, angle_deg: Optional[float]) -> None:
+        """
+        Holds both simulated knees at a displayed angle (None = automatic motion).
+
+        The hold is stored as raw counts, so later 'Z', 'G' and 'D' commands
+        affect it exactly as they would a real, stationary leg.
+        """
+        with self._lock:
+            if angle_deg is None:
+                self._manual_counts = None
+                return
+            right_deg = angle_deg + self._gen.config.left_right_offset
+            self._manual_counts = (
+                self._counts_for(angle_deg, self._offsets[0], self._directions[0]),
+                self._counts_for(right_deg, self._offsets[1], self._directions[1]),
+            )
 
     def _angle(self, counts: int, offset: int, direction: int) -> float:
         """Same conversion as calculate_angle_from_counts() in the firmware."""
@@ -271,6 +296,19 @@ class BluetoothReceiver(QThread):
             return True
         except Exception:
             return False
+
+    def set_manual_knee(self, angle_deg: Optional[float]) -> bool:
+        """
+        Simulator only: holds the simulated knees at ``angle_deg`` (None = automatic).
+
+        Returns:
+            True if the link is the simulator and accepted the request.
+        """
+        handle = self._serial_handle
+        if not isinstance(handle, SimulatedLink):
+            return False
+        handle.set_manual_knee(angle_deg)
+        return True
 
     def stop(self) -> None:
         """Stops worker execution and closes serial handle."""
