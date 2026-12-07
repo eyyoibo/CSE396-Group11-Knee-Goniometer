@@ -150,6 +150,17 @@ npx expo start --dev-client
 
 Rebuild with `npx expo run:android` only after adding or updating a native dependency.
 
+### Release APK (GitHub Actions)
+
+The workflow `.github/workflows/mobile-apk.yml` builds an installable APK on a Linux runner, so no Android SDK is needed on the team's computers. Push a tag named `mobile-v<version>`:
+
+```bash
+git tag mobile-v1.0.0
+git push origin mobile-v1.0.0
+```
+
+It runs `npm run verify`, builds the release APK (arm64-v8a and armeabi-v7a) and publishes it as a pre-release on the repository's Releases page. "Run workflow" on the Actions tab builds it without a release (the APK is kept as a workflow artifact). The APK is signed with the Expo template's debug key: it installs on any phone that allows unknown sources, but it is not a Play Store build.
+
 ## Scripts
 
 | Command | What it does |

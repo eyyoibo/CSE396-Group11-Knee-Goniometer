@@ -17,7 +17,7 @@ export interface SavedDevice {
 export interface AppSettings {
   /** On launch, connect to lastDevice automatically (Bluetooth only). */
   autoConnect: boolean;
-  /** Unit for numeric angle read-outs. Gauge scale, chart and CSV stay in degrees. */
+  /** Unit for numeric angle read-outs. Charts, the simulations and CSV files stay in degrees. */
   angleUnit: AngleUnit;
   /** Data source chosen last time; restored on launch. */
   lastSourceKind: DataSourceKind;
