@@ -161,6 +161,39 @@ The suite checks the CRC reference vector `0x29B1`, the issue_04 bench angles
 28-byte layout and the consistency of `config.h` with
 `telemetry_packet.h`. It runs in CI on every push.
 
+## Guided Bench Test (real board, USB or Bluetooth)
+
+```bat
+run\module1_bench_test.bat --port COM7 --side both          :: USB console
+run\module1_bench_test.bat --bluetooth COM6 --side both     :: Bluetooth SPP
+```
+
+With `--bluetooth` (the paired ESP32's *Outgoing* COM port) the script sends
+`S` and `Z`, decodes the 28-byte packets with `shared/packet_parser.py`, also
+grades the packet rate (~50 Hz), lost packets (< 1 %) and CRC errors, and
+sends `P` at the end. Close the Module 2 window or the phone app first: the
+ESP32 accepts one Bluetooth client at a time.
+
+`scripts/module1_bench_test.py` reads the same console lines and walks
+through the hardware checks step by step, asking you to turn each shaft:
+
+| Step | Pass criterion |
+|---|---|
+| Link | Console lines at ~5 Hz (USB) / packets at ~50 Hz (Bluetooth) |
+| Still (10 s) | Count spread ≤ 2 |
+| Direction | Forward and backward turns count with opposite signs |
+| Full turn (marked) | 20 000 counts ± 1 % |
+| 10 swings, back to the mark | Within ± 10 counts (± 0.18°) |
+| Cable wiggle (10 s) | Count spread ≤ 2 |
+| Crosstalk (`--side both`) | The other encoder stays within 2 counts |
+| Lost packets / CRC errors (Bluetooth) | < 1 % / 0 |
+| Reboots | None |
+
+It prints a PASS / WARN / FAIL summary with hints and saves every reading to
+`module1_bench_log.csv`. Add `--live` to skip the steps and just watch both
+angles (and counts, rate, lost packets) on one updating line. Each step measures the change from its own starting
+count, so the result does not depend on the power-up position.
+
 ## Terminal Test (real board, no Bluetooth or GUI needed)
 
 ```bat
