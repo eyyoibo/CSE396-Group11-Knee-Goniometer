@@ -1,9 +1,15 @@
 """
 Stick Figure Widget — 3D Leg Animation
 
-Draws a 3D stick figure whose knees follow the encoder angles. The camera leg
-(MediaPipe knee and ankle) is drawn as a thin dashed leg next to the matching
-encoder leg, so the two measurements can be compared at a glance.
+Draws a 3D figure with two sources:
+
+* encoders (default): the knees follow the encoder angles, and the camera leg
+  (MediaPipe knee and ankle) is a thin dashed leg next to the matching encoder
+  leg, so the two measurements can be compared at a glance;
+* camera pose: from the first detected person until the camera is stopped, the whole
+  figure copies the person in front of the camera (both legs, torso, arms, head). If
+  the person leaves the picture the figure holds its last pose and the label says so,
+  instead of jumping back to the encoder figure.
 
 The view can be turned with the mouse (drag = rotate, wheel = zoom). The maths
 (3D model, orbit camera, perspective, dragging a leg) lives in ``figure3d.py`` and
@@ -13,7 +19,8 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import math
-from typing import List, Tuple, Union
+import time
+from typing import List, Optional, Sequence, Tuple, Union
 
 from .figure3d import (
     Ball,
@@ -24,15 +31,18 @@ from .figure3d import (
     figure_parts,
     figure_pivot,
     floor_lines,
+    grounded_pose_parts,
     knee_angle_from_screen,
     shadow_bones,
     HIP_HALF_WIDTH,
 )
+from .pose_retarget import Landmark, PoseTracker
 
 GRAB_RADIUS_PX = 14.0  # how close a click must be to the leg to grab it
+POSE_STALE_S = 0.5  # without a new camera pose for this long, the person counts as lost
 
 try:  # the widget needs Qt; the geometry in figure3d.py does not
-    from PyQt6.QtCore import QPointF, Qt, pyqtSignal
+    from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
     from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPolygonF,
                              QRadialGradient)
     from PyQt6.QtWidgets import QWidget
@@ -79,6 +89,10 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         self.cam_knee = math.nan
         self.cam_ankle = math.nan
         self._camera = Camera3D()
+        self._tracker = PoseTracker()
+        self._pose = None  # latest smoothed pose from the camera landmarks
+        self._pose_time = -math.inf
+        self._user_rotated = False  # the user turned the view, so leave it alone
         self._drag_enabled = False
         self._dragging = False  # a leg is being dragged
         self._orbiting = False  # the view is being rotated
@@ -103,7 +117,46 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
 
     def reset_view(self) -> None:
         self._camera.reset_view()
+        self._user_rotated = False
         self.update()
+
+    def set_camera_pose(self, landmarks: Optional[Sequence[Landmark]], aspect: float) -> None:
+        """
+        Feeds one camera frame: the figure copies the person while frames keep coming.
+
+        Args:
+            landmarks: the 33 ``(x, y, z, visibility)`` MediaPipe landmarks, or None if no
+                person was found (the last pose is held).
+            aspect: frame width / height.
+        """
+        pose = self._tracker.update(landmarks, aspect)
+        if pose is None:
+            return
+        if not self._pose_active() and not self._user_rotated:
+            self._camera.yaw_deg, self._camera.pitch_deg, self._camera.zoom = 0.0, 0.0, 1.0
+        self._pose, self._pose_time = pose, time.monotonic()
+        self.update()
+
+    def clear_camera_pose(self) -> None:
+        """The camera stopped: back to the encoder figure and the default view."""
+        was_active = self._pose_active()
+        self._tracker.reset()
+        self._pose = None
+        if was_active and not self._user_rotated:
+            self._camera.reset_view()
+        self.update()
+
+    def _pose_active(self) -> bool:
+        """The figure follows the camera (from the first detected person until stop)."""
+        return self._pose is not None
+
+    def _pose_fresh(self) -> bool:
+        """A camera pose arrived within the last POSE_STALE_S seconds."""
+        return time.monotonic() - self._pose_time < POSE_STALE_S
+
+    def _shows_sitting(self) -> bool:
+        """The seat and the sitting posture belong to the encoder figure only."""
+        return self.sitting and not self._pose_active()
 
     # ---- shared by painting and mouse picking ---------------------------------
     def _sync_camera(self) -> Camera3D:
@@ -112,16 +165,21 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         top, bottom = 56.0, 34.0  # room for the labels above and the hint below
         avail = max(60.0, h - top - bottom)
         cam = self._camera
-        cam.scale = min(w / 2.8, avail / (body_height(self.sitting) + 0.15))
+        sitting = self._shows_sitting()
+        cam.scale = min(w / 2.8, avail / (body_height(sitting) + 0.15))
         cam.center = (w / 2.0, top + avail / 2.0)
-        cam.pivot = figure_pivot(self.sitting)
+        cam.pivot = figure_pivot(sitting)
         return cam
 
     def _parts(self) -> Tuple[List[Bone], List[Ball]]:
+        if self._pose_active():
+            return grounded_pose_parts(self._pose)
         return figure_parts(self.enc_left, self.enc_right, self.sitting,
                             self.cam_side, self.cam_knee, self.cam_ankle)
 
     def _left_leg_hit(self, point: Tuple[float, float]) -> bool:
+        if self._pose_active():  # the figure follows the camera, not the mouse
+            return False
         cam = self._sync_camera()
         bones, _balls = self._parts()
         for b in bones:
@@ -149,6 +207,7 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         if button in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton,
                       Qt.MouseButton.MiddleButton):
             self._orbiting = True
+            self._user_rotated = True
             self._last_pos = point
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
@@ -263,10 +322,11 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
 
         # floor grid and the shadow of the figure
         p.setPen(self._pen(QColor(128, 128, 128, 70), 1.0))
-        for a, b in floor_lines(self.sitting):
+        sitting = self._shows_sitting()
+        for a, b in floor_lines(sitting):
             pa, pb = cam.project(a), cam.project(b)
             p.drawLine(QPointF(pa.x, pa.y), QPointF(pb.x, pb.y))
-        for bone in shadow_bones(bones, self.sitting):
+        for bone in shadow_bones(bones, sitting):
             self._draw_bone(p, cam, bone, ink)
 
         # the figure, far parts first so near parts cover them
@@ -286,6 +346,15 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         f = QFont()
         f.setPointSize(10)
         p.setFont(f)
+        live = self._pose_active()
+        if live and self._pose_fresh():
+            text, color = "Model: camera pose", self.COLOR_CAMERA
+        elif live:
+            text, color = "Model: camera pose · no person seen", "#FFB74D"
+        else:
+            text, color = "Model: encoders", "#8a93a1"
+        p.setPen(QColor(color))
+        p.drawText(QRectF(0.0, 4.0, self.width() - 8.0, 16.0), Qt.AlignmentFlag.AlignRight, text)
         y = 18
         for text, color in (
             (f"Encoder L  {self._fmt(self.enc_left)}", self.COLOR_LEFT),
@@ -301,7 +370,7 @@ class StickFigureWidget(QWidget):  # type: ignore[misc]
         p.setPen(QColor("#8a93a1"))
         h = self.height()
         p.drawText(8, h - 6, "Rotate: drag · Zoom: wheel · Reset: right double-click")
-        if self._drag_enabled:
+        if self._drag_enabled and not live:
             p.drawText(8, h - 20, "Drag the leg to move it · double-click: auto motion")
 
     @staticmethod

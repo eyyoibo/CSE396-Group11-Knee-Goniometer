@@ -1,6 +1,7 @@
 """Tests for the pure 3D geometry of module2_interface_rmse.src.figure3d."""
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -23,10 +24,14 @@ from module2_interface_rmse.src.figure3d import (
     figure_parts,
     figure_pivot,
     floor_lines,
+    ground_offset,
     ground_y,
+    grounded_pose_parts,
     knee_angle_from_screen,
     leg_points,
     leg_points_3d,
+    encoder_pose,
+    pose_joints,
     shadow_bones,
 )
 
@@ -240,3 +245,43 @@ class TestKneeAngleFromScreen:
         knee = cam.project((0.0, THIGH, HIP_HALF_WIDTH))
         got = knee_angle_from_screen(cam, HIP_HALF_WIDTH, (knee.x, knee.y - 300))
         assert got == MAX_DRAG_KNEE_DEG
+
+
+def _lowest_foot_point(parts):
+    bones, _balls = parts
+    return max(max(b.a[1], b.b[1]) for b in bones if b.role in ("left", "right"))
+
+
+class TestGroundContact:
+    def test_a_straight_upright_figure_is_not_moved(self):
+        assert ground_offset(encoder_pose(0.0, 0.0)) == pytest.approx(0.0, abs=1e-9)
+
+    def test_bent_knees_lower_the_hips_so_the_feet_stay_on_the_floor(self):
+        pose = encoder_pose(90.0, 90.0)
+        assert ground_offset(pose) > 0.3
+        lowest = _lowest_foot_point(grounded_pose_parts(pose))
+        assert lowest == pytest.approx(_lowest_foot_point(grounded_pose_parts(
+            encoder_pose(0.0, 0.0))), abs=0.1)  # the sole bottoms line up
+
+    def test_a_lifted_leg_does_not_pull_the_body_down(self):
+        # the right leg stands straight, the left one is bent: the right foot is the lowest
+        assert ground_offset(encoder_pose(90.0, 0.0)) == pytest.approx(0.0, abs=1e-9)
+
+    def test_the_lowest_ankle_or_toe_always_reaches_the_floor_level(self):
+        floor = max(pose_joints(encoder_pose(0.0, 0.0))[f"{r}_{k}"][1]
+                    for r in ("left", "right") for k in ("ankle", "toe"))
+        for knee in (0.0, 30.0, 60.0, 100.0):
+            pose = encoder_pose(knee, knee)
+            joints = pose_joints(pose)
+            low = max(joints[f"{r}_{k}"][1] for r in ("left", "right") for k in ("ankle", "toe"))
+            assert low + ground_offset(pose) == pytest.approx(floor)
+
+    def test_the_whole_body_moves_by_the_same_amount(self):
+        pose = encoder_pose(80.0, 80.0)
+        dy = ground_offset(pose)
+        plain, grounded = figure_parts(80.0, 80.0)[0], grounded_pose_parts(pose)[0]
+        head_plain = next(b for b in plain if b.role == "skin")
+        head_grounded = next(b for b in grounded if b.role == "skin")
+        assert head_grounded.a[1] - head_plain.a[1] == pytest.approx(dy)
+        assert head_grounded.a[0] == head_plain.a[0]
+        assert replace(head_grounded, a=head_plain.a, b=head_plain.b) == head_plain

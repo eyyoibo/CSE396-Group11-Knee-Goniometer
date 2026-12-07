@@ -21,7 +21,7 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 Point = Tuple[float, float]
@@ -188,6 +188,171 @@ def _leg_parts(role: str, pts: Dict[str, Vec3], bones: List[Bone], balls: List[B
         balls.append(Ball(role, pts[key], radius))
 
 
+# ---- small vector helpers ---------------------------------------------------------
+def vadd(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def vsub(a: Vec3, b: Vec3) -> Vec3:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def vscale(a: Vec3, k: float) -> Vec3:
+    return (a[0] * k, a[1] * k, a[2] * k)
+
+
+def vdot(a: Vec3, b: Vec3) -> float:
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def vunit(a: Vec3, fallback: Vec3 = (0.0, 1.0, 0.0)) -> Vec3:
+    """``a`` scaled to length 1; ``fallback`` if it is (almost) zero or not finite."""
+    n = math.sqrt(vdot(a, a))
+    if not math.isfinite(n) or n < 1e-9:
+        return fallback
+    return (a[0] / n, a[1] / n, a[2] / n)
+
+
+# ---- a pose: directions only, so any source can drive the same figure -----------------
+UPPER_ARM, FOREARM = 0.46, 0.38  # segment lengths in body units
+REST_UPPER_ARM = vunit((0.05, 0.46, 0.0))
+REST_FOREARM = vunit((0.16, 0.34, 0.0))
+REST_NOSE = vunit((HEAD_RADIUS - 0.01, 0.03, 0.0))
+
+
+@dataclass(frozen=True)
+class Pose:
+    """
+    Where every body segment points, as unit vectors in world axes.
+
+    The figure is rebuilt from these directions with fixed segment lengths, so a
+    noisy source (the camera) can never stretch or shrink the body. ``up`` runs
+    from the hips to the shoulders, ``lateral`` from the right side to the left.
+    The leg and arm dicts have the keys ``"left"`` and ``"right"``.
+    """
+
+    up: Vec3
+    lateral: Vec3
+    thigh: Dict[str, Vec3]  # hip -> knee
+    shank: Dict[str, Vec3]  # knee -> ankle
+    foot: Dict[str, Vec3]  # ankle -> toe
+    upper_arm: Dict[str, Vec3]  # shoulder -> elbow
+    forearm: Dict[str, Vec3]  # elbow -> hand
+    nose: Vec3  # head centre -> nose
+
+
+def encoder_pose(enc_left: float, enc_right: float, sitting: bool = False,
+                 cam_side: str = "", cam_ankle: float = math.nan) -> Pose:
+    """The upright figure whose knees are bent by the two encoder angles."""
+    thigh, shank, foot = {}, {}, {}
+    for role, knee in (("left", enc_left), ("right", enc_right)):
+        ankle = cam_ankle if role == cam_side else 0.0
+        pts = leg_points_3d(0.0, knee, ankle, sitting)
+        thigh[role] = vunit(vsub(pts["knee"], pts["hip"]))
+        shank[role] = vunit(vsub(pts["ankle"], pts["knee"]))
+        foot[role] = vunit(vsub(pts["toe"], pts["ankle"]))
+    both = {"left": REST_UPPER_ARM, "right": REST_UPPER_ARM}
+    return Pose(up=(0.0, -1.0, 0.0), lateral=(0.0, 0.0, 1.0), thigh=thigh, shank=shank,
+                foot=foot, upper_arm=both, forearm={"left": REST_FOREARM, "right": REST_FOREARM},
+                nose=REST_NOSE)
+
+
+def pose_joints(pose: Pose) -> Dict[str, Vec3]:
+    """
+    Joint positions of a pose with the hip centre at the origin.
+
+    Keys: ``top`` (middle of the shoulders), ``head``, ``nose`` and, for each side,
+    ``<side>_shoulder`` / ``_elbow`` / ``_hand`` / ``_hip`` / ``_knee`` / ``_ankle`` / ``_toe``.
+    """
+    top = vscale(pose.up, TORSO)
+    head = vadd(top, vscale(pose.up, HEAD_RISE))
+    joints: Dict[str, Vec3] = {
+        "top": top, "head": head,
+        "nose": vadd(head, vscale(pose.nose, HEAD_RADIUS - 0.005)),
+    }
+    for role, sign in (("right", -1.0), ("left", 1.0)):
+        shoulder = vadd(top, vscale(pose.lateral, sign * SHOULDER_HALF_WIDTH))
+        elbow = vadd(shoulder, vscale(pose.upper_arm[role], UPPER_ARM))
+        hip = vscale(pose.lateral, sign * HIP_HALF_WIDTH)
+        knee = vadd(hip, vscale(pose.thigh[role], THIGH))
+        ankle = vadd(knee, vscale(pose.shank[role], SHANK))
+        joints.update({
+            f"{role}_shoulder": shoulder, f"{role}_elbow": elbow,
+            f"{role}_hand": vadd(elbow, vscale(pose.forearm[role], FOREARM)),
+            f"{role}_hip": hip, f"{role}_knee": knee, f"{role}_ankle": ankle,
+            f"{role}_toe": vadd(ankle, vscale(pose.foot[role], FOOT)),
+        })
+    return joints
+
+
+def knee_flexion_deg(pose: Pose, role: str) -> float:
+    """Knee flexion of one leg of a pose: the angle between thigh and shank directions."""
+    c = max(-1.0, min(1.0, vdot(pose.thigh[role], pose.shank[role])))
+    return math.degrees(math.acos(c))
+
+
+def pose_parts(pose: Pose) -> Tuple[List[Bone], List[Ball]]:
+    """Bones and balls of a figure in the given pose, with the hips at the origin."""
+    bones: List[Bone] = []
+    balls: List[Ball] = []
+    j = pose_joints(pose)
+    up, top = pose.up, j["top"]
+
+    # pelvis and torso: wide hips, narrow waist, broad chest
+    bones.append(Bone("pants", vscale(up, -0.03), vscale(up, 0.42), 0.31, False, 0.27))
+    bones.append(Bone("shirt", vscale(up, 0.42), vscale(up, TORSO - 0.06), 0.27, False, 0.34))
+    bones.append(Bone("shirt", j["right_shoulder"], j["left_shoulder"], 0.11))
+
+    # neck, head and a nose, so the facing direction is visible from every side
+    bones.append(Bone("skin", top, vadd(top, vscale(up, 0.14)), 0.10))
+    balls.append(Ball("skin", j["head"], HEAD_RADIUS))
+    balls.append(Ball("skin", j["nose"], 0.04))
+
+    for role in ("right", "left"):
+        # arms: short sleeves, bare forearms, hands
+        balls.append(Ball("shirt", j[f"{role}_shoulder"], 0.075))
+        bones.append(Bone("shirt", j[f"{role}_shoulder"], j[f"{role}_elbow"], 0.12, False, 0.09))
+        bones.append(Bone("skin", j[f"{role}_elbow"], j[f"{role}_hand"], 0.075, False, 0.055))
+        balls.append(Ball("skin", j[f"{role}_elbow"], 0.04))
+        balls.append(Ball("skin", j[f"{role}_hand"], 0.05))
+        _leg_parts(role, {"hip": j[f"{role}_hip"], "knee": j[f"{role}_knee"],
+                          "ankle": j[f"{role}_ankle"], "toe": j[f"{role}_toe"]}, bones, balls)
+    return bones, balls
+
+
+def _foot_bottom(pose: Pose) -> float:
+    """World y (downwards) of the lowest point of the two feet: ankle or toe."""
+    j = pose_joints(pose)
+    return max(j[f"{role}_{point}"][1] for role in ("left", "right")
+               for point in ("ankle", "toe"))
+
+
+def ground_offset(pose: Pose) -> float:
+    """
+    How far (downwards, in body units) a pose must move so its lowest foot
+    stands on the floor.
+
+    ``pose_joints`` keeps the hip centre at the origin, which is right for a
+    straight standing leg only. When the knees bend (a squat, a lunge) or the body
+    bends, the hips come closer to the floor, so without this shift the feet would
+    hang in the air. The shift is zero for a straight, upright figure and also when
+    one leg is lifted, as the other foot is then the one on the floor.
+    """
+    return _foot_bottom(encoder_pose(0.0, 0.0)) - _foot_bottom(pose)
+
+
+def grounded_pose_parts(pose: Pose) -> Tuple[List[Bone], List[Ball]]:
+    """``pose_parts`` moved down so that the lowest foot stands on the floor."""
+    bones, balls = pose_parts(pose)
+    dy = ground_offset(pose)
+
+    def lower(v: Vec3) -> Vec3:
+        return (v[0], v[1] + dy, v[2])
+
+    return ([replace(b, a=lower(b.a), b=lower(b.b)) for b in bones],
+            [replace(b, center=lower(b.center)) for b in balls])
+
+
 def figure_parts(enc_left: float, enc_right: float, sitting: bool = False,
                  cam_side: str = "", cam_knee: float = math.nan,
                  cam_ankle: float = math.nan) -> Tuple[List[Bone], List[Ball]]:
@@ -197,37 +362,7 @@ def figure_parts(enc_left: float, enc_right: float, sitting: bool = False,
     The two encoder legs are solid; the camera leg (MediaPipe knee and ankle) is
     a thin dashed leg just outside the matching encoder leg.
     """
-    bones: List[Bone] = []
-    balls: List[Ball] = []
-    top = -TORSO  # shoulder line
-
-    # pelvis and torso: wide hips, narrow waist, broad chest
-    bones.append(Bone("pants", (0.0, 0.03, 0.0), (0.0, -0.42, 0.0), 0.31, False, 0.27))
-    bones.append(Bone("shirt", (0.0, -0.42, 0.0), (0.0, top + 0.06, 0.0), 0.27, False, 0.34))
-    bones.append(Bone("shirt", (0.0, top, -SHOULDER_HALF_WIDTH),
-                      (0.0, top, SHOULDER_HALF_WIDTH), 0.11))
-
-    # neck, head and a nose, so the facing direction is visible from every side
-    bones.append(Bone("skin", (0.0, top, 0.0), (0.0, top - 0.14, 0.0), 0.10))
-    head = (0.0, top - HEAD_RISE, 0.0)
-    balls.append(Ball("skin", head, HEAD_RADIUS))
-    balls.append(Ball("skin", (HEAD_RADIUS - 0.01, head[1] + 0.03, 0.0), 0.04))
-
-    # arms: short sleeves, bare forearms, hands
-    for z in (-SHOULDER_HALF_WIDTH, SHOULDER_HALF_WIDTH):
-        shoulder = (0.0, top, z)
-        elbow = (0.05, top + 0.46, z)
-        hand = (0.21, top + 0.80, z)
-        balls.append(Ball("shirt", shoulder, 0.075))
-        bones.append(Bone("shirt", shoulder, elbow, 0.12, False, 0.09))
-        bones.append(Bone("skin", elbow, hand, 0.075, False, 0.055))
-        balls.append(Ball("skin", elbow, 0.04))
-        balls.append(Ball("skin", hand, 0.05))
-
-    for role, knee, z in (("right", enc_right, -HIP_HALF_WIDTH),
-                          ("left", enc_left, HIP_HALF_WIDTH)):
-        ankle = cam_ankle if role == cam_side else 0.0
-        _leg_parts(role, leg_points_3d(z, knee, ankle, sitting), bones, balls)
+    bones, balls = pose_parts(encoder_pose(enc_left, enc_right, sitting, cam_side, cam_ankle))
 
     if cam_side in ("left", "right") and math.isfinite(cam_knee):
         sign = 1.0 if cam_side == "left" else -1.0

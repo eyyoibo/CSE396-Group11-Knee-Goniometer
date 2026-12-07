@@ -36,7 +36,7 @@ import sys
 import time
 from collections import deque
 from pathlib import Path
-from typing import Deque, Optional
+from typing import Deque, Optional, Sequence
 
 import numpy as np
 import pyqtgraph as pg
@@ -56,6 +56,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStatusBar,
     QTabWidget,
@@ -70,7 +71,9 @@ from .bluetooth_receiver import SIMULATOR_PORT, BluetoothReceiver
 from .camera_worker import CameraScanner, CameraWorker
 from .comparison import CameraPairer, EncoderHistory, LiveComparison
 from .csv_logger import CSVLogger
+from .figure3d import encoder_pose
 from .link_stats import LinkStats
+from .pose_retarget import synthetic_landmarks
 from .stick_figure import StickFigureWidget
 
 PLOT_WINDOW_S = 10.0
@@ -88,6 +91,7 @@ COLOR_CAMERA = "#E040FB"
 COLOR_ANKLE = "#26C6DA"
 NAN = float("nan")
 SIM_CAMERA = "sim"
+SIM_ASPECT = 16.0 / 9.0  # frame shape of the simulated camera
 CAMERA_MATCH_S = 0.05  # max age of the camera sample attached to a CSV row
 MAX_CAMERA_INDEX = 5  # highest index the camera scan probes
 # Shown until the first camera scan finishes, and if the scan finds nothing:
@@ -102,6 +106,69 @@ def list_serial_ports() -> list:
     except ImportError:
         return []
     return [(p.device, p.description or "") for p in list_ports.comports()]
+
+
+def reserve_lines(label: QLabel, lines: int) -> None:
+    """
+    Gives a word-wrapped status label room for ``lines`` lines from the start.
+
+    A wrapped label grows and shrinks with its text (for example "Camera on · 9 FPS"
+    becomes "... · 17 FPS" and breaks into a second line); everything below it in the
+    side panel then jumps up and down. With a fixed minimum height the panel stays
+    still, and the text starts at the top of its space.
+    """
+    label.setWordWrap(True)
+    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+    label.setMinimumHeight(lines * label.fontMetrics().lineSpacing() + 2)
+    # A long word (a file path) must never widen the side panel, which would push
+    # every box and button sideways: the label takes the width it is given instead.
+    label.setMinimumWidth(1)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+
+# Section titles (the group box captions) in bold, everything inside them in normal weight,
+# so the panel reads as headings over their controls.
+SECTION_STYLE = """
+QGroupBox { font-weight: bold; }
+QGroupBox QWidget { font-weight: normal; }
+QLabel[emphasis="true"] { font-weight: bold; }
+"""
+
+
+def keep_width(label: QLabel) -> None:
+    """
+    A label whose text changes while the program runs must not change the width of the side
+    panel: it takes the width it is given and clips a text that does not fit.
+    """
+    label.setMinimumWidth(1)
+    label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+
+ALIGNED_BOXES = ("Device settings (Module 1)", "Camera (Module 3)", "Recording (CSV)")
+
+
+def align_form_labels(boxes: Sequence[QGroupBox]) -> None:
+    """
+    Gives the label column of the forms in ``boxes`` the same width.
+
+    Each form sizes its labels to its own longest one ("Stream rate" in one box, "Smoothing"
+    in the next), so the entry fields of the boxes start at different x positions. With one
+    common width they line up in a single column. Only boxes with short labels belong
+    together: one long label ("Peak Δ at max flexion") would push every field to the right.
+    """
+    labels = []
+    for box in boxes:
+        for form in box.findChildren(QFormLayout):
+            for row in range(form.rowCount()):
+                item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+                if item is not None and item.widget() is not None:
+                    labels.append(item.widget())
+    if not labels:
+        return
+    width = max(label.sizeHint().width() for label in labels)
+    for label in labels:
+        label.setMinimumWidth(width)
 
 
 class MainWindow(QMainWindow):
@@ -161,11 +228,24 @@ class MainWindow(QMainWindow):
         self.refresh_ports()
         self._set_connected_ui(False)
         self._init_shortcuts()
+        self.fit_side_panel()
         self.scan_cameras()  # background probe; the UI stays usable meanwhile
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh_view)
         self._timer.start(UI_REFRESH_MS)
+
+    def fit_side_panel(self) -> None:
+        """
+        Makes the side column as wide as its content needs (at least 350 px).
+
+        A fixed 350 px clipped the right side of the boxes on screens with a display scale
+        above 100 % (bigger fonts), because the horizontal scroll bar is off.
+        """
+        scroll = self._side_scroll
+        need = (self._side_widget.minimumSizeHint().width()
+                + scroll.verticalScrollBar().sizeHint().width() + 2 * scroll.frameWidth())
+        scroll.setFixedWidth(max(350, need))
 
     # ------------------------------------------------------------------
     # UI construction
@@ -187,15 +267,23 @@ class MainWindow(QMainWindow):
         side.addStretch(1)
         side_widget = QWidget()
         side_widget.setLayout(side)
+        align_form_labels([box for box in side_widget.findChildren(QGroupBox)
+                           if box.title() in ALIGNED_BOXES])
         scroll = QScrollArea()
         scroll.setWidget(side_widget)
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # Size the column to its content instead of a hard-coded 350 px: with the
-        # horizontal scroll bar off, anything wider than that was clipped on the right.
-        scroll.setFixedWidth(max(350, side_widget.minimumSizeHint().width()
-                                 + scroll.verticalScrollBar().sizeHint().width()
-                                 + 2 * scroll.frameWidth()))
+        scroll.setFixedWidth(350)  # replaced by fit_side_panel() once the window is built
+        scroll.horizontalScrollBar().rangeChanged.connect(
+            lambda _lo, _hi: scroll.horizontalScrollBar().setValue(0))  # never slide sideways
+        self._side_scroll = scroll
+        self._side_widget = side_widget
+        for combo in side_widget.findChildren(QComboBox):
+            # The longest entry (a COM port description) must not decide the panel width.
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(10)
+        self.camera_combo.setMinimumContentsLength(13)
         main_layout.addWidget(scroll)
 
         right = QVBoxLayout()
@@ -206,12 +294,18 @@ class MainWindow(QMainWindow):
         right.addWidget(self._build_plots(), 5)
         main_layout.addLayout(right, 1)
 
+        central.setStyleSheet(SECTION_STYLE)
         self.setStatusBar(QStatusBar(self))
         # Permanent indicators on the right of the status bar (issue_05):
         # link state and throughput, session length, disk logging.
         self.session_label = QLabel("")
         self.session_label.setToolTip(
             "Link state and packet rate · time since connecting · recording state")
+        # Wide enough for the longest text ("Streaming 50 Hz · session 59:59 · REC 999,999
+        # rows"), so the status-bar message on its left does not move when the text changes.
+        self.session_label.setMinimumWidth(self.session_label.fontMetrics().horizontalAdvance(
+            "Streaming 50 Hz   ·   session 59:59   ·   REC 999,999 rows") + 12)
+        self.session_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.statusBar().addPermanentWidget(self.session_label)
         self._refresh_status_indicators()
         self.statusBar().showMessage(
@@ -335,7 +429,7 @@ class MainWindow(QMainWindow):
         self.apply_settings_button = QPushButton("Apply to device")
         self.apply_settings_button.clicked.connect(self.apply_device_settings)
         self.settings_status = QLabel("Not connected")
-        self.settings_status.setWordWrap(True)
+        reserve_lines(self.settings_status, 2)
 
         form.addRow("Stream rate", self.rate_spin)
         form.addRow("Glitch filter", self.filter_spin)
@@ -398,6 +492,10 @@ class MainWindow(QMainWindow):
         for lbl, color in ((self.left_angle_label, COLOR_LEFT),
                            (self.right_angle_label, COLOR_RIGHT)):
             lbl.setFont(big)
+            lbl.setProperty("emphasis", True)  # stays bold under SECTION_STYLE
+            # Room for the widest reading from the start: a label that grows when the numbers
+            # arrive widens the whole side panel and pushes it sideways.
+            lbl.setMinimumWidth(lbl.fontMetrics().horizontalAdvance("-188.88°") + 4)
             lbl.setStyleSheet(f"color: {color}")
         self.left_count_label = QLabel("counts —")
         self.right_count_label = QLabel("counts —")
@@ -424,6 +522,7 @@ class MainWindow(QMainWindow):
         source_row = QHBoxLayout()
         source_row.addWidget(self.camera_combo, 1)
         source_row.addWidget(self.camera_scan_button)
+        source_row.setContentsMargins(0, 0, 0, 0)  # the camera list lines up with the fields below
         source_widget = QWidget()
         source_widget.setLayout(source_row)
         self.side_combo = QComboBox()
@@ -456,7 +555,7 @@ class MainWindow(QMainWindow):
         self.camera_button = QPushButton("Start camera [C]")
         self.camera_button.clicked.connect(self._toggle_camera)
         self.camera_status = QLabel("Camera off")
-        self.camera_status.setWordWrap(True)
+        reserve_lines(self.camera_status, 3)
         form.addRow("Source", source_widget)
         form.addRow("Leg", self.side_combo)
         form.addRow("Latency", self.latency_spin)
@@ -495,6 +594,8 @@ class MainWindow(QMainWindow):
             name.setToolTip(tip)
             if key in ("mae", "rmse"):
                 value.setFont(big)
+                value.setProperty("emphasis", True)
+            keep_width(value)
             form.addRow(name, value)
             self.cmp[key] = value
         reset = QPushButton("Reset comparison")
@@ -547,6 +648,7 @@ class MainWindow(QMainWindow):
             value.setToolTip(tip)
             name = QLabel(label)
             name.setToolTip(tip)
+            keep_width(value)
             form.addRow(name, value)
             self.health[key] = value
         reset = QPushButton("Reset counters")
@@ -563,7 +665,7 @@ class MainWindow(QMainWindow):
         self.record_button.setCheckable(True)
         self.record_button.toggled.connect(self._toggle_recording)
         self.record_label = QLabel("Not recording")
-        self.record_label.setWordWrap(True)
+        reserve_lines(self.record_label, 3)
         form.addRow("Subject", self.subject_edit)
         form.addRow("Task", self.task_edit)
         form.addRow(self.record_button)
@@ -823,7 +925,8 @@ class MainWindow(QMainWindow):
         )
         self._record_path = path
         self.record_button.setText("Stop recording [R]")
-        self.record_label.setText(f"Recording → {path}")
+        self.record_label.setToolTip(str(path))
+        self.record_label.setText(f"Recording → {Path(path).name}")
         if self._receiver is not None and not self._streaming_requested:
             self.send_command("S")
 
@@ -835,7 +938,7 @@ class MainWindow(QMainWindow):
         rows = self._logger.end_session()
         self._logger = None
         self.record_button.setText("Start recording [R]")
-        self.record_label.setText(f"Saved {rows} rows → {self._record_path}")
+        self.record_label.setText(f"Saved {rows} rows → {Path(self._record_path).name}")
 
     # ------------------------------------------------------------------
     # Data path
@@ -1018,6 +1121,7 @@ class MainWindow(QMainWindow):
                 self._stopping_cameras.append(worker)
                 worker.finished.connect(self._forget_stopped_cameras)
         self._last_cam = None
+        self.figure.clear_camera_pose()
         self.camera_combo.setEnabled(True)
         self.camera_scan_button.setEnabled(True)
         self.camera_button.setText("Start camera [C]")
@@ -1069,10 +1173,16 @@ class MainWindow(QMainWindow):
         enc = self._enc_hist.value_at(now - 0.04, "left")
         knee = enc + 2.0 + self._sim_rng.normal(0, 1.5) if math.isfinite(enc) else NAN
         ankle = 8.0 * math.sin(now * 1.3) + self._sim_rng.normal(0, 1.0)
+        landmarks = None
+        if math.isfinite(knee):  # a fake person whose knees follow the encoders
+            enc_right = self._enc_hist.value_at(now - 0.04, "right")
+            right = enc_right if math.isfinite(enc_right) else knee
+            landmarks = synthetic_landmarks(encoder_pose(knee, right), SIM_ASPECT)
         self.on_camera_sample({
             "t": now, "side": "left", "knee": knee, "knee_filtered": knee,
             "ankle": ankle, "ankle_filtered": ankle, "valid": math.isfinite(knee),
             "ankle_valid": True, "visibility": 0.95, "fps": 30.0,
+            "landmarks": landmarks, "frame_aspect": SIM_ASPECT,
         })
 
     @pyqtSlot(dict)
@@ -1081,6 +1191,7 @@ class MainWindow(QMainWindow):
         if self._from_old_camera() or (self._camera is None and self._sim_camera_timer is None):
             return
         self._last_cam = sample
+        self.figure.set_camera_pose(sample.get("landmarks"), sample.get("frame_aspect", SIM_ASPECT))
         side = sample["side"]
         t_meas = sample["t"] - self.latency_spin.value() / 1000.0
         if self._receiver is not None:
@@ -1146,7 +1257,7 @@ class MainWindow(QMainWindow):
         self._refresh_comparison()
         if self._logger is not None:
             self.record_label.setText(
-                f"Recording → {self._record_path}  ({self._logger.row_count} rows)")
+                f"Recording → {Path(self._record_path).name}  ({self._logger.row_count} rows)")
 
     def _refresh_comparison(self) -> None:
         pkt, cam = self._last_packet, self._last_cam
