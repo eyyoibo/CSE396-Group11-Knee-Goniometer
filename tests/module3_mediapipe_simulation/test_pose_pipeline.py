@@ -6,6 +6,7 @@ the causal online filter and analyze_landmarks() with fake landmarks.
 """
 
 import math
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,6 +22,7 @@ from module3_mediapipe_simulation.src.pose_detector import (
     PoseDetector,
     to_pixels,
 )
+from module3_mediapipe_simulation.src.pose_stream import landmarks_as_tuples
 
 
 def make_landmarks(points=None, default_vis=0.9):
@@ -256,3 +258,28 @@ class TestMedianFilter:
         from module3_mediapipe_simulation.src.angle_calculator import OnlineMedianFilter
         with pytest.raises(ValueError):
             OnlineMedianFilter(window=0)
+
+
+class TestLandmarksAsTuples:
+    def test_none_means_nobody_found(self):
+        assert landmarks_as_tuples(None) is None
+
+    def test_keeps_all_33_points_with_depth_and_visibility(self):
+        lms = [SimpleNamespace(x=0.1 * i, y=0.2, z=-0.3, visibility=0.8) for i in range(33)]
+        out = landmarks_as_tuples(lms)
+        assert len(out) == 33
+        assert out[5] == pytest.approx((0.5, 0.2, -0.3, 0.8))
+
+    def test_missing_depth_and_visibility_become_zero(self):
+        out = landmarks_as_tuples([SimpleNamespace(x=0.4, y=0.6, visibility=None)])
+        assert out == [(0.4, 0.6, 0.0, 0.0)]
+
+
+class TestCaptureBackends:
+    @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+    def test_every_system_uses_only_the_default_backend(self, monkeypatch, platform):
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        monkeypatch.setattr(sys, "platform", platform)
+        assert camera_capture._backends() == [cv2.CAP_ANY]
