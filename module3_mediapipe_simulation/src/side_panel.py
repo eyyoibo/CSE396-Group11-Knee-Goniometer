@@ -20,7 +20,7 @@ import numpy as np
 
 Point = Tuple[float, float]
 
-MAX_ANGLE = 150.0  # range of the gauge ticks and the plot (deg)
+MAX_ANGLE = 150.0  # range of the plot (deg)
 BASE_W, BASE_H = 360, 720  # the panel is drawn at this size, then scaled
 
 BG = (30, 30, 30)
@@ -166,16 +166,10 @@ def _draw_gauge(img: np.ndarray, state: PanelState, knee: Point) -> None:
     valid = math.isfinite(state.angle)
     angle = min(max(state.angle if valid else state.last_valid_angle, 0.0), 180.0)
 
-    def on_shank(a: float, r: float) -> Point:  # point at distance r along a shank at a deg
-        return leg_points(a, knee, 0.0, r, d)["ankle"]
-
-    for a in range(0, int(MAX_ANGLE) + 1, 30):  # scale along the path of the ankle
-        cv2.line(img, _ipt(on_shank(a, 118)), _ipt(on_shank(a, 128)), DIM, 2, cv2.LINE_AA)
-        x, y = on_shank(a, 145)
-        _text(img, str(a), (x - 10, y + 5), 0.45, DIM)
     for ghost in (state.min_angle, state.max_angle):  # session range
         if math.isfinite(ghost):
-            cv2.line(img, _ipt(knee), _ipt(on_shank(ghost, shank)), GHOST, 2, cv2.LINE_AA)
+            ghost_ankle = leg_points(ghost, knee, thigh, shank, d)["ankle"]
+            cv2.line(img, _ipt(knee), _ipt(ghost_ankle), GHOST, 2, cv2.LINE_AA)
 
     p = leg_points(angle, knee, thigh, shank, d)
     color = LEG if valid else LEG_INVALID

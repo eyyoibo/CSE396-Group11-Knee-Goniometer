@@ -82,7 +82,7 @@ The rendering engine overlays the following graphics onto the real-time video fe
 ### Side Panel (`side_panel.py`)
 
 Drawn to the right of the video (`--no-panel` hides it). Only OpenCV drawing primitives are used; the geometry is computed in the module.
-* **Leg-shaped gauge:** a schematic leg whose thigh points up and whose shank turns from straight down by the filtered knee angle (0° = straight, 90° = horizontal), with a scale from 0° to 150°. The leg bends to the same side as in the video (sign of the 2D cross product of thigh and shank). Faint lines mark the session Min and Max. Without a valid pose the leg turns grey and "No valid pose" is shown.
+* **Leg-shaped gauge:** a schematic leg whose thigh points up and whose shank turns from straight down by the filtered knee angle (0° = straight, 90° = horizontal). The leg bends to the same side as in the video (sign of the 2D cross product of thigh and shank). Faint lines mark the session Min and Max. Without a valid pose the leg turns grey and "No valid pose" is shown.
 * **Values:** current knee angle, session Min / Max / ROM, ankle angle.
 * **Plot:** the last 10 s of the filtered angle (0–150°); the line breaks at frames without a valid pose.
 * **One knee at a time:** only the camera-facing leg is measured (see leg selection above). When the measured leg changes, Min / Max start again and the plot line breaks, so values of the two knees are never mixed.
