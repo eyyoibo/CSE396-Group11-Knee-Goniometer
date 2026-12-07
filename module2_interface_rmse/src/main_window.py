@@ -1197,7 +1197,8 @@ class MainWindow(QMainWindow):
         if self._from_old_camera() or (self._camera is None and self._sim_camera_timer is None):
             return
         self._last_cam = sample
-        self.figure.set_camera_pose(sample.get("landmarks"), sample.get("frame_aspect", SIM_ASPECT))
+        self.figure.set_camera_pose(sample.get("landmarks"), sample.get("frame_aspect", SIM_ASPECT),
+                                    sample.get("world_landmarks"))
         side = sample["side"]
         t_meas = sample["t"] - self.latency_spin.value() / 1000.0
         if self._receiver is not None:

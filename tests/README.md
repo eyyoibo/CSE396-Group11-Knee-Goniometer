@@ -26,7 +26,8 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
 | `module2_interface_rmse/test_pose_retarget.py` | Module 2 | Camera landmarks to figure pose: round trip, mirrored person, hidden joints, fixed body size, smoothing |
 | `module2_interface_rmse/test_stick_figure_2d.py` | Module 2 | Pure leg geometry of the 2D stick figure: leg points, knee angle from a dragged point, distance to a segment |
-| `module2_interface_rmse/test_figure_panel.py` | Module 2 | 2D \| 3D switch (offscreen Qt): 2D default, buttons, hidden view not fed but catches up, camera pose and drag state survive a switch |
+| `module2_interface_rmse/test_figure_panel.py` | Module 2 | 2D \| 3D switch (offscreen Qt): 2D default, buttons, hidden view not fed but catches up, camera pose and posture survive a switch, 3D button disabled without QtWebEngine |
+| `module2_interface_rmse/test_figure_web_view.py` | Module 2 | What is sent to the 3D page (no browser started): bundled offline page, encoder-driven knees within 1°, rest pose, dashed camera leg, "Knees from the encoders" off, lost person, the compact JSON call in MediaPipe axes |
 | `module2_interface_rmse/test_body_motion.py` | Module 2 | Camera-to-skeleton motion: visibility hysteresis, One Euro smoothing (frame-rate independent), world frame, hold then ease to rest, root and ground, hinge knee clamp 0–160°, encoder knee equals input within 1° |
 | `module2_interface_rmse/test_figure3d.py` | Module 2 | Pure 3D geometry of the stick figure: leg maths, orbit camera, projection, figure parts, leg dragging on the screen (no Qt widget is shown) |
 | `module2_interface_rmse/test_simulated_link.py` | Module 2 | Built-in ESP32 simulator: idle until `S`, valid packets, `Z` zeroing, and the `R` / `F` / `G` / `D` / `C` settings commands |

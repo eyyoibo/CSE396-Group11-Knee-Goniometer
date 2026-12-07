@@ -49,7 +49,8 @@ This module provides a responsive PyQt6 desktop application designed to acquire,
 | `src/figure_panel.py` | The figure area: a segmented **2D \| 3D** switch (2D is the default) over the two views; only the visible view is fed, the hidden one catches up when shown |
 | `src/stick_figure_2d.py` | 2D side-view stick figure with the dashed camera leg; drag the leg in simulator mode (pure leg geometry is unit-tested) |
 | `src/body_motion.py` | Qt-free camera-to-skeleton conversion for the 3D character: world landmarks in one body frame, visibility hysteresis 0.5 / 0.3, One Euro smoothing, 1 s hold then ease to the rest pose, root and ground, encoder knee override (hinge, 0–160°) |
-| `src/stick_figure.py` | 3D stick figure widget (rotate with the mouse, drag the leg in simulator mode) driven by the encoder knees and the camera leg |
+| `src/figure_web_view.py` | The 3D view: the mobile app's rigged character in a `QWebEngineView` (offline). Sends the page one throttled JSON call per update; "Knees from the encoders" (default on) with the camera leg drawn dashed; drag = orbit, wheel = zoom, three-quarter default view |
+| `assets/sim3d/` | The page itself: `src/*.ts` (port of the mobile app's `sim3d.ts` and `retarget.ts`), `lowpolyboy.glb`, and the built `sim3d.bundle.js` (three.js + model, committed; rebuild with `npm install && node build.js` only after changing `src/`) |
 | `src/figure3d.py` | Pure 3D geometry behind the stick figure: leg maths, orbit camera, perspective projection, leg dragging on the screen, `Pose` (segment directions) |
 | `src/pose_retarget.py` | Turns the 33 camera landmarks into a `Pose` for the figure (fixed body size, visibility check, smoothing) and makes fake landmarks for the simulated camera |
 | `src/link_stats.py` | Packet rate, loss, CRC errors, device restarts and timestamp spacing |
@@ -222,7 +223,7 @@ the driver reported, found by probing indices 0–5 in a background thread
 - [x] Dark-theme UI: connection, Z/S/P commands, live angle and count plots, link health, CSV recording (#10, #11, #12 — encoder part)
 - [x] Built-in ESP32 simulator for hardware-free testing
 - [x] Camera angle overlay, live 5 s MAE / RMSE / bias panel, session Bland–Altman (camera_worker.py, comparison.py)
-- [x] 3D stick figure driven by encoder knees and camera knee + ankle; drag to rotate, wheel to zoom (stick_figure.py, figure3d.py)
+- [x] 3D character (the mobile app's rig) driven by the encoders and the camera; drag to orbit, wheel to zoom (figure_web_view.py, assets/sim3d)
 - [x] While the camera runs, the 3D figure copies the whole pose seen by the camera (pose_retarget.py)
 - [x] Live device settings panel: stream rate, glitch filter, brace ratio, direction and clamping over the R / F / G / D / C commands (`shared/device_commands.py`)
 - [x] Camera discovery that lists only the indices which really deliver frames (`camera_worker.CameraScanner`)

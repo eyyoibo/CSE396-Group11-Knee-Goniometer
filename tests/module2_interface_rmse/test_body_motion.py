@@ -203,3 +203,20 @@ class TestGround:
         frame = BodyMotion(knees_from_encoders=False).update(0.0, image_landmarks(), None, 16 / 9)
         assert frame.state == "tracking"
         assert frame.points[L_SHOULDER][1] > frame.points[L_HIP][1]
+
+
+class TestSyntheticPeople:
+    def test_sitting_thighs_are_horizontal_and_shanks_hang_down(self):
+        world = synthetic_world_landmarks(90.0, 90.0, sitting=True)
+        scene = [to_scene(p) for p in world]
+        assert scene[L_KNEE][2] > scene[L_HIP][2] + 0.3  # the knee is in front of the hip
+        assert scene[L_KNEE][1] == pytest.approx(scene[L_HIP][1], abs=1e-6)
+        assert scene[L_ANKLE][1] < scene[L_KNEE][1] - 0.3  # the shank hangs down
+        assert knee_flexion_deg(scene[L_HIP], scene[L_KNEE], scene[L_ANKLE]) == pytest.approx(90.0)
+
+    def test_image_landmarks_put_the_person_in_the_middle(self):
+        from module2_interface_rmse.src.body_motion import image_landmarks_from_world
+        lm = image_landmarks_from_world(synthetic_world_landmarks(), 16 / 9)
+        assert len(lm) == LANDMARK_COUNT
+        assert (lm[L_HIP][0] + lm[R_HIP][0]) / 2 == pytest.approx(0.5)
+        assert all(0.0 < x < 1.0 and 0.0 < y < 1.0 for x, y, _z, _v in lm)
