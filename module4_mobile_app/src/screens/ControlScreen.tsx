@@ -14,10 +14,11 @@ import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { HoldButton } from '../components/HoldButton';
+import { displayedFlexion } from '../components/legGeometry';
 import { Command, TX_FREQ_HZ } from '../config/protocol';
 import { HOLD_TO_ZERO_MS } from '../config/ui';
 import { useTelemetry } from '../state/TelemetryContext';
-import { formatDuration } from '../utils/format';
+import { formatAngle, formatDuration } from '../utils/format';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -37,6 +38,8 @@ export const ControlScreen: React.FC = () => {
     recordedSamples,
     endSession,
     saveError,
+    metrics,
+    settings,
   } = useTelemetry();
   const [busy, setBusy] = useState(false);
 
@@ -81,6 +84,10 @@ ${saved.sampleCount} samples. See the History tab.`,
   /** Bluetooth needs a device chosen on the Connect tab first. */
   const needsDevice = sourceKind === 'bluetooth' && selectedDevice === null && !isConnected;
   const connectDisabled = busy || isTransitioning || needsDevice;
+
+  const shown = (value: number) => (Number.isFinite(value) ? displayedFlexion(value) : value);
+  const leftText = formatAngle(shown(metrics.leftAngle), settings.angleUnit);
+  const rightText = formatAngle(shown(metrics.rightAngle), settings.angleUnit);
 
   const connectionLabel = isConnected
     ? 'Disconnect'
@@ -132,6 +139,16 @@ ${saved.sampleCount} samples. See the History tab.`,
           </Text>
         )}
         {saveError !== null && <Text style={styles.saveError}>{`Could not save session: ${saveError}`}</Text>}
+        <View style={styles.angleRow}>
+          <View style={styles.angleCol}>
+            <Text style={styles.cardLabel}>Left</Text>
+            <Text style={styles.angleValue} accessibilityLabel={`Left knee ${leftText}`}>{leftText}</Text>
+          </View>
+          <View style={styles.angleCol}>
+            <Text style={styles.cardLabel}>Right</Text>
+            <Text style={styles.angleValue} accessibilityLabel={`Right knee ${rightText}`}>{rightText}</Text>
+          </View>
+        </View>
       </View>
 
       {/* Commands */}
@@ -252,6 +269,22 @@ const styles = StyleSheet.create({
   },
   inactiveText: {
     color: '#B0BEC5',
+  },
+  angleRow: {
+    flexDirection: 'row',
+    alignSelf: 'stretch',
+    marginTop: 14,
+  },
+  angleCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  angleValue: {
+    color: '#00B4D8',
+    fontSize: 28,
+    fontWeight: 'bold',
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
   },
   btn: {
     borderRadius: 8,

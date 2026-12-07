@@ -74,6 +74,17 @@ describe('ControlScreen', () => {
     expect(isDisabled('[P] PAUSE MEASUREMENT')).toBe(true);
   });
 
+  it('shows the live left and right knee angles', async () => {
+    await renderWithTelemetry(<ControlScreen />);
+    expect(screen.getByLabelText('Left knee --')).toBeTruthy();
+    expect(screen.getByLabelText('Right knee --')).toBeTruthy();
+
+    await connectAndStart();
+    await advance(1000);
+    expect(screen.getByLabelText(/^Left knee \d+\.\d°$/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Right knee \d+\.\d°$/)).toBeTruthy();
+  });
+
   it('S starts streaming and the timer; P stops it; S resumes where it left off', async () => {
     const { telemetry, source } = await renderWithTelemetry(<ControlScreen />);
     await connectAndStart();

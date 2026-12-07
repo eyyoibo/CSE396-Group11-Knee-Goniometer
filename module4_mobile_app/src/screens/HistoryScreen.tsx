@@ -22,6 +22,7 @@ import {
   View,
 } from 'react-native';
 
+import { displayedLegSummary } from '../components/legGeometry';
 import { SessionChart } from '../components/SessionChart';
 import { LegSummary, SessionSample, SessionSummary } from '../recording/types';
 import { useTelemetry } from '../state/TelemetryContext';
@@ -39,6 +40,9 @@ export const HistoryScreen: React.FC = () => {
     sessionStore, historyVersion, notifyHistoryChanged, settings,
   } = useTelemetry();
   const deg = (value: number | undefined) => formatAngle(value ?? Number.NaN, settings.angleUnit);
+  const shownLeg = (leg: LegSummary | undefined) => (
+    leg === undefined ? undefined : displayedLegSummary(leg)
+  );
   const { width } = useWindowDimensions();
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [selected, setSelected] = useState<SessionSummary | null>(null);
@@ -113,11 +117,13 @@ export const HistoryScreen: React.FC = () => {
 
   /* ------------------------------ Detail view ----------------------------- */
   if (selected !== null) {
+    const leftLeg = shownLeg(selected.left);
+    const rightLeg = shownLeg(selected.right);
     const legRow = (title: string, pick: (leg: LegSummary) => number) => (
       <View style={styles.tableRow}>
         <Text style={[styles.cell, styles.rowTitle]}>{title}</Text>
-        <Text style={styles.cell}>{deg(selected.left ? pick(selected.left) : undefined)}</Text>
-        <Text style={styles.cell}>{deg(selected.right ? pick(selected.right) : undefined)}</Text>
+        <Text style={styles.cell}>{deg(leftLeg ? pick(leftLeg) : undefined)}</Text>
+        <Text style={styles.cell}>{deg(rightLeg ? pick(rightLeg) : undefined)}</Text>
       </View>
     );
     return (
@@ -192,7 +198,7 @@ export const HistoryScreen: React.FC = () => {
           </View>
           <View style={styles.rowRom}>
             <Text style={styles.romLabel}>Peak ROM</Text>
-            <Text style={styles.romValue}>{`L ${deg(s.left?.rom)}  R ${deg(s.right?.rom)}`}</Text>
+            <Text style={styles.romValue}>{`L ${deg(shownLeg(s.left)?.rom)}  R ${deg(shownLeg(s.right)?.rom)}`}</Text>
           </View>
         </TouchableOpacity>
       ))}

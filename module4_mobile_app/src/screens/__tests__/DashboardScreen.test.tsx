@@ -51,6 +51,23 @@ describe('DashboardScreen', () => {
     expect(screen.getByText('Packet Loss: 0.0%')).toBeTruthy();
     expect(telemetry().metrics.leftAngle).toBeGreaterThan(95);
     expect(telemetry().metrics.leftAngle).toBeLessThanOrEqual(100.5);
+    expect(screen.getByTestId('live-chart-left').props.points).not.toBe('');
+    expect(screen.getByTestId('live-chart-right').props.points).not.toBe('');
+    const gap = Math.abs(
+      Math.round(telemetry().metrics.leftAngle * 10) / 10
+      - Math.round(telemetry().metrics.rightAngle * 10) / 10,
+    );
+    expect(screen.getByText(`${gap.toFixed(1)}°`)).toBeTruthy();
+    expect(screen.getByText(/more bent|Equal/)).toBeTruthy();
+
+    await actAsync(() => telemetry().sendCommand('P'));
+    expect(screen.getByText('Session summary')).toBeTruthy();
+    const leftCount = screen.getByTestId('summary-left-count').props.children as string;
+    const rightCount = screen.getByTestId('summary-right-count').props.children as string;
+    expect(leftCount).toContain('40°');
+    expect(rightCount).toContain('40°');
+    expect(leftCount).not.toContain('· 0');
+    expect(rightCount).not.toContain('· 0');
   });
 
   it('Reset Range clears the min/max values', async () => {
