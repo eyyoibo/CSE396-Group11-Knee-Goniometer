@@ -76,7 +76,7 @@ describe('session recording', () => {
     expect(saved!.left!.max).toBeGreaterThan(95);
 
     const csv = store.csv(saved!.id)!;
-    expect(csv.split('\n')[0]).toBe('timestamp_ms,seq,left_count,right_count,left_angle,right_angle');
+    expect(csv.split('\n')[0]).toBe('timestamp_ms,seq,left_count,right_count,left_angle,right_angle,camera_side,camera_angle,camera_ankle,visibility,valid_flag');
     expect(csv.trim().split('\n')).toHaveLength(saved!.sampleCount + 1);
     expect(telemetry().historyVersion).toBe(1);
   });

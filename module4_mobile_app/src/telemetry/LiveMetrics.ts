@@ -10,6 +10,7 @@
 import { RATE_WINDOW_MS } from '../config/ui';
 import { TelemetryData } from '../protocol/packet';
 import { StreamStats } from '../protocol/PacketStreamParser';
+import { EMPTY_LINK, LinkSnapshot, LinkStats } from './LinkStats';
 
 export interface AngleRange {
   min: number;
@@ -29,6 +30,20 @@ export interface LiveMetrics {
   lossPercent: number;
   /** Valid packets received since connecting. */
   receivedPackets: number;
+  /** Raw encoder counts from the latest packet; NaN before any data. */
+  leftCount: number;
+  rightCount: number;
+  /** Count change per packet (dN per sample, Module 2's velocity indicator). */
+  leftDeltaCount: number;
+  rightDeltaCount: number;
+  /** Angular velocity from consecutive packets (deg/s, device clock). */
+  leftVelocity: number;
+  rightVelocity: number;
+  /** Packets dropped for a CRC error / bytes skipped while resynchronising. */
+  crcErrors: number;
+  discardedBytes: number;
+  /** Rate, loss, restarts and device timestamp spacing (Module 2's link health). */
+  link: LinkSnapshot;
 }
 
 export const EMPTY_METRICS: LiveMetrics = {
@@ -39,6 +54,15 @@ export const EMPTY_METRICS: LiveMetrics = {
   packetRateHz: 0,
   lossPercent: 0,
   receivedPackets: 0,
+  leftCount: Number.NaN,
+  rightCount: Number.NaN,
+  leftDeltaCount: Number.NaN,
+  rightDeltaCount: Number.NaN,
+  leftVelocity: Number.NaN,
+  rightVelocity: Number.NaN,
+  crcErrors: 0,
+  discardedBytes: 0,
+  link: EMPTY_LINK,
 };
 
 /** Extends the range with a new value; ignores invalid values. */
@@ -75,9 +99,29 @@ export class LiveMetricsTracker {
   /** Packet arrival times (ms), for the sliding window. */
   private arrivals: number[] = [];
 
+  private last: TelemetryData | null = null;
+
+  private deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
+
+  private readonly link = new LinkStats();
+
   constructor(private readonly rateWindowMs: number = RATE_WINDOW_MS) {}
 
   addPacket(packet: TelemetryData, nowMs: number): void {
+    const prev = this.last;
+    if (prev !== null && packet.sequenceNumber === prev.sequenceNumber + 1) {
+      const dt = (packet.timestampMs - prev.timestampMs) / 1000;
+      this.deltas = {
+        left: packet.leftCount - prev.leftCount,
+        right: packet.rightCount - prev.rightCount,
+        leftVel: dt > 0 ? (packet.leftAngle - prev.leftAngle) / dt : Number.NaN,
+        rightVel: dt > 0 ? (packet.rightAngle - prev.rightAngle) / dt : Number.NaN,
+      };
+    } else {
+      this.deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
+    }
+    this.last = packet;
+    this.link.update(packet.sequenceNumber, packet.timestampMs, nowMs);
     this.leftAngle = packet.leftAngle;
     this.rightAngle = packet.rightAngle;
     this.leftRange = extendRange(this.leftRange, packet.leftAngle);
@@ -96,7 +140,21 @@ export class LiveMetricsTracker {
       packetRateHz: (this.arrivals.length * 1000) / this.rateWindowMs,
       lossPercent: lossPercent(stats),
       receivedPackets: stats.validPackets,
+      leftCount: this.last === null ? Number.NaN : this.last.leftCount,
+      rightCount: this.last === null ? Number.NaN : this.last.rightCount,
+      leftDeltaCount: this.deltas.left,
+      rightDeltaCount: this.deltas.right,
+      leftVelocity: this.deltas.leftVel,
+      rightVelocity: this.deltas.rightVel,
+      crcErrors: stats.crcErrors,
+      discardedBytes: stats.discardedBytes,
+      link: this.link.snapshot(nowMs),
     };
+  }
+
+  /** Velocity of the latest packet pair (for the live series). */
+  latestDeltas(): { left: number; right: number; leftVel: number; rightVel: number } {
+    return this.deltas;
   }
 
   /** Resets only the min/max range (for a new set of repetitions). */
@@ -111,6 +169,9 @@ export class LiveMetricsTracker {
     this.rightAngle = Number.NaN;
     this.resetRange();
     this.arrivals = [];
+    this.last = null;
+    this.deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
+    this.link.reset();
   }
 
   private pruneArrivals(nowMs: number): void {

@@ -8,9 +8,10 @@ import * as Sharing from 'expo-sharing';
 import React from 'react';
 import { Alert, AlertButton } from 'react-native';
 
-import { toPolylinePoints } from '../../components/SessionChart';
+import { cameraValue, toPolylinePoints } from '../../components/SessionChart';
 import { SessionSample, SessionSummary } from '../../recording/types';
 import { renderWithTelemetry } from '../../testing/renderWithTelemetry';
+import { recordedPairs } from '../../recording/sessionStats';
 import { HistoryScreen } from '../HistoryScreen';
 
 jest.mock('expo-sharing', () => ({
@@ -81,25 +82,34 @@ describe('HistoryScreen', () => {
   it('explains how to record when there are no sessions', async () => {
     await renderWithTelemetry(<HistoryScreen />);
     await flush();
-    expect(screen.getByText(/No saved sessions yet/)).toBeTruthy();
+    expect(screen.getByText('No saved sessions')).toBeTruthy();
+    expect(screen.getByText(/Press Start on the Dashboard tab/)).toBeTruthy();
   });
 
   it('lists sessions newest first with duration, source and ROM', async () => {
     await setupWithSessions();
     const dates = screen.getAllByText(/^2026-11-2\d \d\d:\d\d$/).map((n) => n.props.children);
     expect(dates).toEqual(['2026-11-28 14:15', '2026-11-27 09:00']);
-    expect(screen.getAllByText('00:01:05  ·  ESP32_GONIOMETER')).toHaveLength(2);
-    expect(screen.getAllByText('L 99.3°  R 0.0°')).toHaveLength(2);
+    expect(screen.getAllByText('00:01:05, ESP32_GONIOMETER')).toHaveLength(2);
+    expect(screen.getAllByText('99.3°')).toHaveLength(2);
+    expect(screen.getAllByText('0.0°')).toHaveLength(2);
   });
 
   it('opens a session with its statistics and chart', async () => {
     await setupWithSessions();
     await press('2026-11-28 14:15');
 
-    expect(screen.getByText('session_20261128_141500.csv')).toBeTruthy();
+    expect(screen.getByText('ESP32_GONIOMETER, session_20261128_141500.csv')).toBeTruthy();
     expect(screen.getByText('99.8°')).toBeTruthy(); // left peak
-    expect(screen.getByText(/200 samples\s+·\s+3 lost packets/)).toBeTruthy();
+    expect(screen.getByText('00:01:05 streaming, 200 samples, 3 lost packets')).toBeTruthy();
+    await act(async () => {
+      fireEvent(screen.getByLabelText('Knee angle over time chart'), 'layout', {
+        nativeEvent: { layout: { width: 320, height: 220, x: 0, y: 0 } },
+      });
+    });
     expect(screen.getByTestId('chart-left').props.points).not.toBe('');
+    expect(screen.queryByTestId('chart-camera')).toBeNull();
+    expect(screen.queryByTestId('history-agreement')).toBeNull();
 
     await press('‹ Sessions');
     expect(screen.getByText('2026-11-27 09:00')).toBeTruthy();
@@ -128,7 +138,7 @@ describe('HistoryScreen', () => {
     const alertSpy = jest.spyOn(Alert, 'alert');
     const { store } = await setupWithSessions();
     await press('2026-11-28 14:15');
-    await press('Delete Session');
+    await press('Delete session');
 
     const buttons = alertSpy.mock.calls[0][2] as AlertButton[];
     expect(buttons.map((b) => b.text)).toEqual(['Cancel', 'Delete']);
@@ -139,6 +149,59 @@ describe('HistoryScreen', () => {
 
     expect((await store.list()).map((s) => s.id)).toEqual(['session_20261127_090000']);
     expect(screen.queryByText('2026-11-28 14:15')).toBeNull();
+  });
+});
+
+describe('camera agreement in History', () => {
+  const CAMERA_SAMPLES: SessionSample[] = SAMPLES.map((s, i) => ({
+    ...s,
+    cameraSide: i % 2 === 0 ? 'left' : 'right',
+    cameraAngle: (i % 2 === 0 ? s.leftAngle : s.rightAngle) + 2,
+    cameraAnkle: 5,
+    visibility: 0.9,
+    validFlag: i % 10 === 0 ? 0 : 1,
+  }));
+
+  it('shows the stored agreement, the camera trace and the Bland-Altman plot', async () => {
+    const rendered = await renderWithTelemetry(<HistoryScreen />);
+    await rendered.store.save({
+      ...summary('session_20261129_100000_P01_squat', new Date(2026, 10, 29, 10, 0)),
+      subject: 'P01',
+      task: 'squat',
+      camera: {
+        n: 180, mae: 2, rmse: 2.1, bias: 2, sd: 0.5, upperLoa: 2.98, lowerLoa: 1.02, peakFlexion: 99.7, peakDiscrepancy: 2.2,
+      },
+    }, CAMERA_SAMPLES);
+    await act(async () => rendered.telemetry().notifyHistoryChanged());
+    await flush();
+    expect(screen.getByText('00:01:05, ESP32_GONIOMETER, P01, squat')).toBeTruthy();
+    expect(screen.getByText('Camera RMSE 2.1°')).toBeTruthy();
+
+    await press('2026-11-29 10:00');
+    expect(screen.getByTestId('history-agreement')).toBeTruthy();
+    expect(screen.getByText('+2.00°')).toBeTruthy();
+    expect(screen.getByText('+1.0° … +3.0°')).toBeTruthy();
+    await act(async () => {
+      fireEvent(screen.getByLabelText('Knee angle over time chart'), 'layout', {
+        nativeEvent: { layout: { width: 320, height: 220, x: 0, y: 0 } },
+      });
+    });
+    expect(screen.getByTestId('chart-camera')).toBeTruthy();
+    expect(screen.getByTestId('history-bland-altman')).toBeTruthy();
+  });
+
+  it('pairs each valid camera row with the encoder of the measured leg', () => {
+    const rows: SessionSample[] = [
+      { ...SAMPLES[0], leftAngle: 10, rightAngle: 20, cameraSide: 'left', cameraAngle: 12, validFlag: 1 },
+      { ...SAMPLES[1], leftAngle: 10, rightAngle: 20, cameraSide: 'right', cameraAngle: 23, validFlag: 1 },
+      { ...SAMPLES[2], leftAngle: 10, rightAngle: 20, cameraSide: 'left', cameraAngle: 50, validFlag: 0 },
+      { ...SAMPLES[3], leftAngle: 10, rightAngle: 20, cameraSide: '', cameraAngle: 50, validFlag: 1 },
+      { ...SAMPLES[4] },
+    ];
+    expect(recordedPairs(rows)).toEqual({ encoder: [10, 20], camera: [12, 23] });
+    expect(cameraValue(rows[0])).toBe(12);
+    expect(cameraValue(rows[2])).toBeNaN();
+    expect(cameraValue(rows[4])).toBeNaN();
   });
 });
 

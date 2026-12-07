@@ -1,49 +1,47 @@
 /**
  * @file HistoryScreen.tsx
- * @brief Saved sessions: list, detail (chart and statistics), CSV export, delete
+ * @brief Saved sessions: list, detail (chart, statistics, camera agreement),
+ *        CSV export and delete.
  *
- * Sessions are recorded from the first [S] until "End & Save Session" or a
- * disconnect. Each session is stored as a CSV file; the export button hands
- * that file to the Android share sheet (e-mail, Drive, etc.).
+ * A session is recorded from Start until Save or a disconnect. Each one is
+ * stored as a CSV file with the same columns as the desktop logger, camera
+ * columns included; Export hands that file to the share sheet.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import * as Sharing from 'expo-sharing';
-import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { BlandAltmanPlot } from '../components/charts/BlandAltmanPlot';
 import { displayedLegSummary } from '../components/legGeometry';
 import { SessionChart } from '../components/SessionChart';
+import { Button, Notice, Panel, Stat } from '../components/ui/primitives';
+import { errorGrade } from '../comparison/agreement';
+import { recordedPairs } from '../recording/sessionStats';
 import { LegSummary, SessionSample, SessionSummary } from '../recording/types';
 import { useTelemetry } from '../state/TelemetryContext';
+import { palette, radius, space, type } from '../theme';
 import { formatAngle, formatDateTime, formatDuration } from '../utils/format';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const GRADE_COLOR = { good: palette.ok, fair: palette.warn, poor: palette.bad, none: palette.muted } as const;
 
-const sourceLabel = (s: SessionSummary) => (s.sourceKind === 'mock' ? 'Simulation' : s.deviceName ?? 'Bluetooth');
+const sourceLabel = (s: SessionSummary) => (s.sourceKind === 'mock' ? 'Simulator' : s.deviceName ?? 'Bluetooth');
+
+const labels = (s: SessionSummary) => [s.subject, s.task].filter((v): v is string => typeof v === 'string' && v !== '');
+
+const signed = (v: number, digits = 1) => (Number.isFinite(v) ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(digits)}°` : '—');
+const plain = (v: number, digits = 1) => (Number.isFinite(v) ? `${v.toFixed(digits)}°` : '—');
 
 export const HistoryScreen: React.FC = () => {
-  const {
-    sessionStore, historyVersion, notifyHistoryChanged, settings,
-  } = useTelemetry();
+  const { sessionStore, historyVersion, notifyHistoryChanged, settings } = useTelemetry();
   const deg = (value: number | undefined) => formatAngle(value ?? Number.NaN, settings.angleUnit);
-  const shownLeg = (leg: LegSummary | undefined) => (
-    leg === undefined ? undefined : displayedLegSummary(leg)
-  );
-  const { width } = useWindowDimensions();
+  const shownLeg = (leg: LegSummary | null | undefined) => (leg == null ? undefined : displayedLegSummary(leg));
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [selected, setSelected] = useState<SessionSummary | null>(null);
   const [samples, setSamples] = useState<SessionSample[] | null>(null);
@@ -73,6 +71,8 @@ export const HistoryScreen: React.FC = () => {
       active = false;
     };
   }, [selected, sessionStore]);
+
+  const pairs = useMemo(() => (samples === null ? null : recordedPairs(samples)), [samples]);
 
   const open = (session: SessionSummary) => {
     setError(null);
@@ -119,226 +119,195 @@ export const HistoryScreen: React.FC = () => {
   if (selected !== null) {
     const leftLeg = shownLeg(selected.left);
     const rightLeg = shownLeg(selected.right);
+    const cam = selected.camera ?? null;
     const legRow = (title: string, pick: (leg: LegSummary) => number) => (
-      <View style={styles.tableRow}>
-        <Text style={[styles.cell, styles.rowTitle]}>{title}</Text>
-        <Text style={styles.cell}>{deg(leftLeg ? pick(leftLeg) : undefined)}</Text>
-        <Text style={styles.cell}>{deg(rightLeg ? pick(rightLeg) : undefined)}</Text>
+      <View style={styles.tableRow} key={title}>
+        <Text style={[type.label, styles.rowTitle]}>{title}</Text>
+        <Text style={[type.value, styles.cell]}>{deg(leftLeg ? pick(leftLeg) : undefined)}</Text>
+        <Text style={[type.value, styles.cell]}>{deg(rightLeg ? pick(rightLeg) : undefined)}</Text>
       </View>
     );
     return (
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        <TouchableOpacity onPress={() => setSelected(null)} accessibilityRole="button">
-          <Text style={styles.back}>‹ Sessions</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{selected.fileName}</Text>
-        <Text style={styles.subtitle}>
-          {`${formatDateTime(selected.startedAt)}  ·  ${sourceLabel(selected)}`}
+      <ScrollView contentContainerStyle={styles.content}>
+        <Pressable onPress={() => setSelected(null)} accessibilityRole="button" style={styles.back} hitSlop={8}>
+          <Text style={[type.body, styles.backText]}>‹ Sessions</Text>
+        </Pressable>
+        <Text style={type.title}>{formatDateTime(selected.startedAt)}</Text>
+        <Text style={[type.small, styles.subtitle]}>
+          {[sourceLabel(selected), ...labels(selected), selected.fileName].join(', ')}
         </Text>
 
-        <View style={styles.card}>
-          {samples === null
-            ? <ActivityIndicator color="#00B4D8" />
-            : <SessionChart samples={samples} width={width - 2 * 16 - 2 * 12} />}
-        </View>
+        <Panel title="Knee angle">
+          {samples === null ? <ActivityIndicator color={palette.accent} /> : <SessionChart samples={samples} />}
+        </Panel>
 
-        <View style={styles.card}>
+        <Panel title="Range">
           <View style={styles.tableRow}>
-            <Text style={[styles.cell, styles.rowTitle]}>Angle</Text>
-            <Text style={[styles.cell, styles.columnTitle]}>Left</Text>
-            <Text style={[styles.cell, styles.columnTitle]}>Right</Text>
+            <Text style={[type.label, styles.rowTitle]} />
+            <Text style={[type.label, styles.cell, { color: palette.left }]}>Left</Text>
+            <Text style={[type.label, styles.cell, { color: palette.right }]}>Right</Text>
           </View>
           {legRow('Min', (l) => l.min)}
-          {legRow('Max (peak)', (l) => l.max)}
+          {legRow('Peak', (l) => l.max)}
           {legRow('Mean', (l) => l.mean)}
-          {legRow('ROM', (l) => l.rom)}
-          <Text style={styles.meta}>
-            {`Duration ${formatDuration(selected.durationMs)}  ·  ${selected.sampleCount} samples`
-              + `  ·  ${selected.lostPackets} lost packets`}
+          {legRow('Range of motion', (l) => l.rom)}
+          <Text style={[type.small, styles.meta]}>
+            {`${formatDuration(selected.durationMs)} streaming, ${selected.sampleCount} samples, ${selected.lostPackets} lost packets`}
           </Text>
           {selected.truncated && (
-            <Text style={styles.warning}>Recording reached the 1 hour limit and was cut off.</Text>
+            <Notice tone="warn" text="The recording reached the 1 hour limit and was cut off." />
           )}
-        </View>
+        </Panel>
 
-        {error !== null && <Text style={styles.error}>{error}</Text>}
+        {cam !== null && cam.n > 0 && (
+          <Panel title="Encoder and camera">
+            <View style={styles.statRow} testID="history-agreement">
+              <Stat label="Bias" value={signed(cam.bias, 2)} color={GRADE_COLOR[errorGrade(cam.bias)]} />
+              <Stat label="RMSE" value={plain(cam.rmse, 2)} color={GRADE_COLOR[errorGrade(cam.rmse)]} />
+              <Stat label="MAE" value={plain(cam.mae, 2)} color={GRADE_COLOR[errorGrade(cam.mae)]} />
+            </View>
+            <View style={styles.statRow}>
+              <Stat label="95% limits" value={cam.n > 1 ? `${signed(cam.lowerLoa)} … ${signed(cam.upperLoa)}` : '—'} />
+              <Stat label="Peak flexion" value={plain(cam.peakFlexion)} />
+              <Stat label="Difference at peak" value={signed(cam.peakDiscrepancy)} />
+            </View>
+            <Text style={[type.small, styles.meta]}>
+              {`${cam.n} latency-compensated pairs. The plot below uses the recorded CSV rows.`}
+            </Text>
+            {pairs !== null && <BlandAltmanPlot encoder={pairs.encoder} camera={pairs.camera} testID="history-bland-altman" />}
+          </Panel>
+        )}
 
-        <TouchableOpacity style={styles.primaryButton} onPress={() => exportCsv(selected)} accessibilityRole="button">
-          <Text style={styles.primaryText}>Export CSV</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.deleteButton} onPress={() => confirmDelete(selected)} accessibilityRole="button">
-          <Text style={styles.deleteText}>Delete Session</Text>
-        </TouchableOpacity>
+        {error !== null && <Notice tone="bad" text={error} />}
+
+        <Button label="Export CSV" kind="primary" onPress={() => exportCsv(selected)} testID="export-csv" />
+        <Button label="Delete session" kind="danger" onPress={() => confirmDelete(selected)} style={styles.delete} />
       </ScrollView>
     );
   }
 
   /* ------------------------------- List view ------------------------------ */
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {error !== null && <Text style={styles.error}>{error}</Text>}
-      {sessions === null && <ActivityIndicator color="#00B4D8" />}
+    <ScrollView contentContainerStyle={styles.content}>
+      {error !== null && <Notice tone="bad" text={error} />}
+      {sessions === null && <ActivityIndicator color={palette.accent} />}
       {sessions !== null && sessions.length === 0 && (
-        <Text style={styles.empty}>
-          No saved sessions yet. Press [S] on the Control tab to start recording,
-          then &quot;End &amp; Save Session&quot; when you are done.
-        </Text>
+        <View style={styles.empty}>
+          <Text style={type.heading}>No saved sessions</Text>
+          <Text style={[type.body, styles.emptyText]}>
+            Press Start on the Dashboard tab to record, then End and save when you are done. Sessions are stored here as CSV files.
+          </Text>
+        </View>
       )}
-      {sessions?.map((s) => (
-        <TouchableOpacity
-          key={s.id}
-          style={styles.row}
-          onPress={() => open(s)}
-          accessibilityRole="button"
-          accessibilityLabel={`Session ${formatDateTime(s.startedAt)}`}
-        >
-          <View style={styles.rowMain}>
-            <Text style={styles.rowDate}>{formatDateTime(s.startedAt)}</Text>
-            <Text style={styles.rowMeta}>{`${formatDuration(s.durationMs)}  ·  ${sourceLabel(s)}`}</Text>
-          </View>
-          <View style={styles.rowRom}>
-            <Text style={styles.romLabel}>Peak ROM</Text>
-            <Text style={styles.romValue}>{`L ${deg(shownLeg(s.left)?.rom)}  R ${deg(shownLeg(s.right)?.rom)}`}</Text>
-          </View>
-        </TouchableOpacity>
-      ))}
+      {sessions?.map((s) => {
+        const left = shownLeg(s.left);
+        const right = shownLeg(s.right);
+        const cam = s.camera ?? null;
+        return (
+          <Pressable
+            key={s.id}
+            style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+            onPress={() => open(s)}
+            accessibilityRole="button"
+            accessibilityLabel={`Session ${formatDateTime(s.startedAt)}`}
+          >
+            <View style={styles.rowMain}>
+              <Text style={type.heading}>{formatDateTime(s.startedAt)}</Text>
+              <Text style={type.small} numberOfLines={1}>
+                {[formatDuration(s.durationMs), sourceLabel(s), ...labels(s)].join(', ')}
+              </Text>
+              {cam !== null && cam.n > 0 && (
+                <Text style={[type.small, { color: palette.camera }]}>{`Camera RMSE ${plain(cam.rmse)}`}</Text>
+              )}
+            </View>
+            <View style={styles.rowRom}>
+              <Text style={type.small}>Range of motion</Text>
+              <Text style={type.value}>
+                <Text style={{ color: palette.left }}>{deg(left?.rom)}</Text>
+                <Text style={{ color: palette.faint }}>{'  '}</Text>
+                <Text style={{ color: palette.right }}>{deg(right?.rom)}</Text>
+              </Text>
+            </View>
+          </Pressable>
+        );
+      })}
     </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#121212',
-  },
   content: {
-    paddingBottom: 16,
+    padding: space.l,
+    paddingBottom: space.xxl,
   },
   empty: {
-    color: '#888888',
-    fontSize: 14,
+    marginTop: space.xxl,
+    alignItems: 'center',
+    gap: space.s,
+  },
+  emptyText: {
+    color: palette.muted,
     textAlign: 'center',
-    marginTop: 32,
-    lineHeight: 20,
+    maxWidth: 320,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#1E1E1E',
-    borderRadius: 8,
+    backgroundColor: palette.surface,
+    borderRadius: radius.panel,
     borderWidth: 1,
-    borderColor: '#2D2D2D',
-    padding: 12,
-    marginBottom: 8,
+    borderColor: palette.line,
+    padding: space.m,
+    marginBottom: space.s,
+    gap: space.m,
+  },
+  rowPressed: {
+    backgroundColor: palette.surfaceHigh,
   },
   rowMain: {
     flex: 1,
-  },
-  rowDate: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  rowMeta: {
-    color: '#888888',
-    fontSize: 12,
-    marginTop: 2,
+    gap: 2,
   },
   rowRom: {
     alignItems: 'flex-end',
   },
-  romLabel: {
-    color: '#757575',
-    fontSize: 11,
-  },
-  romValue: {
-    color: '#00B4D8',
-    fontSize: 13,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
   back: {
-    color: '#00B4D8',
-    fontSize: 15,
-    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    gap: 2,
   },
-  title: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
+  backText: {
+    color: palette.accent,
+    fontWeight: '600',
   },
   subtitle: {
-    color: '#888888',
-    fontSize: 12,
-    marginBottom: 12,
-  },
-  card: {
-    backgroundColor: '#1E1E1E',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#2D2D2D',
-    padding: 12,
-    marginBottom: 12,
+    marginBottom: space.m,
   },
   tableRow: {
     flexDirection: 'row',
     paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#2D2D2D',
+    borderBottomColor: palette.line,
   },
   cell: {
     flex: 1,
-    color: '#FFFFFF',
-    fontSize: 14,
     textAlign: 'right',
-    fontVariant: ['tabular-nums'],
   },
   rowTitle: {
     flex: 1.4,
-    color: '#B0BEC5',
-    textAlign: 'left',
-  },
-  columnTitle: {
-    color: '#00B4D8',
-    fontWeight: 'bold',
   },
   meta: {
-    color: '#888888',
-    fontSize: 12,
-    marginTop: 8,
+    marginTop: space.s,
   },
-  warning: {
-    color: '#FFB74D',
-    fontSize: 12,
-    marginTop: 4,
+  statRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.l,
+    marginBottom: space.s,
   },
-  error: {
-    color: '#EF9A9A',
-    fontSize: 13,
-    marginVertical: 8,
-  },
-  primaryButton: {
-    backgroundColor: '#0077B6',
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  primaryText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  deleteButton: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#C62828',
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  deleteText: {
-    color: '#EF9A9A',
-    fontSize: 15,
-    fontWeight: '600',
+  delete: {
+    marginTop: space.s,
   },
 });

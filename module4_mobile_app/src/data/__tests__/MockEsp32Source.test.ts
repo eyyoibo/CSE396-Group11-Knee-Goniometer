@@ -176,3 +176,85 @@ describe('MockEsp32Source + TelemetryClient', () => {
     expect(packets).toHaveLength(0);
   });
 });
+
+describe('device settings line commands (R / F / G / D / C)', () => {
+  it('applies a full settings set and streams at the new rate', async () => {
+    const { source, client, packets } = setup();
+    await client.connect();
+    await client.applyDeviceSettings({
+      rateHz: 100, filterNs: 2000, ratio: 2, leftDirection: -1, rightDirection: 1, clamp: false,
+    });
+    expect(source.getDeviceSettings()).toEqual({
+      rateHz: 100, filterNs: 2000, ratio: 2, leftDirection: -1, rightDirection: 1, clamp: false,
+    });
+    await client.sendCommand('S');
+    jest.advanceTimersByTime(1000);
+    expect(packets.length).toBeGreaterThanOrEqual(99);
+    expect(packets.length).toBeLessThanOrEqual(101);
+  });
+
+  it('applies ratio, direction and clamp to the transmitted values', async () => {
+    const { source, client, packets } = setup();
+    await client.connect();
+    source.setManualKnee(30);
+    await client.sendText('G2\nD-1,1\n');
+    await client.sendCommand('S');
+    jest.advanceTimersByTime(40);
+    const last = packets[packets.length - 1];
+    expect(last.leftCount).toBeLessThan(0);
+    expect(last.leftAngle).toBeCloseTo(-60, 1);
+    expect(last.rightAngle).toBeCloseTo(60, 1);
+    await client.sendText('C1\n');
+    jest.advanceTimersByTime(40);
+    expect(packets[packets.length - 1].leftAngle).toBe(0);
+  });
+
+  it('changes the rate while streaming', async () => {
+    const { client, packets } = setup();
+    await client.connect();
+    await client.sendCommand('S');
+    jest.advanceTimersByTime(1000);
+    const before = packets.length;
+    await client.sendText('R10\n');
+    jest.advanceTimersByTime(1000);
+    expect(packets.length - before).toBe(10);
+  });
+
+  it('acts on Z / S / P at once, even in the middle of a line, and ignores bad lines', async () => {
+    const { source, client, packets } = setup();
+    await client.connect();
+    await client.sendText('R1S00\n'); // S starts streaming; the line becomes "R100"
+    expect(source.getDeviceSettings().rateHz).toBe(100);
+    jest.advanceTimersByTime(100);
+    expect(packets.length).toBeGreaterThan(0);
+    await client.sendText('R500\rX1\nG\n\n');
+    expect(source.getDeviceSettings()).toMatchObject({ rateHz: 100, ratio: 1 });
+    await client.sendText(`F${'1'.repeat(40)}\nF0\n`); // over-long line dropped
+    expect(source.getDeviceSettings().filterNs).toBe(0);
+    await source.write(Uint8Array.from([0x01, 0x47, 0x33, 0x0a])); // control byte ignored
+    expect(source.getDeviceSettings().ratio).toBe(3);
+  });
+
+  it('resets the settings and the held knee range on reconnect', async () => {
+    const { source, client } = setup();
+    await client.connect();
+    await client.sendText('R20\n');
+    source.setManualKnee(500);
+    expect(source.getManualKnee()).toBe(150);
+    source.setManualKnee(Number.NaN);
+    expect(source.getManualKnee()).toBeNull();
+    await client.disconnect();
+    await client.connect();
+    expect(source.getDeviceSettings().rateHz).toBe(50);
+    expect(client.supportsManualKnee).toBe(true);
+  });
+
+  it('refuses an invalid settings set before writing anything', async () => {
+    const { source, client } = setup();
+    await client.connect();
+    await expect(client.applyDeviceSettings({
+      rateHz: 50, filterNs: 1000, ratio: 50, leftDirection: 1, rightDirection: 1, clamp: false,
+    })).rejects.toThrow('Brace ratio');
+    expect(source.getDeviceSettings().filterNs).toBe(1000);
+  });
+});

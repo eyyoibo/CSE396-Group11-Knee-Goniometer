@@ -1,0 +1,85 @@
+name: Mobile APK (Module 4)
+
+# Builds an installable Android APK of the mobile app on a Linux runner
+# (JDK 17 and the Android SDK are preinstalled there; Windows builds trip over
+# long and non-ASCII paths, see module4_mobile_app/README.md).
+#
+# - Push a tag named mobile-v* (for example mobile-v1.0.0): builds the APK and
+#   publishes it as a pre-release on the repository's Releases page.
+# - Run it by hand (Actions > Mobile APK > Run workflow): builds the APK and
+#   keeps it as a workflow artifact only.
+#
+# The APK is signed with the debug key that Expo's Android template uses for
+# release builds: it installs on any phone (allow installing from unknown
+# sources), but it is not a Play Store upload.
+
+on:
+  push:
+    tags: ['mobile-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    name: Build the Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: module4_mobile_app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: module4_mobile_app/package-lock.json
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check the code (web bundles, types, lint, tests)
+        run: npm run verify
+
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build the release APK
+        working-directory: module4_mobile_app/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Name the APK
+        id: apk
+        run: |
+          version="${GITHUB_REF_NAME#mobile-v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then version="build-${GITHUB_SHA::7}"; fi
+          name="KneeGoniometer-${version}.apk"
+          mkdir -p ../dist-apk
+          cp android/app/build/outputs/apk/release/app-release.apk "../dist-apk/${name}"
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: dist-apk/${{ steps.apk.outputs.name }}
+
+      - name: Publish the pre-release
+        if: github.ref_type == 'tag'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist-apk/${{ steps.apk.outputs.name }}" \
+            --prerelease \
+            --title "Mobile app ${GITHUB_REF_NAME#mobile-v}" \
+            --notes "Android APK of the Module 4 mobile app, built from ${GITHUB_SHA::7}. Install it on the phone (allow installing from unknown sources). Debug-signed; not a Play Store build. The camera needs internet the first time it starts to download the MediaPipe model."

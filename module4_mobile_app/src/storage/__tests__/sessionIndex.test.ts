@@ -27,6 +27,9 @@ const VALID: SessionSummary = {
   right: null,
   lostPackets: 2,
   truncated: false,
+  subject: null,
+  task: null,
+  camera: null,
 };
 
 const sample = (seq: number, timestampMs: number, leftAngle: number, rightAngle: number): SessionSample => ({

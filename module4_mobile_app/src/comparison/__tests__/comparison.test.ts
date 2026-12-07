@@ -1,0 +1,160 @@
+/**
+ * @file comparison.test.ts
+ * @brief Agreement statistics, encoder history, live comparison and pairing.
+ */
+
+import {
+  blandAltman,
+  cameraAgreement,
+  errorGrade,
+  pairStats,
+  peakDiscrepancy,
+} from '../agreement';
+import { CameraPairer, EncoderHistory, LiveComparison } from '../LiveComparison';
+
+describe('agreement statistics', () => {
+  const encoder = [10, 20, 30, 40];
+  const camera = [12, 21, 33, 40];
+
+  it('computes MAE, RMSE and bias of camera - encoder', () => {
+    const s = pairStats(encoder, camera);
+    expect(s.n).toBe(4);
+    expect(s.mae).toBeCloseTo(1.5, 9);
+    expect(s.bias).toBeCloseTo(1.5, 9);
+    expect(s.rmse).toBeCloseTo(Math.sqrt((4 + 1 + 9 + 0) / 4), 9);
+  });
+
+  it('computes the Bland-Altman bias and 95% limits with the sample SD', () => {
+    const ba = blandAltman(encoder, camera);
+    const sd = Math.sqrt(((0.5 ** 2) + (0.5 ** 2) + (1.5 ** 2) + (1.5 ** 2)) / 3);
+    expect(ba.sd).toBeCloseTo(sd, 9);
+    expect(ba.upperLoa).toBeCloseTo(1.5 + 1.96 * sd, 9);
+    expect(ba.lowerLoa).toBeCloseTo(1.5 - 1.96 * sd, 9);
+  });
+
+  it('skips invalid pairs and reports NaN without data', () => {
+    expect(pairStats([1, Number.NaN], [2, 5]).n).toBe(1);
+    expect(pairStats([], [])).toMatchObject({ n: 0 });
+    expect(pairStats([], []).rmse).toBeNaN();
+    expect(blandAltman([1], [3]).sd).toBe(0); // one pair has no spread (as Module 2)
+    expect(blandAltman([], []).bias).toBeNaN();
+  });
+
+  it('finds the difference where the encoder peaks', () => {
+    expect(peakDiscrepancy([10, 95, 30], [12, 90, 31])).toEqual({ peakFlexion: 95, discrepancy: -5, absDiscrepancy: 5 });
+    expect(peakDiscrepancy([], []).peakFlexion).toBeNaN();
+  });
+
+  it('grades errors like Module 2 (under 3 good, up to 6 fair)', () => {
+    expect(errorGrade(2.9)).toBe('good');
+    expect(errorGrade(-4)).toBe('fair');
+    expect(errorGrade(6.5)).toBe('poor');
+    expect(errorGrade(Number.NaN)).toBe('none');
+  });
+
+  it('builds the stored session agreement', () => {
+    expect(cameraAgreement(encoder, camera)).toMatchObject({ n: 4, bias: 1.5, peakFlexion: 40, peakDiscrepancy: 0 });
+    expect(cameraAgreement([], [])).toBeNull();
+  });
+});
+
+describe('EncoderHistory', () => {
+  it('maps device time to phone time with the smallest offset and interpolates', () => {
+    const h = new EncoderHistory();
+    // Device clock 1000 ms behind the phone; the second packet arrives 15 ms late.
+    expect(h.add(1000, 0, 0, 0)).toBe(1000);
+    h.add(1035, 20, 20, 10);
+    h.add(1040, 40, 40, 20);
+    expect(h.latestTime).toBe(1040);
+    expect(h.valueAt(1010, 'left')).toBeCloseTo(10, 9);
+    expect(h.valueAt(1030, 'right')).toBeCloseTo(15, 9);
+    expect(h.valueAt(1040, 'left')).toBe(40);
+    expect(h.valueAt(990, 'left')).toBeNaN();
+    expect(h.valueAt(1050, 'left')).toBeNaN();
+  });
+
+  it('does not interpolate across a gap and restarts when the ESP32 resets', () => {
+    const h = new EncoderHistory(15_000, 500, 60);
+    h.add(0, 0, 0, 0);
+    h.add(100, 100, 100, 100);
+    expect(h.valueAt(50, 'left')).toBeNaN();
+    h.add(200, 5, 1, 1); // timestamp went backwards
+    expect(h.valueAt(50, 'left')).toBeNaN();
+    expect(h.latestTime).toBe(200);
+  });
+
+  it('handles the uint32 wrap of the device clock and drops old samples', () => {
+    const h = new EncoderHistory(100);
+    const top = 2 ** 32 - 10;
+    h.add(0, top, 1, 1);
+    const t = h.add(20, 10, 2, 2); // wrapped: 20 ms later
+    expect(t).toBe(20);
+    h.add(200, 190, 3, 3);
+    expect(h.valueAt(0, 'left')).toBeNaN();
+    h.reset();
+    expect(h.latestTime).toBeNull();
+  });
+
+  it('keeps times strictly increasing', () => {
+    const h = new EncoderHistory();
+    h.add(1000, 0, 0, 0);
+    const second = h.add(900, 0.0001, 0, 0); // a smaller offset moves the mapping back
+    expect(second).toBeGreaterThan(900);
+  });
+});
+
+describe('LiveComparison', () => {
+  it('keeps a 5 s window and the whole session', () => {
+    const c = new LiveComparison(5000);
+    c.add(0, 'left', 10, 12);
+    c.add(1000, 'left', 20, Number.NaN);
+    c.add(7000, 'left', 30, 31);
+    const w = c.windowStats();
+    expect(w.n).toBe(1);
+    expect(w.bias).toBeCloseTo(1, 9);
+    expect(w.validFraction).toBe(1);
+    const s = c.sessionStats();
+    expect(s.n).toBe(2);
+    expect(s.bias).toBeCloseTo(1.5, 9);
+    expect(s.peakFlexion).toBe(30);
+    expect(c.sessionPairs().encoder).toEqual([10, 30]);
+    c.reset();
+    expect(c.windowStats()).toMatchObject({ n: 0, validFraction: 0 });
+  });
+
+  it('stops adding session pairs at the limit', () => {
+    const c = new LiveComparison(5000, 2);
+    [1, 2, 3].forEach((i) => c.add(i, 'right', i, i));
+    expect(c.sessionStats().n).toBe(2);
+  });
+});
+
+describe('CameraPairer', () => {
+  it('waits for encoder coverage, then pairs at the camera time', () => {
+    const history = new EncoderHistory();
+    const comparison = new LiveComparison();
+    const pairer = new CameraPairer(history, comparison, 500);
+    history.add(0, 0, 0, 0);
+    history.add(20, 20, 20, 0);
+    pairer.push(30, 'left', 33);
+    expect(pairer.process(35)).toEqual([]); // encoder not there yet
+    history.add(40, 40, 40, 0);
+    const [pair] = pairer.process(45);
+    expect(pair).toMatchObject({ t: 30, side: 'left', camera: 33 });
+    expect(pair.encoder).toBeCloseTo(30, 9);
+    expect(pair.diff).toBeCloseTo(3, 9);
+  });
+
+  it('gives up after the wait limit and counts the sample as unpaired', () => {
+    const history = new EncoderHistory();
+    const comparison = new LiveComparison();
+    const pairer = new CameraPairer(history, comparison, 500);
+    pairer.push(0, 'right', 10);
+    const [pair] = pairer.process(600);
+    expect(pair.encoder).toBeNaN();
+    expect(comparison.windowStats().validFraction).toBe(0);
+    pairer.push(700, 'right', 1);
+    pairer.reset();
+    expect(pairer.process(5000)).toEqual([]);
+  });
+});

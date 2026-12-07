@@ -2,23 +2,23 @@
 
 ## Overview
 
-This module is the companion mobile application (React Native / Expo) for the wireless knee goniometer system. It connects to the ESP32 over Bluetooth Classic SPP and shows both knee angles live on two gauges. It also sends the zero calibration (`Z`), start (`S`) and pause (`P`) commands, records sessions on the phone and exports them as CSV. A built-in simulated ESP32 lets the whole app run without hardware.
+This module is the companion mobile application (React Native / Expo) for the wireless knee goniometer system. It connects to the ESP32 over Bluetooth Classic SPP, shows both knee angles live and sends the zero (`Z`), start (`S`) and pause (`P`) commands. Like the Module 2 desktop app, it can also measure the knee with the phone camera (MediaPipe Pose), compare the camera angle with the encoder (MAE, RMSE, bias, Bland-Altman) and drive a 2D and a 3D simulation from the camera pose. Sessions are recorded on the phone and exported as CSV in the Module 2 format. A built-in simulated ESP32 and a simulated camera let the whole app run without hardware.
 
 For the screen-by-screen specification, see [docs/SCREENS.md](docs/SCREENS.md).
 
 ## Features
 
-- **Live dashboard:** Two semicircular gauges (left and right encoder), 0°–150°, with color zones (red 0–30°, green 30–120°, blue 120–150°). Below them: min / max / ROM per leg, the live data rate (target 50 Hz) and the lost packet counter.
-- **Bluetooth Classic SPP:** Device scan with RSSI, paired-device list, runtime permission handling, and automatic reconnect (up to 5 attempts, 2 s apart) that resumes the stream.
+- **Dashboard tab:** both knee angles in two cards, a 2D figure driven by the encoders, live charts (angles with the camera trace, camera minus encoder, raw counts, count velocity), min / max / ROM per leg, target repetitions with a vibration on each rep, and the `Z` / `S` / `P` buttons in the original Control screen colours (`Z` is a 1-second press-and-hold). "End and save" stores the session in History.
+- **Camera tab:**
+  - **Phone camera:** the camera preview runs in a web view with MediaPipe Pose (Tasks Vision 1.3.0, lite or full model, front or back camera) and draws all 33 landmarks over the image.
+  - **Simulated:** a synthetic camera that reads the encoder angle with a 2° bias, 1.5° noise and a 40 ms delay, for demos without a person in front of the phone.
+  - Measured leg (auto picks the leg facing the camera, or left / right), knee and ankle angle, median + Butterworth smoothing, latency compensation, raw or smoothed metrics.
+  - **Encoder and camera:** the camera angle paired with the encoder angle of the same leg at the same instant, a 5-second window (MAE, RMSE, bias, valid pairs) and session statistics (bias, 95% limits of agreement, RMSE, peak flexion and the difference at the peak).
+  - **2D and 3D simulation:** the whole body follows the camera landmarks; only the knee angles are measured. With "Knees from the encoders" on, the knee bend comes from the goniometer. The 3D view poses the rigged character (`assets/models/lowpolyboy.glb`) with three.js, with knees and elbows bending as hinges and MediaPipe's landmarks marked on the body; drag to turn, double tap to reset.
+- **Connect tab:** data source (simulator or Bluetooth), device scan with RSSI, permission and Bluetooth-off handling, automatic reconnect (5 attempts, 2 s apart), live encoder settings (stream rate, glitch filter, brace ratio, counting direction, clamp; the same `R` / `F` / `G` / `D` / `C` line commands as Module 2) and link health (rate, lost packets, CRC errors, resyncs).
+- **History tab:** saved sessions with an angle-vs-time chart (encoders and camera), min / max / mean / ROM, the encoder-camera agreement with a Bland-Altman plot, CSV export through the share sheet, and delete.
+- **Settings tab:** auto-connect, last device, degrees / radians, storage use and "Delete all sessions", and an About section.
 - **Packet validation:** 28-byte little-endian packets with CRC-16/CCITT-FALSE, stream resynchronization after corrupted bytes, and sequence-gap based loss counting.
-- **Remote control:**
-  - **`Z` (Zero):** 1-second press-and-hold, so it cannot be triggered by accident.
-  - **`S` (Start):** Starts the 50 Hz stream, the session timer and recording.
-  - **`P` (Pause):** Pauses the stream. Pressing `S` again continues the same session.
-  - **End & Save Session:** Stops the stream and saves the recording to History.
-- **Session history:** Saved sessions with a per-leg angle-vs-time chart, min / max / mean / ROM, CSV export through the Android share sheet, and delete.
-- **Settings:** Auto-connect to the last device on launch, degrees / radians for numeric read-outs, storage usage and "Delete All Sessions", and an About section.
-- **Simulation mode:** A mock ESP32 that produces real 28-byte packets at 50 Hz with a squat-like motion. It is the default data source and works in Expo Go.
 
 ## Technology Stack
 
@@ -27,7 +27,9 @@ For the screen-by-screen specification, see [docs/SCREENS.md](docs/SCREENS.md).
 | Framework | Expo SDK 58, React Native 0.88 (New Architecture), React 19 |
 | Language | TypeScript (strict) |
 | Bluetooth | `react-native-bluetooth-classic` `1.73.0-rc.17` (pinned exactly) |
-| Graphics | `react-native-svg` (gauges and charts) |
+| Camera and pose | `react-native-webview` page with the camera (`getUserMedia`) and MediaPipe Tasks Vision |
+| 3D | three.js in a web view, bundled with esbuild (`npm run build:web`) |
+| Graphics | `react-native-svg` (charts, 2D figure, Bland-Altman plot) |
 | Storage | `expo-file-system` (CSV files and a JSON index in the app's document folder) |
 | Export | `expo-sharing` |
 | Tests | Jest (`jest-expo`) and React Native Testing Library |
@@ -39,22 +41,30 @@ module4_mobile_app/
 ├── index.ts                  # Entry point
 ├── app.json                  # Expo config, Android permissions, config plugins
 ├── plugins/                  # Expo config plugins (Bluetooth library build fix)
+├── assets/models/            # Rigged character (.blend source and exported .glb)
+├── web/                      # Web view pages: camera + MediaPipe, 3D scene
+├── scripts/                  # Web bundle build, Blender export of the model
 ├── docs/SCREENS.md           # Screen specification
 └── src/
-    ├── App.tsx               # Tab navigation (Connect, Dashboard, Control, History, Settings)
-    ├── config/               # Protocol, gauge, UI, Bluetooth and recording constants
-    ├── protocol/             # CRC-16, packet decode, stream parser, command encoding
+    ├── App.tsx               # Tab navigation (Connect, Dashboard, Camera, History, Settings)
+    ├── config/               # Protocol, Bluetooth, recording, UI and MediaPipe constants
+    ├── protocol/             # CRC-16, packet decode, stream parser, Z/S/P and line commands
     ├── data/                 # DataSource interface, mock ESP32, TelemetryClient
     ├── services/             # Bluetooth SPP source, device discovery, permissions
-    ├── telemetry/            # Live metrics (rate, loss, range) and session clock
+    ├── telemetry/            # Live metrics, link health, chart series, session clock
+    ├── pose/                 # Landmarks, knee and ankle angles, filters, synthetic pose
+    ├── comparison/           # Encoder history, camera pairing, agreement statistics
+    ├── sim/                  # 2D figure geometry and 3D retargeting
     ├── recording/            # Session recorder, CSV format, statistics, chart decimation
     ├── storage/              # Session and settings stores (file and in-memory)
     ├── settings/             # Settings model and validation
-    ├── state/                # TelemetryContext: app-wide state and actions
-    ├── components/           # AngleGauge, HoldButton, SessionChart
+    ├── state/                # TelemetryContext, MotionContext and the camera pipeline
+    ├── components/           # Charts, camera views, 2D / 3D views, UI primitives, tab bar
     ├── screens/              # The five screens
+    ├── theme/                # Colours, type scale, spacing
+    ├── generated/            # Bundled web pages (built by scripts/build-web-bundles.js)
     ├── utils/                # Formatting, base64, event emitter
-    └── testing/              # Test helpers (fake Bluetooth source, render helper)
+    └── testing/              # Test helpers (fake Bluetooth source, render helpers, mocks)
 ```
 
 ### Data flow
@@ -66,13 +76,39 @@ DataSource (MockEsp32Source | BluetoothSppSource)
 TelemetryClient ── PacketStreamParser (header search, CRC check, loss count)
    │  decoded packets, connection state
    ▼
-TelemetryContext ── LiveMetrics, SessionClock, SessionRecorder, settings
+TelemetryContext ── LiveMetrics, LinkStats, SeriesStore, SessionClock, SessionRecorder, settings
    │
+   ├──────────────► Connect, Dashboard, History, Settings
+   │
+   ▼  encoder angles
+MotionContext ◄── camera web view (MediaPipe landmarks) | simulated camera
+   │  MotionPipeline: measured leg, smoothing, pairing at (capture time − latency)
    ▼
-Screens
+Camera tab (camera HUD, 2D / 3D simulation, agreement), camera columns of the recording
 ```
 
 All protocol values live in `src/config/protocol.ts`. If the team changes the packet format, the device name or the command terminator, only that file needs to change.
+
+### Web view pages
+
+The camera page (`web/poseCamera.ts`) and the 3D scene (`web/sim3d.ts`) are TypeScript files bundled by esbuild into `src/generated/webBundles.ts`, together with the 3D model. After changing anything in `web/`, `src/sim/retarget.ts` or the model, run:
+
+```bash
+npm run build:web
+```
+
+`npm run verify` fails if the committed bundle is out of date. The MediaPipe runtime (wasm, about 15 MB) and the pose model (5.5 MB lite, 9 MB full) are downloaded from the CDN the first time the camera starts and are then served from the web view cache, so the first start needs internet.
+
+### 3D model
+
+`assets/models/lowpolyboy.blend` is the rigged character the team provided. `scripts/export_model_glb.py` removes the camera, lights, floor and IK helper bones and exports `lowpolyboy.glb`:
+
+```bash
+blender -b assets/models/lowpolyboy.blend --python scripts/export_model_glb.py -- assets/models/lowpolyboy.glb
+npm run build:web
+```
+
+When the page loads the model it moves each knee down so the thigh is a little longer than the shank and scales the head to adult proportions (the source model has a cartoon shank 1.5 times the thigh and a large head). The retargeter looks the bones up by their Rigify names (`hips`, `chest`, `thigh.L`, `shin.L`, `foot.L`, ...). Another model works if it uses the same names. The model's license has not been confirmed yet; check it before publishing the app.
 
 ## Getting Started
 
@@ -94,7 +130,9 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with Expo Go. Expo Go cannot load the Bluetooth library, so the app runs with the mock ESP32 only. Everything else (dashboard, control, recording, history, settings) works.
+Scan the QR code with Expo Go. Expo Go cannot load the Bluetooth library, so the app runs with the mock ESP32 only. Everything else (live view, camera, 2D / 3D simulation, recording, history, settings) works.
+
+`npx expo start --web` runs the same app in a desktop browser, which is handy for checking the layout. The phone camera there uses the computer's webcam. The web build keeps sessions and settings in memory only (it has no file system), so CSV export works only on the phone.
 
 ### Android development build
 
@@ -112,6 +150,17 @@ npx expo start --dev-client
 
 Rebuild with `npx expo run:android` only after adding or updating a native dependency.
 
+### Release APK (GitHub Actions)
+
+The workflow `.github/workflows/mobile-apk.yml` builds an installable APK on a Linux runner, so no Android SDK is needed on the team's computers. Push a tag named `mobile-v<version>`:
+
+```bash
+git tag mobile-v1.0.0
+git push origin mobile-v1.0.0
+```
+
+It runs `npm run verify`, builds the release APK (arm64-v8a and armeabi-v7a) and publishes it as a pre-release on the repository's Releases page. "Run workflow" on the Actions tab builds it without a release (the APK is kept as a workflow artifact). The APK is signed with the Expo template's debug key: it installs on any phone that allows unknown sources, but it is not a Play Store build.
+
 ## Scripts
 
 | Command | What it does |
@@ -121,19 +170,24 @@ Rebuild with `npx expo run:android` only after adding or updating a native depen
 | `npm run typecheck` | TypeScript check (`tsc --noEmit`) |
 | `npm run lint` | ESLint (`eslint-config-expo`) |
 | `npm test` | Run all tests |
-| `npm run verify` | Typecheck, lint and test in one go. Run before every commit. |
+| `npm run build:web` | Rebuild the web view bundles (`src/generated/webBundles.ts`) |
+| `npm run check:web` | Fail if the committed web bundles are out of date |
+| `npm run verify` | Bundle check, typecheck, lint and test in one go. Run before every commit. |
 | `npm run test:coverage` | Tests with a coverage report in `coverage/` (gitignored) |
 
 `test:coverage` fails if coverage drops below 85% statements, 75% branches, 80% functions or 85% lines.
 
 ## Recorded Data
 
-Sessions are saved in the app's document folder under `sessions/`. Each session is one CSV file named `session_YYYYMMDD_HHMMSS.csv`, plus an entry in `sessions/index.json`. The CSV columns match the first six columns of the Module 2 desktop export, so the same analysis scripts can read both:
+Sessions are saved in the app's document folder under `sessions/`. Each session is one CSV file named `session_YYYYMMDD_HHMMSS[_SUBJECT[_TASK]].csv`, plus an entry in `sessions/index.json`. The columns are the same as the Module 2 desktop export, camera columns included, so the same analysis scripts read both:
 
 ```text
-timestamp_ms,seq,left_count,right_count,left_angle,right_angle
+timestamp_ms,seq,left_count,right_count,left_angle,right_angle,camera_side,camera_angle,camera_ankle,visibility,valid_flag
 ```
 
+- The camera cells are empty when the camera is off or its latest frame is older than 1.5 frame intervals.
+- `camera_angle` is the raw (unsmoothed) camera knee angle; `valid_flag` is 1 when the measured leg was visible enough.
+- Files from older app versions with only the six encoder columns are still read.
 - `timestamp_ms` is the ESP32 timestamp; angles are in degrees with 3 decimals.
 - Recording is capped at 1 hour (180,000 samples). A longer session is saved up to the cap and marked as cut off.
 - The angle unit setting does not affect the CSV; it is always degrees.
@@ -143,9 +197,9 @@ timestamp_ms,seq,left_count,right_count,left_angle,right_angle
 
 The recorded knee angles are health-related data, so the app keeps them on the phone and asks for as little as possible.
 
-- **Local only.** Sessions and settings live in the app's private document folder. The app makes no network requests (the `INTERNET` permission is only used by the development server). Data leaves the phone only when the user exports a CSV through the share sheet.
+- **Local only.** Sessions and settings live in the app's private document folder. The only network requests download the MediaPipe runtime and pose model the first time the camera starts. Camera frames are processed on the phone and never stored or sent; only the landmark coordinates reach the app. Data leaves the phone only when the user exports a CSV through the share sheet.
 - **No cloud backup.** `android.allowBackup` is `false`, so Android does not copy sessions or the last device address to Google Drive or to a new phone.
-- **Delete All really deletes.** "Delete All Sessions" removes the whole `sessions/` folder, including files the index does not list.
+- **Delete all really deletes.** "Delete all sessions" removes the whole `sessions/` folder, including files the index does not list.
 - **Permissions.**
 
   | Permission | Android | Why |
@@ -154,6 +208,7 @@ The recorded knee angles are health-related data, so the app keeps them on the p
   | `BLUETOOTH_SCAN` (`neverForLocation`) | 12+ | Find nearby devices; not used to derive location |
   | `ACCESS_FINE_LOCATION` | 11 and older only | Required by older Android for Bluetooth discovery |
   | `BLUETOOTH`, `BLUETOOTH_ADMIN` | 11 and older only | Legacy Bluetooth access |
+  | `CAMERA` | all | Camera pose estimation on the Camera tab, asked when the camera starts |
 
   Location is limited to Android 11 and older by `plugins/withLegacyLocationPermission.js`. Storage and overlay permissions added by dependencies are removed with `android.blockedPermissions` in `app.json`.
 - **Bluetooth link.** The SPP socket is opened with `secure: true`: the link is encrypted and the phone must be paired with the ESP32.
@@ -179,7 +234,7 @@ These problems came up when building on Windows and are already handled in the r
 
 ### Automated tests
 
-`npm run verify` runs about 200 tests. They cover the protocol (CRC, packet decode, chunked and corrupted streams), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage (including index recovery and validation), settings, permissions, config plugins, and every screen.
+`npm run verify` runs about 280 tests. They cover the protocol (CRC, packet decode, chunked and corrupted streams, line commands), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage (including index recovery and validation), settings, permissions, config plugins, knee and ankle angles, filters, camera pairing and agreement statistics, the 2D figure geometry, 3D retargeting on a test skeleton, and every screen.
 
 ### Real-device checklist
 
@@ -192,10 +247,10 @@ Run this with the ESP32 firmware before a demo or a release.
 - [ ] Tapping the device connects; the banner turns green.
 
 **Streaming**
-- [ ] `S` starts the stream; both gauges move with the encoders.
+- [ ] `S` starts the stream; both angles and the figure move with the encoders.
 - [ ] Data rate stays at 48 Hz or more over a **5-minute** run.
 - [ ] Lost packets stay below 1% of all packets over the same run.
-- [ ] `P` stops the stream; the gauges hold their last value.
+- [ ] `P` stops the stream; the read-outs hold their last value.
 - [ ] Holding `Z` for 1 second zeroes both angles; a short tap does nothing.
 
 **Reconnect**
@@ -203,16 +258,26 @@ Run this with the ESP32 firmware before a demo or a release.
 - [ ] Keep the ESP32 off: after 5 attempts the app shows disconnected and saves the recording.
 
 **Recording and history**
-- [ ] End & Save Session adds the session to History with the correct duration.
+- [ ] End and save adds the session to History with the correct duration.
 - [ ] The chart shows both legs for a long (10 minute or more) session, not a flat line.
-- [ ] Export CSV opens the share sheet; the file opens in a spreadsheet with the six columns above.
-- [ ] Delete Session removes it from the list.
+- [ ] Export CSV opens the share sheet; the file opens in a spreadsheet with the columns above.
+- [ ] Delete session removes it from the list.
+
+**Device settings**
+- [ ] Apply with a new stream rate changes the rate shown under Link health.
+- [ ] Flipping a direction changes the sign of that leg's angle.
+
+**Camera and simulation**
+- [ ] Phone camera asks for the camera permission, then shows the image with the 33 landmarks within a few seconds (internet needed the first time).
+- [ ] Side view of a squat: the camera angle follows the encoder; the 5-second RMSE stays under about 5°.
+- [ ] The 2D and 3D figures follow the whole body, and their knees bend with the encoders.
+- [ ] A recording made with the camera on has filled camera columns in the CSV, and History shows the agreement and the Bland-Altman plot.
 
 **Settings**
-- [ ] Radians changes the numeric read-outs on Dashboard and History; the gauge scale stays in degrees.
+- [ ] Radians changes the numeric read-outs on Dashboard and History; charts stay in degrees.
 - [ ] With auto-connect on, closing and reopening the app connects to the last device.
-- [ ] Forget Device clears the device and turns auto-connect off.
-- [ ] Delete All Sessions asks for confirmation and empties History.
+- [ ] Forget device clears the device and turns auto-connect off.
+- [ ] Delete all sessions asks for confirmation and empties History.
 
 ## Open Decisions
 

@@ -7,6 +7,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#121212",
+    "ios": {
+      "infoPlist": {
+        "NSCameraUsageDescription": "The camera measures the knee angle with MediaPipe Pose to compare it with the goniometer."
+      }
+    },
     "android": {
       "package": "com.kneegoniometer.mobile",
       "adaptiveIcon": {
@@ -19,7 +24,8 @@
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.BLUETOOTH_SCAN"
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.CAMERA"
       ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",

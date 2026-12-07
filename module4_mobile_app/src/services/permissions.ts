@@ -43,3 +43,16 @@ export async function requestBluetoothPermissions(): Promise<BluetoothPermission
   const result = await PermissionsAndroid.requestMultiple([P.ACCESS_FINE_LOCATION]);
   return { canConnect: true, canScan: granted(result, P.ACCESS_FINE_LOCATION) };
 }
+
+/**
+ * Camera permission for the pose camera (Android runtime permission).
+ * iOS asks on first use (NSCameraUsageDescription in app.json); the web
+ * build asks in the browser.
+ */
+export async function requestCameraPermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
+  return result === PermissionsAndroid.RESULTS.GRANTED;
+}

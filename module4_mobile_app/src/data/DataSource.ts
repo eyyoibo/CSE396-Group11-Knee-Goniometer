@@ -41,4 +41,7 @@ export interface DataSource {
 
   /** Chooses which device connect() opens. Only sources with a device list implement it. */
   setTargetDevice?(address: string | null): void;
+
+  /** Simulator only: hold both knees at an angle (dragging the figure), null = automatic motion. */
+  setManualKnee?(angleDeg: number | null): void;
 }

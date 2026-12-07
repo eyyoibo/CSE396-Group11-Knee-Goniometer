@@ -9,7 +9,6 @@ import { Alert, AlertButton } from 'react-native';
 
 import { SessionSample, SessionSummary } from '../../recording/types';
 import { renderWithTelemetry } from '../../testing/renderWithTelemetry';
-import { DashboardScreen } from '../DashboardScreen';
 import { SettingsScreen } from '../SettingsScreen';
 
 const GONIO = { name: 'ESP32_GONIOMETER', address: '24:6F:28:AA:BB:CC' };
@@ -55,38 +54,33 @@ afterEach(() => {
 });
 
 describe('SettingsScreen', () => {
-  it('toggles auto-connect and saves it', async () => {
+  it('toggles connect on launch and saves it', async () => {
     const { settingsStore } = await renderWithTelemetry(<SettingsScreen />);
     await act(async () => {
-      fireEvent(screen.getByLabelText('Auto-connect on launch'), 'valueChange', true);
+      fireEvent(screen.getByLabelText('Connect on launch'), 'valueChange', true);
     });
     expect(settingsStore.saved.autoConnect).toBe(true);
   });
 
-  it('shows and forgets the last device (auto-connect turns off)', async () => {
+  it('shows and forgets the last device (connect on launch turns off)', async () => {
     const { settingsStore } = await renderWithTelemetry(
       <SettingsScreen />,
       {},
       { lastDevice: GONIO, autoConnect: true },
     );
-    expect(screen.getByText('ESP32_GONIOMETER (24:6F:28:AA:BB:CC)')).toBeTruthy();
+    expect(screen.getAllByText('ESP32_GONIOMETER')).toHaveLength(2); // last device and About
+    expect(screen.getByText('24:6F:28:AA:BB:CC')).toBeTruthy();
 
-    await press('Forget Device');
-    expect(screen.getByText(/None\. Choose one/)).toBeTruthy();
+    await press('Forget device');
+    expect(screen.getByText('None')).toBeTruthy();
     expect(settingsStore.saved).toMatchObject({ lastDevice: null, autoConnect: false });
   });
 
   it('switches the angle unit for numeric read-outs', async () => {
-    const { settingsStore } = await renderWithTelemetry(
-      <>
-        <SettingsScreen />
-        <DashboardScreen />
-      </>,
-    );
-    await press('Radians (rad)');
+    const { settingsStore, telemetry } = await renderWithTelemetry(<SettingsScreen />);
+    await press('Radians');
     expect(settingsStore.saved.angleUnit).toBe('rad');
-    // Dashboard gauges now show the radian placeholder.
-    expect(screen.getAllByText('--.--- rad')).toHaveLength(2);
+    expect(telemetry().settings.angleUnit).toBe('rad');
   });
 
   it('shows storage usage and deletes all sessions after confirmation', async () => {
@@ -96,11 +90,11 @@ describe('SettingsScreen', () => {
     await store.save(summary('session_20261130_113000'), SAMPLES);
     await act(async () => telemetry().notifyHistoryChanged());
     await flush();
-    expect(screen.getByText(/^2 saved sessions\s+·\s+\d+ B$/)).toBeTruthy();
+    expect(screen.getByText(/^2 saved sessions, \d+ B$/)).toBeTruthy();
 
-    await press('Delete All Sessions');
+    await press('Delete all sessions');
     const buttons = alertSpy.mock.calls[0][2] as AlertButton[];
-    expect(buttons.map((b) => b.text)).toEqual(['Cancel', 'Delete All']);
+    expect(buttons.map((b) => b.text)).toEqual(['Cancel', 'Delete all']);
     await act(async () => {
       await buttons[1].onPress?.();
     });
@@ -110,11 +104,12 @@ describe('SettingsScreen', () => {
     expect(screen.getByText(/^0 saved sessions/)).toBeTruthy();
   });
 
-  it('shows protocol and project information', async () => {
+  it('shows protocol, pose model and project information', async () => {
     await renderWithTelemetry(<SettingsScreen />);
     expect(screen.getByText('ESP32_GONIOMETER')).toBeTruthy();
-    expect(screen.getByText('28 bytes, CRC-16, 50 Hz')).toBeTruthy();
-    expect(screen.getByText('5000 PPR × 4 = 0.018°/count')).toBeTruthy();
+    expect(screen.getByText('28 bytes, CRC-16')).toBeTruthy();
+    expect(screen.getByText('5000 PPR × 4, 0.018°/count')).toBeTruthy();
+    expect(screen.getByText('MediaPipe Pose 1.3.0')).toBeTruthy();
     expect(screen.getByText('Gebze Technical University')).toBeTruthy();
   });
 });

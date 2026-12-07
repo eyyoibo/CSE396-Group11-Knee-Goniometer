@@ -52,6 +52,7 @@ describe('sanitizeSettings', () => {
       lastSourceKind: 'bluetooth',
       lastDevice: { name: 'ESP32_GONIOMETER', address: 'AA:BB', extra: 1 },
     })).toEqual({
+      ...DEFAULT_SETTINGS,
       autoConnect: true,
       angleUnit: 'deg',
       lastSourceKind: 'bluetooth',
