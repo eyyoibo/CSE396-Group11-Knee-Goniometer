@@ -10,6 +10,7 @@
  *   window.sim3d.pose(w[99], v[33] | null, knees {left, right} | null, root [x, y, z],
  *                     camera {side, knee} | null)   (camera = the dashed camera leg)
  *   window.sim3d.reset()      default three-quarter view
+ *   window.sim3d.setView(azimuthDeg, elevationDeg)
  * Status to Python: console messages "SIM3D_STATUS {json}" with state 'ready' | 'error'.
  * The motion maths (hysteresis, smoothing, hold, rest pose, root) is done in Python
  * (body_motion.py); this page only retargets the rig and draws it.
@@ -376,7 +377,7 @@ function updateLandmarks(): void {
 
 /* ---- knee angle labels ---- */
 
-function makeLabel(side: Side): { sprite: Sprite; canvas: HTMLCanvasElement; texture: CanvasTexture; text: string } {
+function makeLabel(side: Side): { sprite: Sprite; canvas: HTMLCanvasElement; texture: CanvasTexture; text: string; anchor: Vector3 } {
   const canvas = document.createElement('canvas');
   canvas.width = 160;
   canvas.height = 72;
@@ -387,7 +388,7 @@ function makeLabel(side: Side): { sprite: Sprite; canvas: HTMLCanvasElement; tex
   sprite.visible = false;
   scene.add(sprite);
   void side;
-  return { sprite, canvas, texture, text: '' };
+  return { sprite, canvas, texture, text: '', anchor: new Vector3() };
 }
 
 const labels: Record<Side, ReturnType<typeof makeLabel>> = { left: makeLabel('left'), right: makeLabel('right') };
@@ -550,7 +551,8 @@ function updateArc(side: Side): void {
   const label = labels[side];
   const left = retargeter.joint('thigh.L').sub(retargeter.joint('thigh.R'));
   const outward = left.lengthSq() > 1e-10 ? left.normalize().multiplyScalar(side === 'left' ? 1 : -1) : new Vector3();
-  label.sprite.position.copy(kneePos).addScaledVector(outward, 0.2).add(new Vector3(0, 0.05, 0));
+  label.anchor.copy(kneePos).addScaledVector(outward, 0.2).add(new Vector3(0, 0.05, 0));
+  label.sprite.position.copy(label.anchor);
   drawLabel(side, `${Math.round((angle * 180) / Math.PI)}°`);
   label.sprite.visible = true;
 }
@@ -717,6 +719,33 @@ const endDrag = () => {
 renderer.domElement.addEventListener('pointerup', endDrag);
 renderer.domElement.addEventListener('pointercancel', endDrag);
 
+/**
+ * Seen from the side both knee labels land on the same spot: when their screen positions
+ * are close, the left label moves up and the right one down until they are apart.
+ */
+const LABEL_APART = 0.13; // world units each label moves away from the other when they collide
+function separateLabels(): void {
+  const l = labels.left;
+  const r = labels.right;
+  l.sprite.position.copy(l.anchor);
+  r.sprite.position.copy(r.anchor);
+  if (!l.sprite.visible || !r.sprite.visible) {
+    return;
+  }
+  camera.updateMatrixWorld(true);
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  const a = l.anchor.clone().project(camera);
+  const b = r.anchor.clone().project(camera);
+  // Screen distance in NDC; the labels are about 0.45 wide and 0.2 high there. The push
+  // fades in over the last 0.08 of vertical distance so that the labels never jump.
+  const dx = Math.abs(a.x - b.x);
+  const dy = Math.abs(a.y - b.y);
+  const closeX = dx < 0.45 ? 1 : 0;
+  const push = LABEL_APART * closeX * Math.max(0, Math.min(1, (0.2 - dy) / 0.08));
+  l.sprite.position.y += push;
+  r.sprite.position.y -= push;
+}
+
 let pending = false;
 function requestRender(): void {
   if (pending) {
@@ -726,6 +755,7 @@ function requestRender(): void {
   requestAnimationFrame(() => {
     pending = false;
     placeCamera();
+    separateLabels();
     renderer.render(scene, camera);
   });
 }
@@ -750,12 +780,18 @@ interface Sim3dApi {
   pose(w: number[], v: number[] | null, knees: KneeOverride | null, root: number[] | null,
     camera: CameraKnee | null): void;
   reset(): void;
+  setView(azimuthDeg: number, elevationDeg: number): void;
 }
 
 (window as unknown as { sim3d: Sim3dApi }).sim3d = {
   pose: applyPose,
   reset: () => {
     Object.assign(view, DEFAULT_VIEW);
+    requestRender();
+  },
+  setView: (azimuthDeg, elevationDeg) => {
+    view.azimuth = (azimuthDeg * Math.PI) / 180;
+    view.elevation = (elevationDeg * Math.PI) / 180;
     requestRender();
   },
 };
