@@ -5,8 +5,9 @@ Runs the complete Module 3 chain on a live camera or a recorded video:
 
     CameraCapture -> PoseDetector (MediaPipe Pose Landmarker, VIDEO mode)
     -> camera-facing leg selection -> pixel conversion -> AngleCalculator
-    -> OnlineButterworthFilter (causal, for display) -> SimulationRenderer
-    -> window + CSV log
+    -> OnlineMedianFilter + OnlineButterworthFilter (causal, for display)
+    -> SimulationRenderer
+    -> window (video + side panel) + CSV log
 
 Usage (from the repository root, after
 ``python scripts/download_pose_model.py``)::
@@ -15,10 +16,12 @@ Usage (from the repository root, after
     python -m module3_mediapipe_simulation.src.live_pipeline --video trial.mp4 --csv out.csv
     python -m module3_mediapipe_simulation.src.live_pipeline --side left --no-display ...
 
-Press 'q' or ESC in the window to stop.
+Press 'q' or ESC in the window to stop, 'c' to reset the panel's Min / Max.
+The side panel (leg-shaped angle gauge, 10 s plot, session range) is drawn
+to the right of the video; ``--no-panel`` shows the video only.
 
 The CSV keeps the RAW per-frame angle. The final camera-vs-encoder
-comparison (Module 4) should filter the raw column offline with the
+comparison (Module 2) should filter the raw column offline with the
 zero-phase AngleCalculator.apply_butterworth_filter, not use the causal
 display filter.
 
@@ -32,9 +35,9 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import Any, Deque, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, Optional, Sequence, Tuple
 
-from .angle_calculator import AngleCalculator, OnlineButterworthFilter
+from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .pose_detector import PoseDetector, to_pixels
 
 CSV_COLUMNS = (
@@ -177,11 +180,108 @@ def _draw(frame: Any, renderer: Any, result: Optional[FrameAnalysis],
     )
 
 
-def run(args: argparse.Namespace) -> int:
-    import cv2
+WINDOW_NAME = "Knee Goniometer - MediaPipe"
 
+
+class _Display:
+    """Window with the annotated video and, unless disabled, the side panel."""
+
+    def __init__(self, show_panel: bool) -> None:
+        import cv2
+
+        from .side_panel import PanelState
+        from .simulation_renderer import SimulationRenderer
+
+        self.renderer = SimulationRenderer()
+        self.panel = PanelState() if show_panel else None
+        # Resizable window: video + panel can be wider than a small screen.
+        cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
+
+    def show(self, frame: Any, result: Optional[FrameAnalysis], filtered: float,
+             ankle_filtered: float, fps: float, rel_ts: float, frame_idx: int) -> bool:
+        """Draws and shows one frame. Returns False when the user wants to quit."""
+        import cv2
+        import numpy as np
+
+        from .side_panel import leg_direction, render_panel
+
+        _draw(frame, self.renderer, result, filtered, fps, ankle_filtered)
+        if self.panel is not None:
+            self.panel.update(
+                rel_ts, filtered, ankle_filtered,
+                side=result.side if result else "",
+                visibility=result.visibility if result else 0.0,
+                fps=fps, frame_idx=frame_idx,
+                direction=leg_direction(result.pixels) if result and result.valid else None,
+            )
+            frame = np.hstack((frame, render_panel(self.panel, frame.shape[0])))
+        cv2.imshow(WINDOW_NAME, frame)
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord("c") and self.panel is not None:
+            self.panel.reset_range()
+        return key not in (ord("q"), 27)
+
+    def close(self) -> None:
+        import cv2
+
+        cv2.destroyAllWindows()
+
+
+def make_display_smoother(cutoff_hz: float, fs: float,
+                          median_window: int = 5) -> Callable[[float], float]:
+    """
+    Causal display smoothing, same chain as Module 2's camera view (PoseStream):
+    a running median removes single-frame landmark spikes, then the low-pass
+    Butterworth filter removes the remaining jitter. ``median_window`` 1 = no median.
+    """
+    median = OnlineMedianFilter(median_window) if median_window > 1 else None
+    low_pass = OnlineButterworthFilter(cutoff_hz=cutoff_hz, fs=fs)
+    return lambda value: low_pass.update(median.update(value) if median else value)
+
+
+def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetector,
+                    writer: Any, display: Optional[_Display]) -> int:
+    """Reads frames until the source ends or the user quits; returns the frame count."""
+    calculator = AngleCalculator()
+    fs = camera.fps or 30.0
+    knee_smoother = make_display_smoother(args.cutoff, fs, args.median)
+    ankle_smoother = make_display_smoother(args.cutoff, fs, args.median)
+    fps_meter = FpsMeter()
+    frame_idx = 0
+    t0: Optional[float] = None
+    while True:
+        ok, frame, ts = camera.read_frame()
+        if not ok or frame is None:
+            break
+        if t0 is None:
+            t0 = ts
+        rel_ts = ts - t0
+        h, w = frame.shape[:2]
+
+        landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
+        result = analyze_landmarks(
+            landmarks, detector, calculator, w, h, args.side, args.visibility
+        )
+        raw = result.angle_deg if result else float("nan")
+        filtered = knee_smoother(raw)
+        ankle_filtered = ankle_smoother(result.ankle_deg if result else float("nan"))
+        fps = fps_meter.tick()
+
+        if writer:
+            writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered, ankle_filtered))
+
+        if display is None:
+            if frame_idx % 30 == 0:
+                print(f"frame {frame_idx}  fps {fps:5.1f}  angle {_fmt(filtered) or '-'}")
+        elif not display.show(frame, result, filtered, ankle_filtered, fps, rel_ts, frame_idx):
+            break
+
+        frame_idx += 1
+    return frame_idx
+
+
+def run(args: argparse.Namespace) -> int:
     from .camera_capture import CameraCapture
-    from .simulation_renderer import SimulationRenderer
 
     source = args.video if args.video else args.camera
     camera = CameraCapture(source, width=args.width, height=args.height, fps=args.fps)
@@ -194,60 +294,26 @@ def run(args: argparse.Namespace) -> int:
         min_detection_confidence=args.min_detection,
         min_tracking_confidence=args.min_tracking,
     )
-    calculator = AngleCalculator()
-    online_filter = OnlineButterworthFilter(cutoff_hz=args.cutoff, fs=camera.fps or 30.0)
-    ankle_filter = OnlineButterworthFilter(cutoff_hz=args.cutoff, fs=camera.fps or 30.0)
-    renderer = SimulationRenderer()
-    fps_meter = FpsMeter()
-
     csv_file = open(args.csv, "w", newline="") if args.csv else None
     writer = csv.writer(csv_file) if csv_file else None
     if writer:
         writer.writerow(CSV_COLUMNS)
 
     print(f"Source opened: {camera.width}x{camera.height} @ {camera.fps:.1f} FPS")
-    frame_idx = 0
-    t0: Optional[float] = None
+    display: Optional[_Display] = None
     try:
-        while True:
-            ok, frame, ts = camera.read_frame()
-            if not ok or frame is None:
-                break
-            if t0 is None:
-                t0 = ts
-            rel_ts = ts - t0
-            h, w = frame.shape[:2]
-
-            landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
-            result = analyze_landmarks(
-                landmarks, detector, calculator, w, h, args.side, args.visibility
-            )
-            raw = result.angle_deg if result else float("nan")
-            filtered = online_filter.update(raw)
-            ankle_filtered = ankle_filter.update(result.ankle_deg if result else float("nan"))
-            fps = fps_meter.tick()
-
-            if writer:
-                writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered, ankle_filtered))
-
-            if not args.no_display:
-                _draw(frame, renderer, result, filtered, fps, ankle_filtered)
-                cv2.imshow("Knee Goniometer - MediaPipe", frame)
-                if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
-                    break
-            elif frame_idx % 30 == 0:
-                print(f"frame {frame_idx}  fps {fps:5.1f}  angle {_fmt(filtered) or '-'}")
-
-            frame_idx += 1
+        if not args.no_display:
+            display = _Display(show_panel=not args.no_panel)
+        frame_count = _process_frames(args, camera, detector, writer, display)
     finally:
         camera.stop()
         detector.close()
         if csv_file:
             csv_file.close()
-        if not args.no_display:
-            cv2.destroyAllWindows()
+        if display:
+            display.close()
 
-    print(f"Processed {frame_idx} frames.")
+    print(f"Processed {frame_count} frames.")
     return 0
 
 
@@ -266,8 +332,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--visibility", type=float, default=0.6, help="min landmark visibility")
     p.add_argument("--min-detection", type=float, default=0.5)
     p.add_argument("--min-tracking", type=float, default=0.5)
-    p.add_argument("--cutoff", type=float, default=6.0, help="display filter cutoff (Hz)")
+    p.add_argument("--cutoff", type=float, default=3.0, help="display filter cutoff (Hz)")
+    p.add_argument("--median", type=int, default=5,
+                   help="display median window in frames (1 = off)")
     p.add_argument("--no-display", action="store_true", help="run without a window")
+    p.add_argument("--no-panel", action="store_true",
+                   help="hide the side panel (leg gauge, plot, Min/Max/ROM)")
     return p
 
 

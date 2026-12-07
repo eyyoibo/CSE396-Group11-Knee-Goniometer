@@ -3,5 +3,7 @@
 mediapipe>=0.10.14,<0.11
 opencv-python>=4.8.0
 numpy>=1.24.0
+# Not used at run time: the Butterworth filter and the interpolation are our
+# own code. The tests use SciPy as the reference to check them against.
 scipy>=1.11.0
 matplotlib>=3.7.0
