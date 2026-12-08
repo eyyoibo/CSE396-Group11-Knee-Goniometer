@@ -119,7 +119,7 @@ Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful option
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
 
-Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
+Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles, the full pose (`landmarks`: 33 `(x, y, z, visibility)` tuples, plus `frame_aspect`, and `world_landmarks`: the same pose in metres centred between the hips, or `None`) and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
 
 ### Which camera index?
 
@@ -136,9 +136,9 @@ terminal:
 python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; print(list_cameras())"
 ```
 
-Live capture tries the platform default backend first and falls back to
-DirectShow on Windows, because the default numbering is the one the docs and
-the `--camera` argument refer to.
+Live capture tries DirectShow first on Windows and falls back to the default
+backend, because the default Windows backend (Media Foundation) can hang while
+opening some USB webcams. Elsewhere the platform default is used.
 
 ### Static accuracy test
 

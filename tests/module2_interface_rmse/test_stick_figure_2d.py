@@ -1,10 +1,10 @@
-"""Tests for the pure leg geometry of module2_interface_rmse.src.stick_figure."""
+"""Tests for the pure leg geometry of module2_interface_rmse.src.stick_figure_2d."""
 
 import math
 
 import pytest
 
-from module2_interface_rmse.src.stick_figure import (
+from module2_interface_rmse.src.stick_figure_2d import (
     MAX_DRAG_KNEE_DEG,
     distance_to_segment,
     knee_angle_from_point,

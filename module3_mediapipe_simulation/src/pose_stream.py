@@ -16,13 +16,27 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import math
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .live_pipeline import FpsMeter, _draw, analyze_landmarks
 from .pose_detector import PoseDetector
+
+
+def landmarks_as_tuples(landmarks: Optional[Sequence[Any]]) -> Optional[List[Tuple[float, ...]]]:
+    """
+    Plain ``(x, y, z, visibility)`` tuples for the 33 pose landmarks.
+
+    x and y are normalized to the frame width and height; z is the depth relative to
+    the hips on roughly the same scale as x (smaller = closer to the camera). A missing
+    z or visibility becomes 0.0. Returns None if no person was found.
+    """
+    if landmarks is None:
+        return None
+    return [(float(p.x), float(p.y), float(getattr(p, "z", 0.0) or 0.0),
+             float(getattr(p, "visibility", 0.0) or 0.0)) for p in landmarks]
 
 
 class PoseStream:
@@ -117,7 +131,14 @@ class PoseStream:
             (sample, preview) or None if no frame was available.
             sample keys: t (PC perf_counter time of the frame; file position
             for a video), side, knee, knee_filtered, ankle, ankle_filtered,
-            valid, ankle_valid, visibility, fps. Angles are NaN when invalid.
+            valid, ankle_valid, visibility, fps, landmarks, frame_aspect and
+            world_landmarks. Angles are
+            NaN when invalid. ``landmarks`` is the full pose as 33 (x, y, z, visibility)
+            tuples (see landmarks_as_tuples), None if nobody was found, and
+            ``frame_aspect`` is the frame width / height needed to undo the
+            normalization of x and z. ``world_landmarks`` is the same pose in metres,
+            centred between the hips (y down, z towards the camera) as 33
+            (x, y, z, visibility) tuples, or None.
             preview: annotated RGB uint8 image, ``preview_width`` wide.
         """
         import cv2
@@ -149,6 +170,10 @@ class PoseStream:
             "ankle_valid": bool(result and result.ankle_valid),
             "visibility": result.visibility if result else 0.0,
             "fps": fps,
+            "landmarks": landmarks_as_tuples(landmarks),
+            "frame_aspect": w / h,
+            "world_landmarks": landmarks_as_tuples(
+                getattr(self._detector, "last_world_landmarks", None) if landmarks else None),
         }
         _draw(frame, self._renderer, result, knee_f, fps, ankle_f)
         scale = self.preview_width / w

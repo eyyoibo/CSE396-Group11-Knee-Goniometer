@@ -6,6 +6,7 @@ the causal online filter and analyze_landmarks() with fake landmarks.
 """
 
 import math
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,6 +22,7 @@ from module3_mediapipe_simulation.src.pose_detector import (
     PoseDetector,
     to_pixels,
 )
+from module3_mediapipe_simulation.src.pose_stream import landmarks_as_tuples
 
 
 def make_landmarks(points=None, default_vis=0.9):
@@ -256,3 +258,59 @@ class TestMedianFilter:
         from module3_mediapipe_simulation.src.angle_calculator import OnlineMedianFilter
         with pytest.raises(ValueError):
             OnlineMedianFilter(window=0)
+
+
+class TestLandmarksAsTuples:
+    def test_none_means_nobody_found(self):
+        assert landmarks_as_tuples(None) is None
+
+    def test_keeps_all_33_points_with_depth_and_visibility(self):
+        lms = [SimpleNamespace(x=0.1 * i, y=0.2, z=-0.3, visibility=0.8) for i in range(33)]
+        out = landmarks_as_tuples(lms)
+        assert len(out) == 33
+        assert out[5] == pytest.approx((0.5, 0.2, -0.3, 0.8))
+
+    def test_missing_depth_and_visibility_become_zero(self):
+        out = landmarks_as_tuples([SimpleNamespace(x=0.4, y=0.6, visibility=None)])
+        assert out == [(0.4, 0.6, 0.0, 0.0)]
+
+
+class TestWorldLandmarks:
+    """``PoseDetector`` keeps the metric world landmarks next to the normalized ones."""
+
+    @staticmethod
+    def _detector(result):
+        from module3_mediapipe_simulation.src.pose_detector import PoseDetector
+        det = PoseDetector()
+        det._landmarker = SimpleNamespace(detect_for_video=lambda image, ts: result)
+        return det
+
+    def test_world_landmarks_are_stored_and_return_value_is_unchanged(self):
+        np = pytest.importorskip("numpy")
+        pytest.importorskip("cv2")
+        pytest.importorskip("mediapipe")
+        norm = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=1.0)] * 33
+        world = [SimpleNamespace(x=0.1, y=-0.2, z=0.3, visibility=0.9)] * 33
+        det = self._detector(SimpleNamespace(pose_landmarks=[norm], pose_world_landmarks=[world]))
+        frame = np.zeros((8, 8, 3), np.uint8)
+        assert det.detect_landmarks(frame, 0) is norm
+        assert det.last_world_landmarks is world
+
+    def test_no_person_clears_the_world_landmarks(self):
+        np = pytest.importorskip("numpy")
+        pytest.importorskip("cv2")
+        pytest.importorskip("mediapipe")
+        det = self._detector(SimpleNamespace(pose_landmarks=[], pose_world_landmarks=[]))
+        det.last_world_landmarks = ["stale"]
+        assert det.detect_landmarks(np.zeros((8, 8, 3), np.uint8), 0) is None
+        assert det.last_world_landmarks is None
+
+
+class TestCaptureBackends:
+    @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+    def test_every_system_uses_only_the_default_backend(self, monkeypatch, platform):
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        monkeypatch.setattr(sys, "platform", platform)
+        assert camera_capture._backends() == [cv2.CAP_ANY]
