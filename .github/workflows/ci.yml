@@ -41,13 +41,13 @@ jobs:
       - name: Install Qt system libraries
         # Module 2's Qt tests (2D | 3D switch, layout, 3D page) load Qt Gui and
         # Qt WebEngine on the offscreen platform; the runner image lacks their
-        # EGL / GL / NSS / X libraries.
+        # EGL / GL / NSS / X libraries. MediaPipe (Module 3 tests) needs GLES.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libgbm1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
             libnss3 libnspr4 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
-            libxkbfile1 libasound2t64
+            libxkbfile1 libasound2t64 libgles2
 
       - name: Install dependencies
         run: |
