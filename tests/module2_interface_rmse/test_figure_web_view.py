@@ -71,7 +71,7 @@ def test_camera_with_encoder_knees_draws_the_camera_leg_dashed(view):
     view.set_values(80.0, 20.0, "left", 60.0, 2.0)
     lm = synthetic_landmarks(encoder_pose(60.0, 20.0), 16 / 9)
     for k in range(10):
-        view.set_camera_pose(lm, 16 / 9, synthetic_world_landmarks(60.0, 20.0))
+        view.set_camera_pose(lm, 16 / 9, synthetic_world_landmarks(60.0, 20.0), t=k / 30)
         frame, knees, camera = view.compute(k / 30)
     assert knee(frame, "left") == pytest.approx(80.0, abs=1.0)  # the encoder, not the camera
     assert camera == ("left", 60.0)
@@ -82,7 +82,7 @@ def test_unticking_the_option_makes_the_figure_copy_the_camera(view):
     view.set_values(80.0, 20.0, "left", 60.0, 2.0)
     lm = synthetic_landmarks(encoder_pose(60.0, 60.0), 16 / 9)
     for k in range(120):
-        view.set_camera_pose(lm, 16 / 9, synthetic_world_landmarks(60.0, 60.0))
+        view.set_camera_pose(lm, 16 / 9, synthetic_world_landmarks(60.0, 60.0), t=k / 30)
         frame, knees, camera = view.compute(k / 30)
     assert knees is None and camera is None
     assert knee(frame, "left") == pytest.approx(60.0, abs=3.0)
@@ -93,14 +93,36 @@ def test_a_lost_person_rests_but_the_encoder_knees_stay(view):
     lm = synthetic_landmarks(encoder_pose(50.0, 50.0), 16 / 9)
     world = synthetic_world_landmarks(50.0, 50.0)
     for k in range(10):
-        view.set_camera_pose(lm, 16 / 9, world)
+        view.set_camera_pose(lm, 16 / 9, world, t=k / 30)
         view.compute(k / 30)
-    view.set_camera_pose(None, 16 / 9, None)
+    view.set_camera_pose(None, 16 / 9, None, t=10 / 30)
     frame = None
     for k in range(10, 300):
-        frame, _knees, _camera = view.compute(k / 30)
+        drawn = view.compute(k / 30)
+        frame = drawn[0] if drawn is not None else frame
     assert frame.state == "resting"
     assert knee(frame, "left") == pytest.approx(50.0, abs=1.0)
+
+
+def test_the_filters_advance_once_per_camera_frame_not_per_display_tick(view):
+    view.set_values(40.0, 40.0, "left", 40.0, 0.0)
+    lm = synthetic_landmarks(encoder_pose(40.0, 40.0), 16 / 9)
+    world = synthetic_world_landmarks(40.0, 40.0)
+    view.set_camera_pose(lm, 16 / 9, world, t=0.0)
+    assert view.compute(0.001) is not None  # the new frame is drawn once ...
+    assert view.compute(0.034) is None  # ... and a tick without a new frame draws nothing
+    assert view.compute(0.067) is None
+    view.set_camera_pose(lm, 16 / 9, world, t=0.067)
+    assert view.compute(0.068) is not None
+
+
+def test_a_camera_that_goes_quiet_counts_as_a_lost_person(view):
+    view.set_values(40.0, 40.0, "left", 40.0, 0.0)
+    lm = synthetic_landmarks(encoder_pose(40.0, 40.0), 16 / 9)
+    view.set_camera_pose(lm, 16 / 9, synthetic_world_landmarks(40.0, 40.0), t=0.0)
+    view.compute(0.0)
+    frame, _knees, _camera = view.compute(1.0)  # no frame for a second
+    assert frame.state == "resting"
 
 
 def test_pose_call_is_one_compact_json_call_in_mediapipe_axes(view):

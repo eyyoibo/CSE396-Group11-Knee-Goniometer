@@ -145,12 +145,17 @@ class FigurePanel(QWidget):
         self.active_view.set_drag_enabled(enabled)
 
     def set_camera_pose(self, landmarks: Optional[Sequence[Landmark]], aspect: float,
-                        world_landmarks: Optional[Sequence[Landmark]] = None) -> None:
-        """Only the 3D view copies the person; the 2D view shows the camera leg angles."""
+                        world_landmarks: Optional[Sequence[Landmark]] = None,
+                        t: Optional[float] = None) -> None:
+        """
+        Only the 3D view copies the person; the 2D view shows the camera leg angles.
+
+        ``t`` is the camera frame's time on the ``time.perf_counter`` clock.
+        """
         self._camera_active = True
         self._landmarks, self._world, self._aspect = landmarks, world_landmarks, aspect
         if self._mode == MODE_3D and self.view_3d is not None:
-            self.view_3d.set_camera_pose(landmarks, aspect, world_landmarks)
+            self.view_3d.set_camera_pose(landmarks, aspect, world_landmarks, t)
 
     def clear_camera_pose(self) -> None:
         self._camera_active = False

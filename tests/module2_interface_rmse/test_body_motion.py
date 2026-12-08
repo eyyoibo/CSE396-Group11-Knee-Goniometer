@@ -104,8 +104,29 @@ class TestWorldFrame:
         motion.update(0.0, image_landmarks(x=0.5), world, 16 / 9)
         for k in range(1, 40):
             frame = motion.update(k / 30, image_landmarks(x=0.7), world, 16 / 9)
-        # the person walked to the image right = the figure's right = scene -x
-        assert frame.root[0] < -0.1
+        # the person walked to the image right: the figure moves to the right of the view
+        # (the scene's +x), the same way as in the camera picture
+        assert frame.root[0] > 0.1
+
+
+class TestStanceLock:
+    def test_hip_jitter_does_not_move_the_planted_figure(self):
+        motion = BodyMotion(knees_from_encoders=False)
+        world = synthetic_world_landmarks()
+        roots = []
+        for k in range(60):
+            x = 0.5 + (0.004 if k % 2 else -0.004)  # about 1 cm of wobble in the picture
+            roots.append(motion.update(k / 30, image_landmarks(x=x), world, 16 / 9).root[0])
+        assert max(roots) - min(roots) < 1e-6
+
+    def test_a_real_step_sideways_is_followed_without_a_jump(self):
+        motion = BodyMotion(knees_from_encoders=False)
+        world = synthetic_world_landmarks()
+        motion.update(0.0, image_landmarks(x=0.5), world, 16 / 9)
+        roots = [motion.update(k / 30, image_landmarks(x=0.6), world, 16 / 9).root[0]
+                 for k in range(1, 90)]
+        steps = [abs(b - a) for a, b in zip(roots, roots[1:])]
+        assert roots[-1] > 0.1 and max(steps) < 0.1
 
 
 class TestKneeHinge:

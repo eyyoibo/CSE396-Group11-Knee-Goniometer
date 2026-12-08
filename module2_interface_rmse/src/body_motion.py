@@ -18,8 +18,9 @@ fixed body frame, ready to drive the 3D character:
 * **Hold, then rest.** A joint that is not seen (hidden, or outside the picture)
   keeps its last position for ``HOLD_S`` and then eases to the standing rest pose
   with an exponential time constant, instead of freezing in a twisted pose.
-* **Root and ground.** The figure follows the person sideways in the picture and its
-  lowest foot always stands on the floor.
+* **Root and ground.** The figure follows the person sideways in the picture (a 3 cm
+  dead band keeps a standing person's feet planted) and its lowest foot always stands
+  on the floor.
 * **Encoder knees.** Optionally the knee angles come from the encoders (the exact
   measurement) and the camera only gives the direction of the legs.
 
@@ -57,6 +58,7 @@ ONE_EURO_MIN_CUTOFF_HZ = 1.6  # smoothing of a joint that is (nearly) still
 ONE_EURO_BETA = 6.0  # how fast the cutoff opens up with the joint's speed (1/m)
 ONE_EURO_D_CUTOFF_HZ = 1.0
 ROOT_TAU_S = 0.12
+ROOT_DEADBAND_M = 0.03  # sideways movement below this is detector jitter: the feet stay planted
 GROUND_TAU_S = 0.12
 MAX_DT_S = 0.5  # a longer gap between frames is treated as this long
 
@@ -338,10 +340,18 @@ class BodyMotion:
             torso_n = abs(landmarks[L_SHOULDER][1] - landmarks[L_HIP][1])
             if torso_m > 1e-3 and torso_n > 1e-3:
                 metres_per_unit = torso_m / torso_n
-                # image x grows to the person's right, the scene's +x is the person's left
-                target = -((landmarks[L_HIP][0] + landmarks[R_HIP][0]) / 2.0 - 0.5) \
+                # The camera picture is not mirrored: a person facing the camera has their left
+                # on the image's right, so image x grows towards the scene's +x (the person's
+                # left), which is also to the right of the 3D view.
+                target = ((landmarks[L_HIP][0] + landmarks[R_HIP][0]) / 2.0 - 0.5) \
                     * aspect * metres_per_unit
-                self._root_x += (target - self._root_x) * (1.0 - math.exp(-dt / ROOT_TAU_S))
+                # Stance lock: a standing person's hips wobble by a few centimetres in the
+                # picture; the figure only walks sideways once the offset is clearly real
+                # (then it follows the person minus the dead band, so there is no jump).
+                error = target - self._root_x
+                if abs(error) > ROOT_DEADBAND_M:
+                    goal = self._root_x + error - math.copysign(ROOT_DEADBAND_M, error)
+                    self._root_x += (goal - self._root_x) * (1.0 - math.exp(-dt / ROOT_TAU_S))
         low = min(points[i][1] for i in (L_ANKLE, R_ANKLE, L_HEEL, R_HEEL,
                                          L_FOOT_INDEX, R_FOOT_INDEX))
         target_ground = -low

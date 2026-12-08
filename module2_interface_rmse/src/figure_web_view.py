@@ -140,6 +140,8 @@ class Figure3DWebView(QWidget):
         self._world: Optional[Sequence[Landmark]] = None
         self._aspect = DEFAULT_ASPECT
         self._cam_time = -math.inf
+        self._latest = None
+        self._dirty = False
 
     # ---- state fed by the main window --------------------------------------------
     def set_values(self, enc_left: float, enc_right: float, cam_side: str,
@@ -154,12 +156,23 @@ class Figure3DWebView(QWidget):
         """Nothing to drag in 3D (the simulator's leg is dragged in the 2D view)."""
 
     def set_camera_pose(self, landmarks: Optional[Sequence[Landmark]], aspect: float,
-                        world_landmarks: Optional[Sequence[Landmark]] = None) -> None:
-        """One camera frame; ``landmarks`` None = the person was not found."""
+                        world_landmarks: Optional[Sequence[Landmark]] = None,
+                        t: Optional[float] = None) -> None:
+        """
+        One camera frame; ``landmarks`` None = the person was not found.
+
+        The motion filters advance here, once per camera frame and with the frame's own
+        time ``t`` (seconds on the ``time.perf_counter`` clock, as in the camera sample),
+        not on the display timer: feeding them the same frame again would look like
+        "no movement" followed by a jump and make the figure jitter and lag.
+        """
+        t = time.perf_counter() if t is None else t
         self._camera_active = True
         self._landmarks, self._world, self._aspect = landmarks, world_landmarks, aspect
         if landmarks is not None:
-            self._cam_time = time.monotonic()
+            self._cam_time = t
+        self._latest = self._advance(t, landmarks, world_landmarks, aspect)
+        self._dirty = True
 
     def clear_camera_pose(self) -> None:
         """The camera stopped: back to the encoder-driven character."""
@@ -168,6 +181,7 @@ class Figure3DWebView(QWidget):
         self._camera_active = False
         self._landmarks = self._world = None
         self._cam_time = -math.inf
+        self._latest = None
 
     def reset_view(self) -> None:
         self._run_js("window.sim3d&&window.sim3d.reset()")
@@ -213,35 +227,50 @@ class Figure3DWebView(QWidget):
         self._timer.stop()  # a hidden view is paused: no maths, no JavaScript
 
     # ---- one update ----------------------------------------------------------------
-    def _source(self, now: float) -> Tuple[Optional[Sequence[Landmark]],
-                                           Optional[Sequence[Landmark]], bool]:
-        """Landmarks, world landmarks and whether the encoders set the knees."""
-        if self._camera_active:
-            fresh = now - self._cam_time < POSE_STALE_S
-            if fresh and self._landmarks is not None:
-                return self._landmarks, self._world, self.knees_check.isChecked()
-            return None, None, self.knees_check.isChecked()  # person lost: hold, then rest
-        left, right = (v if math.isfinite(v) else 0.0 for v in self._enc)
-        if not any(math.isfinite(v) for v in self._enc):
-            return None, None, False  # nothing connected yet: the rest pose
-        world = synthetic_world_landmarks(left, right, self._sitting)
-        return image_landmarks_from_world(world, DEFAULT_ASPECT), world, True
-
-    def compute(self, now: float) -> Tuple[BodyFrame, Optional[Tuple[float, float]],
-                                           Optional[Tuple[str, float]]]:
-        """The frame to draw, the encoder knees and the camera knee (see ``pose_call``)."""
-        landmarks, world, from_encoders = self._source(now)
+    def _advance(self, t: float, landmarks: Optional[Sequence[Landmark]],
+                 world: Optional[Sequence[Landmark]], aspect: float
+                 ) -> Tuple[BodyFrame, Optional[Tuple[float, float]],
+                            Optional[Tuple[str, float]]]:
+        """Moves the motion filters to time ``t`` and returns what the page should draw."""
+        from_encoders = self.knees_check.isChecked() if self._camera_active else True
+        if not self._camera_active and not any(math.isfinite(v) for v in self._enc):
+            from_encoders = False  # nothing connected yet: the rest pose
         self._motion.knees_from_encoders = from_encoders
         knees = self._enc if from_encoders else (math.nan, math.nan)
-        aspect = self._aspect if self._camera_active else DEFAULT_ASPECT
-        frame = self._motion.update(now, landmarks, world, aspect, knees)
+        frame = self._motion.update(t, landmarks, world, aspect, knees)
         camera = ((self._cam_side, self._cam_knee)
                   if self._camera_active and from_encoders else None)
         return frame, (knees if from_encoders else None), camera
 
+    def compute(self, now: float) -> Optional[Tuple[BodyFrame, Optional[Tuple[float, float]],
+                                                    Optional[Tuple[str, float]]]]:
+        """
+        What to draw at ``now`` (see ``pose_call``), or None if nothing changed.
+
+        With the camera running the frames are produced in ``set_camera_pose``; here only
+        a camera that went quiet is handled (the person counts as lost: hold, then rest).
+        Without a camera the encoders drive the character and it is advanced every call.
+        """
+        if self._camera_active:
+            if now - self._cam_time >= POSE_STALE_S:
+                self._latest = self._advance(now, None, None, self._aspect)
+                self._dirty = True
+            if not self._dirty:
+                return None
+            self._dirty = False
+            return self._latest
+        left, right = (v if math.isfinite(v) else 0.0 for v in self._enc)
+        if not any(math.isfinite(v) for v in self._enc):
+            return self._advance(now, None, None, DEFAULT_ASPECT)
+        world = synthetic_world_landmarks(left, right, self._sitting)
+        return self._advance(now, image_landmarks_from_world(world, DEFAULT_ASPECT), world,
+                             DEFAULT_ASPECT)
+
     def _tick(self) -> None:
         if not self._ready or not self.isVisible():
             return
-        frame, knees, camera = self.compute(time.monotonic())
-        self._run_js(pose_call(frame, knees, camera))
+        drawn = self.compute(time.perf_counter())
+        if drawn is None:
+            return
+        self._run_js(pose_call(*drawn))
         self.sent_frames += 1
