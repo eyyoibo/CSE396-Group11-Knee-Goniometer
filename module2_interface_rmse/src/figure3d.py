@@ -2,7 +2,9 @@
 Figure 3D — pure geometry behind the 3D stick figure
 
 Everything here is plain Python (no Qt), so it can be unit-tested without a
-display. ``stick_figure.py`` only paints what this module computes.
+display. It is kept for the ``Pose`` model and ``encoder_pose`` used by ``pose_retarget.py``
+(fake landmarks of the simulated camera); the 3D character itself is drawn by the web page
+in ``assets/sim3d`` (see figure_web_view.py).
 
 World axes (1 unit is roughly one thigh length):
 * x points forward, the way the figure faces;

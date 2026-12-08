@@ -353,14 +353,37 @@ class BodyMotion:
 
 
 # ---- fake landmarks for trying the app without a camera and for the tests ------------------
-def synthetic_world_landmarks(left_knee_deg: float = 0.0, right_knee_deg: float = 0.0
-                              ) -> List[Landmark]:
+def synthetic_world_landmarks(left_knee_deg: float = 0.0, right_knee_deg: float = 0.0,
+                              sitting: bool = False) -> List[Landmark]:
     """
     The metric MediaPipe world landmarks of a person facing the camera with the given
     knee flexion (the legs fold backwards, away from the camera), visibility 0.95.
+
+    ``sitting`` puts the thighs horizontal (forwards) instead of vertical, so a flexion
+    of 90 degrees lets the shanks hang straight down.
     """
     scene = [REST_POSE[i] for i in range(LANDMARK_COUNT)]
+    if sitting:
+        for hip_i, knee_i, ankle_i, heel_i, toe_i in (
+                (L_HIP, L_KNEE, L_ANKLE, L_HEEL, L_FOOT_INDEX),
+                (R_HIP, R_KNEE, R_ANKLE, R_HEEL, R_FOOT_INDEX)):
+            hip = scene[hip_i]
+            thigh = REST_POSE[hip_i][1] - REST_POSE[knee_i][1]
+            shank = REST_POSE[knee_i][1] - REST_POSE[ankle_i][1]
+            scene[knee_i] = (hip[0], hip[1], hip[2] + thigh)
+            scene[ankle_i] = (hip[0], hip[1], hip[2] + thigh + shank)
+            scene[heel_i] = _add(scene[ankle_i], (0.0, -0.04, -0.05))
+            scene[toe_i] = _add(scene[ankle_i], (0.0, -0.04, 0.14))
     set_knee_flexion(scene, "left", left_knee_deg)
     set_knee_flexion(scene, "right", right_knee_deg)
-    # lower the whole body so that the hips stay where they are: the pelvis is the origin
     return [(p[0], -p[1], -p[2], 0.95) for p in scene]
+
+
+def image_landmarks_from_world(world: Sequence[Landmark], aspect: float = 16.0 / 9.0,
+                               frame_heights_per_metre: float = 0.45) -> List[Landmark]:
+    """
+    Normalized image landmarks for world landmarks, with the person in the middle of the
+    frame (used when the encoders alone drive the figure and there is no camera picture).
+    """
+    k = frame_heights_per_metre
+    return [(0.5 + x * k / aspect, 0.5 + y * k, 0.0, v) for (x, y, _z, v) in world]

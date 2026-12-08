@@ -1,0 +1,8 @@
+{
+  "name": "module2-sim3d",
+  "private": true,
+  "version": "1.0.0",
+  "description": "three.js page of the Module 2 3D figure (bundled into sim3d.bundle.js)",
+  "scripts": { "build": "node build.js", "check": "node build.js --check" },
+  "devDependencies": { "esbuild": "^0.28.2", "three": "^0.187.0" }
+}

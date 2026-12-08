@@ -5,7 +5,9 @@ Holds the two figure views of the interface and a segmented "2D | 3D" switch:
 
 * 2D: the side-view stick figure with the protractors, the dashed camera leg and leg
   dragging in the simulator (``stick_figure_2d.py``);
-* 3D: the orbit-able 3D figure that can follow the camera (``stick_figure.py``).
+* 3D: the mobile app's rigged 3D character in a QWebEngineView
+  (``figure_web_view.py``): it follows the camera, or the encoders when there is none.
+  Without QtWebEngine (``pip install PyQt6-WebEngine``) the 3D button is disabled.
 
 2D is the default. Only the visible view is fed and repainted, so the hidden one costs
 nothing; the panel remembers the latest data and hands it to a view when it is shown.
@@ -28,8 +30,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .pose_retarget import Landmark
-from .stick_figure import StickFigureWidget
+from .body_motion import Landmark
+from .figure_web_view import WEBENGINE_AVAILABLE, Figure3DWebView
 from .stick_figure_2d import StickFigure2DWidget
 
 MODE_2D, MODE_3D = "2d", "3d"
@@ -45,13 +47,15 @@ class FigurePanel(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.view_2d = StickFigure2DWidget()
-        self.view_3d = StickFigureWidget()
-        for view in (self.view_2d, self.view_3d):
+        self.view_3d = Figure3DWebView() if WEBENGINE_AVAILABLE else None
+        views = [self.view_2d] + ([self.view_3d] if self.view_3d is not None else [])
+        for view in views:
             view.knee_dragged.connect(self.knee_dragged)
             view.auto_requested.connect(self.auto_requested)
         self._stack = QStackedWidget()
         self._stack.addWidget(self.view_2d)
-        self._stack.addWidget(self.view_3d)
+        if self.view_3d is not None:
+            self._stack.addWidget(self.view_3d)
 
         self.button_2d = QPushButton("2D")
         self.button_3d = QPushButton("3D")
@@ -69,6 +73,10 @@ class FigurePanel(QWidget):
             row.addWidget(button)
         row.addStretch(1)
         self.button_2d.setChecked(True)
+        if self.view_3d is None:
+            self.button_3d.setEnabled(False)
+            self.button_3d.setToolTip(
+                "The 3D view needs QtWebEngine: pip install PyQt6-WebEngine")
         self.button_2d.clicked.connect(lambda: self.set_mode(MODE_2D))
         self.button_3d.clicked.connect(lambda: self.set_mode(MODE_3D))
 
@@ -82,6 +90,7 @@ class FigurePanel(QWidget):
         self._sitting = False
         self._drag_enabled = False
         self._landmarks: Optional[Sequence[Landmark]] = None
+        self._world: Optional[Sequence[Landmark]] = None
         self._aspect = 16.0 / 9.0
         self._camera_active = False
 
@@ -94,6 +103,8 @@ class FigurePanel(QWidget):
         """Shows the 2D or the 3D view; the view that was hidden is brought up to date."""
         if mode not in (MODE_2D, MODE_3D):
             raise ValueError(f"unknown figure mode: {mode!r}")
+        if mode == MODE_3D and self.view_3d is None:
+            mode = MODE_2D  # no QtWebEngine: stay in 2D
         self.button_2d.setChecked(mode == MODE_2D)
         self.button_3d.setChecked(mode == MODE_3D)
         if mode == self._mode:
@@ -115,7 +126,7 @@ class FigurePanel(QWidget):
         view.set_values(*self._values)
         if self._mode == MODE_3D:
             if self._camera_active:
-                view.set_camera_pose(self._landmarks, self._aspect)
+                view.set_camera_pose(self._landmarks, self._aspect, self._world)
             else:
                 view.clear_camera_pose()
 
@@ -133,17 +144,20 @@ class FigurePanel(QWidget):
         self._drag_enabled = enabled
         self.active_view.set_drag_enabled(enabled)
 
-    def set_camera_pose(self, landmarks: Optional[Sequence[Landmark]], aspect: float) -> None:
+    def set_camera_pose(self, landmarks: Optional[Sequence[Landmark]], aspect: float,
+                        world_landmarks: Optional[Sequence[Landmark]] = None) -> None:
         """Only the 3D view copies the person; the 2D view shows the camera leg angles."""
-        self._camera_active = self._camera_active or landmarks is not None
-        self._landmarks, self._aspect = landmarks, aspect
-        if self._mode == MODE_3D:
-            self.view_3d.set_camera_pose(landmarks, aspect)
+        self._camera_active = True
+        self._landmarks, self._world, self._aspect = landmarks, world_landmarks, aspect
+        if self._mode == MODE_3D and self.view_3d is not None:
+            self.view_3d.set_camera_pose(landmarks, aspect, world_landmarks)
 
     def clear_camera_pose(self) -> None:
         self._camera_active = False
-        self._landmarks = None
-        self.view_3d.clear_camera_pose()
+        self._landmarks = self._world = None
+        if self.view_3d is not None:
+            self.view_3d.clear_camera_pose()
 
     def reset_view(self) -> None:
-        self.view_3d.reset_view()
+        if self.view_3d is not None:
+            self.view_3d.reset_view()
