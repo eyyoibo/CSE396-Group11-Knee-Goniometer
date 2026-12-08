@@ -518,6 +518,8 @@ new GLTFLoader().parse(
 
 let groundOffset = 0;
 let restFootY: number | null = null;
+let groundSmoothed: number | null = null;
+let lastGroundMs = 0;
 
 function updateArc(side: Side): void {
   if (retargeter === null) {
@@ -657,7 +659,15 @@ function applyPose(flat: number[], visibility: number[] | null, knees: KneeOverr
     model.updateMatrixWorld(true);
   }
   const footNow = retargeter.lowestFootY() - model.position.y;
-  model.position.y = groundOffset + (restFootY - footNow);
+  // Smooth the floor height (about 0.1 s): the lowest foot jitters by a few millimetres.
+  const wantedY = groundOffset + (restFootY - footNow);
+  const nowMs = performance.now();
+  const dtS = Math.min(0.2, Math.max(0.001, (nowMs - lastGroundMs) / 1000));
+  lastGroundMs = nowMs;
+  model.position.y = groundSmoothed === null
+    ? wantedY
+    : groundSmoothed + (wantedY - groundSmoothed) * (1 - Math.exp(-dtS / 0.1));
+  groundSmoothed = model.position.y;
   // The figure follows the person sideways in the picture (metres, +x = person's left).
   model.position.x = root !== null && root.length >= 3 ? Math.max(-1.2, Math.min(1.2, root[0])) : 0;
   model.updateMatrixWorld(true);

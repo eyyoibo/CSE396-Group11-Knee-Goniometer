@@ -340,8 +340,10 @@ class BodyMotion:
             torso_n = abs(landmarks[L_SHOULDER][1] - landmarks[L_HIP][1])
             if torso_m > 1e-3 and torso_n > 1e-3:
                 metres_per_unit = torso_m / torso_n
-                # image x grows to the person's right, the scene's +x is the person's left
-                target = -((landmarks[L_HIP][0] + landmarks[R_HIP][0]) / 2.0 - 0.5) \
+                # The camera picture is not mirrored: a person facing the camera has their left
+                # on the image's right, so image x grows towards the scene's +x (the person's
+                # left), which is also to the right of the 3D view.
+                target = ((landmarks[L_HIP][0] + landmarks[R_HIP][0]) / 2.0 - 0.5) \
                     * aspect * metres_per_unit
                 # Stance lock: a standing person's hips wobble by a few centimetres in the
                 # picture; the figure only walks sideways once the offset is clearly real

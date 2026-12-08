@@ -104,8 +104,9 @@ class TestWorldFrame:
         motion.update(0.0, image_landmarks(x=0.5), world, 16 / 9)
         for k in range(1, 40):
             frame = motion.update(k / 30, image_landmarks(x=0.7), world, 16 / 9)
-        # the person walked to the image right = the figure's right = scene -x
-        assert frame.root[0] < -0.1
+        # the person walked to the image right: the figure moves to the right of the view
+        # (the scene's +x), the same way as in the camera picture
+        assert frame.root[0] > 0.1
 
 
 class TestStanceLock:
@@ -125,7 +126,7 @@ class TestStanceLock:
         roots = [motion.update(k / 30, image_landmarks(x=0.6), world, 16 / 9).root[0]
                  for k in range(1, 90)]
         steps = [abs(b - a) for a, b in zip(roots, roots[1:])]
-        assert roots[-1] < -0.1 and max(steps) < 0.1
+        assert roots[-1] > 0.1 and max(steps) < 0.1
 
 
 class TestKneeHinge:
