@@ -1,5 +1,5 @@
 """
-Stick Figure Widget — Side-View Leg Animation
+Stick Figure Widget — 2D Side-View Leg Animation
 
 Draws a simple side-view stick figure whose knees follow the encoder angles
 and whose camera-facing leg is also drawn as a dashed "camera" leg with the
@@ -97,7 +97,7 @@ except ImportError:  # pragma: no cover
         return None
 
 
-class StickFigureWidget(QWidget):  # type: ignore[misc]
+class StickFigure2DWidget(QWidget):  # type: ignore[misc]
     """
     Side-view stick figure driven by encoder and camera angles.
 

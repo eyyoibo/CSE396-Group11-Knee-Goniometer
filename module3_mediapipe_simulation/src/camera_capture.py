@@ -8,7 +8,6 @@ timestamps.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
-import sys
 import time
 from typing import List, Optional, Tuple, Union
 
@@ -21,11 +20,15 @@ MAX_CAMERA_INDEX = 5
 
 
 def _backends() -> List[int]:
-    """Capture backends to try, in order: the platform default, then DirectShow."""
-    backends = [cv2.CAP_ANY]
-    if sys.platform.startswith("win"):
-        backends.append(cv2.CAP_DSHOW)
-    return backends
+    """
+    Capture backends to try, in order: only the platform default.
+
+    On Windows that is Media Foundation, which opens a laptop webcam at about 30 FPS where
+    DirectShow only reached about 10. Known limitation: Media Foundation can hang while
+    opening some USB webcams (seen with a Logitech one), and a hang cannot be recovered from.
+    Putting ``cv2.CAP_DSHOW`` in front of the list opens those webcams (at about 7-14 FPS).
+    """
+    return [cv2.CAP_ANY]
 
 
 def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float]]:
@@ -136,10 +139,8 @@ class CameraCapture:
                 return False
             self._capture = cap
         else:
-            # Default backend first (the one the camera index numbering in the
-            # docs refers to); on Windows try DirectShow only if the default
-            # backend cannot deliver a frame. Each candidate must return a
-            # real frame, not just report "opened".
+            # See _backends() for the order. Each candidate must return a real
+            # frame, not just report "opened".
             for backend in _backends():
                 cap = cv2.VideoCapture(self.camera_id, backend)
                 if cap.isOpened():
