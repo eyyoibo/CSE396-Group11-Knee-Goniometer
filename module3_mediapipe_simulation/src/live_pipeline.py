@@ -15,6 +15,8 @@ Usage (from the repository root, after
     python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv out.csv
     python -m module3_mediapipe_simulation.src.live_pipeline --video trial.mp4 --csv out.csv
     python -m module3_mediapipe_simulation.src.live_pipeline --side left --no-display ...
+    python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv run.csv \
+        --record run.mp4 --note "lab, ceiling light, 3 m"   # measurement run
 
 Press 'q' or ESC in the window to stop, 'c' to reset the panel's Min / Max.
 The side panel (leg-shaped angle gauge, 10 s plot, session range) is drawn
@@ -25,16 +27,26 @@ comparison (Module 2) should filter the raw column offline with the
 zero-phase AngleCalculator.apply_butterworth_filter, not use the causal
 display filter.
 
+Each CSV row also carries the loop timing (capture, pose inference and
+display time in ms, measured FPS) and the visibility of hip, knee and ankle,
+and a ``<csv>.meta.json`` file next to the CSV records the camera, backend,
+resolution, model and settings of the run. ``scripts/analyze_camera_run.py``
+turns both into FPS, inference-time and jitter figures.
+
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
 import argparse
 import csv
+import datetime
+import json
 import math
+import platform
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Optional, Sequence, Tuple
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
@@ -51,6 +63,14 @@ CSV_COLUMNS = (
     "ankle_raw_deg",
     "ankle_filtered_deg",
     "ankle_valid",
+    # Loop timing and per-landmark visibility (camera baseline, issue #74).
+    "capture_ms",
+    "inference_ms",
+    "display_ms",
+    "fps",
+    "hip_visibility",
+    "knee_visibility",
+    "ankle_visibility",
 )
 
 
@@ -65,6 +85,18 @@ class FrameAnalysis:
     pixels: Dict[str, Tuple[float, float]]  # 'hip', 'knee', 'ankle', 'foot' -> (x_px, y_px)
     ankle_deg: float = float("nan")  # + dorsiflexion / - plantarflexion, NaN if invalid
     ankle_valid: bool = False  # knee, ankle and foot index above the threshold
+    # 'hip', 'knee', 'ankle' -> visibility of that landmark on the measured side
+    landmark_visibility: Dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class FrameTiming:
+    """Where one loop iteration spent its time (all in milliseconds)."""
+
+    capture_ms: float = float("nan")  # waiting for and reading the camera frame
+    inference_ms: float = float("nan")  # MediaPipe detect_for_video incl. BGR->RGB
+    display_ms: float = float("nan")  # overlay, side panel, imshow and waitKey
+    fps: float = float("nan")  # FpsMeter value after this frame
 
 
 def analyze_landmarks(
@@ -116,6 +148,11 @@ def analyze_landmarks(
         pixels=pixels,
         ankle_deg=ankle_angle if ankle_valid else float("nan"),
         ankle_valid=ankle_valid,
+        landmark_visibility={
+            "hip": float(hip.visibility),
+            "knee": float(knee.visibility),
+            "ankle": float(ankle.visibility),
+        },
     )
 
 
@@ -137,9 +174,17 @@ def _fmt(value: float) -> str:
     return f"{value:.3f}" if math.isfinite(value) else ""
 
 
+def _fmt_ms(value: float) -> str:
+    return f"{value:.2f}" if math.isfinite(value) else ""
+
+
 def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
-             raw: float, filtered: float, ankle_filtered: float = float("nan")) -> list:
+             raw: float, filtered: float, ankle_filtered: float = float("nan"),
+             timing: Optional[FrameTiming] = None) -> list:
+    """One CSV row in CSV_COLUMNS order; missing values are left empty."""
     ankle_raw = result.ankle_deg if result else float("nan")
+    timing = timing or FrameTiming()
+    vis = result.landmark_visibility if result else {}
     return [
         f"{rel_ts:.4f}",
         frame_idx,
@@ -151,7 +196,73 @@ def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
         _fmt(ankle_raw),
         _fmt(ankle_filtered),
         int(bool(result and result.ankle_valid)),
+        _fmt_ms(timing.capture_ms),
+        _fmt_ms(timing.inference_ms),
+        _fmt_ms(timing.display_ms),
+        _fmt_ms(timing.fps),
+        *(f"{vis[k]:.3f}" if k in vis else "" for k in ("hip", "knee", "ankle")),
     ]
+
+
+def metadata_path(csv_path: str) -> Path:
+    """``run01.csv`` -> ``run01.meta.json`` (same folder)."""
+    p = Path(csv_path)
+    return p.with_name(p.stem + ".meta.json")
+
+
+def _package_version(name: str) -> str:
+    try:
+        from importlib.metadata import version
+
+        return version(name)
+    except Exception:  # not installed, or no metadata
+        return ""
+
+
+def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
+                       frame_count: int, duration_s: float,
+                       started_at: str) -> Dict[str, Any]:
+    """
+    Everything needed to repeat a measurement run or compare two of them:
+    source, backend, requested vs accepted resolution/FPS, model, filter
+    settings, versions and the free-text note (room, light, distance).
+    """
+    return {
+        "started_at": started_at,
+        "note": args.note or "",
+        "source": {
+            "kind": "video" if args.video else "camera",
+            "camera_index": None if args.video else args.camera,
+            "video_path": args.video,
+            "backend": getattr(camera, "backend_name", ""),
+        },
+        "requested": {"width": args.width, "height": args.height, "fps": args.fps},
+        "actual": {
+            "width": camera.width,
+            "height": camera.height,
+            "driver_fps": round(float(camera.fps or 0.0), 3),
+        },
+        "model": model_path.name,
+        "settings": {
+            "side": args.side,
+            "visibility": args.visibility,
+            "min_detection": args.min_detection,
+            "min_tracking": args.min_tracking,
+            "cutoff_hz": args.cutoff,
+            "median": args.median,
+            "display": not args.no_display,
+            "panel": not args.no_display and not args.no_panel,
+            "record": args.record,
+        },
+        "result": {"frames": frame_count, "duration_s": round(duration_s, 3)},
+        "versions": {
+            "python": platform.python_version(),
+            "opencv": _package_version("opencv-python") or _package_version(
+                "opencv-contrib-python"),
+            "mediapipe": _package_version("mediapipe"),
+            "platform": platform.platform(),
+        },
+    }
 
 
 def _draw(frame: Any, renderer: Any, result: Optional[FrameAnalysis],
@@ -240,25 +351,40 @@ def make_display_smoother(cutoff_hz: float, fs: float,
 
 
 def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetector,
-                    writer: Any, display: Optional[_Display]) -> int:
-    """Reads frames until the source ends or the user quits; returns the frame count."""
+                    writer: Any, display: Optional[_Display],
+                    recorder: Any = None) -> Tuple[int, float]:
+    """
+    Reads frames until the source ends or the user quits.
+
+    Returns:
+        (frame count, time of the last frame relative to the first, in s).
+    """
     calculator = AngleCalculator()
     fs = camera.fps or 30.0
     knee_smoother = make_display_smoother(args.cutoff, fs, args.median)
     ankle_smoother = make_display_smoother(args.cutoff, fs, args.median)
     fps_meter = FpsMeter()
     frame_idx = 0
+    rel_ts = 0.0
     t0: Optional[float] = None
+    clock = time.perf_counter
     while True:
+        timing = FrameTiming()
+        t_start = clock()
         ok, frame, ts = camera.read_frame()
+        timing.capture_ms = (clock() - t_start) * 1000.0
         if not ok or frame is None:
             break
         if t0 is None:
             t0 = ts
         rel_ts = ts - t0
         h, w = frame.shape[:2]
+        if recorder is not None:
+            recorder.write(frame)  # raw frame, before the overlay is drawn
 
+        t_start = clock()
         landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
+        timing.inference_ms = (clock() - t_start) * 1000.0
         result = analyze_landmarks(
             landmarks, detector, calculator, w, h, args.side, args.visibility
         )
@@ -266,18 +392,25 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
         filtered = knee_smoother(raw)
         ankle_filtered = ankle_smoother(result.ankle_deg if result else float("nan"))
         fps = fps_meter.tick()
+        timing.fps = fps
 
-        if writer:
-            writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered, ankle_filtered))
-
+        keep_going = True
+        t_start = clock()
         if display is None:
             if frame_idx % 30 == 0:
                 print(f"frame {frame_idx}  fps {fps:5.1f}  angle {_fmt(filtered) or '-'}")
-        elif not display.show(frame, result, filtered, ankle_filtered, fps, rel_ts, frame_idx):
-            break
+        else:
+            keep_going = display.show(frame, result, filtered, ankle_filtered, fps,
+                                      rel_ts, frame_idx)
+        timing.display_ms = (clock() - t_start) * 1000.0
 
+        if writer:
+            writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered,
+                                     ankle_filtered, timing))
         frame_idx += 1
-    return frame_idx
+        if not keep_going:
+            break
+    return frame_idx, rel_ts
 
 
 def run(args: argparse.Namespace) -> int:
@@ -294,26 +427,45 @@ def run(args: argparse.Namespace) -> int:
         min_detection_confidence=args.min_detection,
         min_tracking_confidence=args.min_tracking,
     )
+    started_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     csv_file = open(args.csv, "w", newline="") if args.csv else None
     writer = csv.writer(csv_file) if csv_file else None
     if writer:
         writer.writerow(CSV_COLUMNS)
 
-    print(f"Source opened: {camera.width}x{camera.height} @ {camera.fps:.1f} FPS")
+    backend = f" via {camera.backend_name}" if camera.backend_name else ""
+    print(f"Source opened: {camera.width}x{camera.height} @ {camera.fps:.1f} FPS{backend}")
     display: Optional[_Display] = None
+    recorder: Any = None
+    frame_count, duration_s = 0, 0.0
     try:
+        if args.record:
+            from .video_recorder import VideoRecorder
+
+            recorder = VideoRecorder(args.record, camera.width, camera.height, camera.fps)
+            recorder.start()
         if not args.no_display:
             display = _Display(show_panel=not args.no_panel)
-        frame_count = _process_frames(args, camera, detector, writer, display)
+        frame_count, duration_s = _process_frames(args, camera, detector, writer,
+                                                  display, recorder)
     finally:
         camera.stop()
         detector.close()
+        if recorder is not None:
+            recorder.stop()
         if csv_file:
             csv_file.close()
+            meta = build_run_metadata(args, camera, detector.model_path, frame_count,
+                                      duration_s, started_at)
+            metadata_path(args.csv).write_text(json.dumps(meta, indent=2), encoding="utf-8")
         if display:
             display.close()
 
     print(f"Processed {frame_count} frames.")
+    if args.csv:
+        print(f"CSV: {args.csv}  (run info: {metadata_path(args.csv)})")
+    if args.record:
+        print(f"Video: {args.record}")
     return 0
 
 
@@ -338,6 +490,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-display", action="store_true", help="run without a window")
     p.add_argument("--no-panel", action="store_true",
                    help="hide the side panel (leg gauge, plot, Min/Max/ROM)")
+    p.add_argument("--record", type=str, default=None,
+                   help="also save the raw camera frames to this video (.mp4/.avi/.mkv)")
+    p.add_argument("--note", type=str, default="",
+                   help="free text saved in the run info: room, light, camera distance")
     return p
 
 

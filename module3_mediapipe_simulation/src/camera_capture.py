@@ -121,6 +121,9 @@ class CameraCapture:
         self._capture: Optional[cv2.VideoCapture] = None
         self._start_time: float = 0.0
         self._frame_count: int = 0
+        # Capture backend OpenCV actually used (e.g. "MSMF", "DSHOW", "FFMPEG"),
+        # set by start(); recorded with each measurement run.
+        self.backend_name: str = ""
 
     def start(self) -> bool:
         """
@@ -159,6 +162,10 @@ class CameraCapture:
             self.width, self.height = actual_w, actual_h
         if actual_fps and actual_fps > 0:
             self.fps = actual_fps
+        try:
+            self.backend_name = self._capture.getBackendName()
+        except cv2.error:
+            self.backend_name = ""
 
         self._start_time = time.perf_counter()
         self._frame_count = 0

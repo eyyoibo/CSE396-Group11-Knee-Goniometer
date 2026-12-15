@@ -117,7 +117,9 @@ python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --s
 
 Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
 
-CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid`. Invalid frames leave the angle columns empty.
+CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid, capture_ms, inference_ms, display_ms, fps, hip_visibility, knee_visibility, ankle_visibility`. Invalid frames leave the angle columns empty. The timing columns say where each frame's time went: waiting for the camera (`capture_ms`), MediaPipe (`inference_ms`, including the BGR to RGB conversion) and drawing plus showing the window (`display_ms`); `fps` is the processing rate over the last 30 frames.
+
+With `--csv`, a `<name>.meta.json` file is written next to the CSV: camera index, capture backend, requested and accepted resolution / FPS, model, filter settings, library versions and the `--note` text. `--record run.mp4` also saves the raw camera frames (without the overlay) from a background thread, so the same footage can be run again with `--video` after a fix.
 
 Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles, the full pose (`landmarks`: 33 `(x, y, z, visibility)` tuples, plus `frame_aspect`, and `world_landmarks`: the same pose in metres centred between the hips, or `None`) and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
 
@@ -150,6 +152,36 @@ python scripts/analyze_static_holds.py sag_diz_01.csv --ref 0 30 60 90 --plot sa
 
 The script detects the still periods automatically, averages the middle of each hold and prints per-hold error, MAE, RMSE, bias and max error. If the number of holds found differs from `--ref`, check the plot and adjust `--max-std` / `--min-hold`.
 
+### Camera baseline (issue #74)
+
+Measure first, then fix: every change for jitter, frame rate and focus (#75 - #78) is checked against these numbers.
+
+**Recording protocol.** Same room, same light and same camera position for every run; write them in `--note`.
+
+1. Mark a spot on the floor 2.5 - 3 m from the camera, with the leg in the sagittal plane.
+2. **Still run:** stand still on the spot for 30 s, knee straight.
+3. **Squat run:** 30 s of slow squats (about one every 3 s).
+4. Stop with `q`. Keep the CSV, the `.meta.json` and the video together.
+
+```bash
+python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv baseline_still_01.csv --record baseline_still_01.mp4 --note "lab, ceiling light, 2.8 m, curtains closed"
+python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv baseline_squat_01.csv --record baseline_squat_01.mp4 --note "lab, ceiling light, 2.8 m, curtains closed"
+
+python scripts/analyze_camera_run.py baseline_still_01.csv --from 3 --to 28   # full report
+python scripts/analyze_camera_run.py baseline_still_01.csv baseline_squat_01.csv --markdown
+```
+
+`analyze_camera_run.py` reports the FPS (mean and the slowest / fastest whole second), dropped frames (gaps longer than 1.5 frame periods), capture / inference / display time (mean, 95th percentile, max), the share of valid frames, landmark visibility and, for the still run, the knee angle jitter: its standard deviation and the RMS of the frame-to-frame change, which ignores slow drift. The first second (model loading) is skipped by default.
+
+Knee jitter is only meaningful for the still run; for the squat run read the FPS, timing and visibility columns.
+
+| Run | Setup | FPS mean (min-max) | Dropped | Inference ms mean / p95 | Capture ms mean | Valid % | Knee std (deg) | Frame-to-frame RMS (deg) |
+|---|---|---|---|---|---|---|---|---|
+| baseline still | _to be recorded_ | | | | | | | |
+| baseline squat | _to be recorded_ | | | | | | | |
+
+Room, light and camera of the baseline runs: _to be written after recording._
+
 > MediaPipe 0.10.30+ no longer includes the legacy `mp.solutions.pose` API; this module uses the Tasks API, which needs the downloaded `.task` model file (git-ignored).
 
 ## Dependencies & Installation
@@ -179,6 +211,8 @@ pip install -r requirements.txt
 - [x] OpenCV capture (camera or video file, MJPG, 1-frame buffer) in `camera_capture.py`
 - [x] MediaPipe Pose Landmarker wrapper, pixel conversion and camera-facing leg selection in `pose_detector.py`
 - [x] Live pipeline with overlay, FPS and CSV log in `live_pipeline.py`
+- [x] Per-frame timing and visibility in the CSV, run info file, `--record`, `scripts/analyze_camera_run.py` (#74)
+- [ ] Record the baseline still and squat runs and fill in the baseline table (#74)
 - [x] First run with a real camera and the downloaded model; confirm >= 25 FPS (about 28 FPS measured with the side panel)
 - [ ] Validate angular accuracy against known reference angle templates (needs a real camera)
 - [x] Ankle angle from knee - ankle - foot index (`AngleCalculator.compute_ankle_angle`)
