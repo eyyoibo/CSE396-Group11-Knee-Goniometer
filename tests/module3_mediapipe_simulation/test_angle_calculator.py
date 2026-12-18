@@ -178,3 +178,71 @@ class TestAngleCalculator:
         with pytest.raises(ValueError):
             self.calculator.interpolate_to_encoder_timestamps(
                 np.array(camera_t), np.array(camera_angles), np.array([0.5]))
+
+
+class TestRateTracking:
+    """OnlineButterworthFilter.set_sample_rate and DisplaySmoother (issue #78)."""
+
+    def test_redesigned_when_the_rate_changes_by_more_than_25_percent(self) -> None:
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineButterworthFilter
+
+        f = OnlineButterworthFilter(6.0, 30.0)
+        assert not f.set_sample_rate(26.0)  # 13 %: FPS noise, kept
+        assert f.fs == 30.0
+        assert f.set_sample_rate(21.0)  # 30 %: the baseline case
+        assert f.fs == 21.0 and f.effective_cutoff_hz == 6.0
+        assert not f.set_sample_rate(float("nan")) and not f.set_sample_rate(0.0)
+
+    def test_cutoff_stays_below_nyquist_and_rate_is_clamped(self) -> None:
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineButterworthFilter
+
+        f = OnlineButterworthFilter(6.0, 30.0)
+        assert f.set_sample_rate(10.0)
+        assert f.effective_cutoff_hz == pytest.approx(4.5)  # 0.45 x 10 Hz
+        assert not f.set_sample_rate(8.5)  # 15 % from 10 Hz: kept
+        g = OnlineButterworthFilter(6.0, 30.0)
+        assert g.set_sample_rate(3.0) and g.fs == 8.0  # clamped to 8 Hz
+        assert g.effective_cutoff_hz == pytest.approx(3.6)
+        assert g.set_sample_rate(240.0) and g.fs == 60.0
+        assert g.effective_cutoff_hz == 6.0  # requested cutoff is back
+
+    def test_redesign_continues_without_a_jump(self) -> None:
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineButterworthFilter
+
+        f = OnlineButterworthFilter(3.0, 30.0)
+        out = [f.update(v) for v in np.linspace(0.0, 40.0, 30)]
+        f.set_sample_rate(15.0)
+        nxt = f.update(40.0)
+        assert abs(nxt - out[-1]) < abs(out[-1] - out[-2]) + 1.0
+        for _ in range(60):
+            y = f.update(40.0)
+        assert y == pytest.approx(40.0, abs=0.01)
+
+    def test_matches_a_filter_designed_for_the_rate(self) -> None:
+        # After the redesign the response equals a fresh 21 FPS design.
+        from module3_mediapipe_simulation.src.angle_calculator import OnlineButterworthFilter
+
+        f, ref = OnlineButterworthFilter(6.0, 30.0), OnlineButterworthFilter(6.0, 21.0)
+        f.set_sample_rate(21.0)
+        signal = 10 * np.sin(2 * np.pi * 1.5 * np.arange(60) / 21.0)
+        assert [f.update(v) for v in signal] == pytest.approx([ref.update(v) for v in signal])
+
+    def test_display_smoother_follows_the_measured_rate(self) -> None:
+        from module3_mediapipe_simulation.src.live_pipeline import DisplaySmoother, RateMeter
+
+        smooth, meter = DisplaySmoother(6.0, 30.0), RateMeter()
+        for i in range(30):
+            meter.tick(i / 15.0)  # the camera really delivers 15 FPS
+            if meter.ready:
+                assert smooth.set_rate(meter.rate)
+        assert meter.rate == pytest.approx(15.0)
+        assert smooth.low_pass.fs == pytest.approx(15.0)
+        assert smooth.low_pass.effective_cutoff_hz == pytest.approx(6.0)
+        off = DisplaySmoother(0.0, 30.0)
+        assert off.low_pass is None and not off.set_rate(15.0) and off(5.0) == 5.0
+
+    def test_display_cutoff_above_nyquist_of_a_slow_camera_is_limited(self) -> None:
+        from module3_mediapipe_simulation.src.live_pipeline import DisplaySmoother
+
+        smooth = DisplaySmoother(6.0, 10.0)  # 6 Hz would be above 5 Hz Nyquist
+        assert smooth.low_pass.effective_cutoff_hz == pytest.approx(4.5)

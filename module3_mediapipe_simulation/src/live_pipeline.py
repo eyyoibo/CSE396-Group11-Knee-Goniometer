@@ -50,9 +50,16 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
-from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .angle_calculator import (
+    MAX_CUTOFF_RATIO,
+    MAX_SAMPLE_RATE_HZ,
+    MIN_SAMPLE_RATE_HZ,
+    AngleCalculator,
+    OnlineButterworthFilter,
+    OnlineMedianFilter,
+)
 from .landmark_filter import DEFAULT_BETA, DEFAULT_MIN_CUTOFF_HZ, LandmarkSmoother
 from .camera_controls import parse_setting
 from .pose_detector import PoseDetector, to_pixels
@@ -476,23 +483,62 @@ class _Display:
         cv2.destroyAllWindows()
 
 
-def make_display_smoother(cutoff_hz: float, fs: float,
-                          median_window: int = 5) -> Callable[[float], float]:
+class DisplaySmoother:
     """
-    Causal display smoothing of an angle, same chain as Module 2's camera view
-    (PoseStream): a running median removes single-frame spikes, then the
-    low-pass Butterworth filter removes the remaining jitter.
-    ``median_window`` 1 = no median, ``cutoff_hz`` 0 = no low-pass filter.
-    """
-    median = OnlineMedianFilter(median_window) if median_window > 1 else None
-    low_pass = OnlineButterworthFilter(cutoff_hz=cutoff_hz, fs=fs) \
-        if 0 < cutoff_hz < fs / 2 else None
+    Causal display smoothing of one angle, used by the pipeline and by
+    Module 2's camera view (PoseStream): a running median removes
+    single-frame spikes, then the low-pass Butterworth filter removes the
+    remaining jitter. ``median_window`` 1 = no median, ``cutoff_hz`` 0 = no
+    low-pass filter. Call it with each new angle.
 
-    def smooth(value: float) -> float:
-        if median is not None:
-            value = median.update(value)
-        return low_pass.update(value) if low_pass is not None else value
-    return smooth
+    The low-pass filter follows the measured frame rate: :meth:`set_rate`
+    redesigns it when the rate differs from its design rate by more than
+    25 % (issue #78). The cutoff is limited to 0.45 x the rate.
+    """
+
+    def __init__(self, cutoff_hz: float, fs: float, median_window: int = 1) -> None:
+        self.median = OnlineMedianFilter(median_window) if median_window > 1 else None
+        self.low_pass: Optional[OnlineButterworthFilter] = None
+        if cutoff_hz > 0:
+            fs = min(max(fs, MIN_SAMPLE_RATE_HZ), MAX_SAMPLE_RATE_HZ)
+            self.low_pass = OnlineButterworthFilter(
+                cutoff_hz=min(cutoff_hz, MAX_CUTOFF_RATIO * fs), fs=fs)
+            self.low_pass.cutoff_hz = cutoff_hz  # what set_rate aims for
+
+    def __call__(self, value: float) -> float:
+        if self.median is not None:
+            value = self.median.update(value)
+        return self.low_pass.update(value) if self.low_pass is not None else value
+
+    def set_rate(self, fs: float) -> bool:
+        """Measured frame rate (Hz); True if the low-pass filter was redesigned."""
+        return self.low_pass.set_sample_rate(fs) if self.low_pass is not None else False
+
+
+def make_display_smoother(cutoff_hz: float, fs: float,
+                          median_window: int = 5) -> DisplaySmoother:
+    """A DisplaySmoother (kept for existing callers)."""
+    return DisplaySmoother(cutoff_hz, fs, median_window)
+
+
+class RateMeter(FpsMeter):
+    """
+    Frame rate from the frames' own timestamps, for the display filters: in a
+    replay the processing speed is not the rate of the data. ``ready`` once
+    the window is full, so a rate from two or three frames is not used.
+    """
+
+    @property
+    def ready(self) -> bool:
+        return len(self._times) == self._times.maxlen
+
+    @property
+    def rate(self) -> float:
+        """The current rate without adding a frame (0 before two frames)."""
+        if len(self._times) < 2:
+            return 0.0
+        span = self._times[-1] - self._times[0]
+        return (len(self._times) - 1) / span if span > 0 else 0.0
 
 
 def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetector,
@@ -508,8 +554,9 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
 
     calculator = AngleCalculator()
     fs = camera.fps or 30.0
-    knee_smoother = make_display_smoother(args.cutoff, fs, args.median)
-    ankle_smoother = make_display_smoother(args.cutoff, fs, args.median)
+    knee_smoother = DisplaySmoother(args.cutoff, fs, args.median)
+    ankle_smoother = DisplaySmoother(args.cutoff, fs, args.median)
+    rate_meter = RateMeter()
     landmark_smoother = None if args.no_landmark_smoothing else LandmarkSmoother(
         args.landmark_min_cutoff, args.landmark_beta)
     fps_meter = FpsMeter()
@@ -541,6 +588,10 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
             landmarks, detector, calculator, w, h, args.side, args.visibility, smoothed
         )
         raw = result.angle_deg if result else float("nan")
+        rate = rate_meter.tick(rel_ts)
+        if rate_meter.ready:
+            knee_smoother.set_rate(rate)
+            ankle_smoother.set_rate(rate)
         filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"))
         ankle_filtered = ankle_smoother(result.ankle_smoothed_deg if result else float("nan"))
         fps = fps_meter.tick()

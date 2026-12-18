@@ -20,10 +20,17 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
-from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .angle_calculator import AngleCalculator
 from .camera_controls import ControlSettings
 from .landmark_filter import LandmarkSmoother
-from .live_pipeline import FpsMeter, _draw, analyze_landmarks, scale_analysis
+from .live_pipeline import (
+    DisplaySmoother,
+    FpsMeter,
+    RateMeter,
+    _draw,
+    analyze_landmarks,
+    scale_analysis,
+)
 from .pose_detector import PoseDetector
 
 
@@ -84,6 +91,7 @@ class PoseStream:
         self.landmark_smoothing = landmark_smoothing
         self._landmark_smoother = LandmarkSmoother()
         self._fs = float(fps)
+        self._rate_meter = RateMeter()  # frame rate for the display filters
         self.preview_width = preview_width
         self._camera: Any = None
         self._detector: Optional[PoseDetector] = None
@@ -113,6 +121,7 @@ class PoseStream:
             self.close()
             raise RuntimeError(f"Could not open camera {self.source}.")
         self._fs = self._camera.fps or 30.0
+        self._rate_meter = RateMeter()
         fs = self._fs
         self._make_filters()
         self._calculator = AngleCalculator()
@@ -126,15 +135,10 @@ class PoseStream:
         return info
 
     def _make_filters(self) -> None:
-        def chain() -> list:
-            stages: list = []
-            if self.median_window > 1:
-                stages.append(OnlineMedianFilter(self.median_window))
-            if self.cutoff_hz and 0 < self.cutoff_hz < self._fs / 2:
-                stages.append(OnlineButterworthFilter(cutoff_hz=self.cutoff_hz, fs=self._fs))
-            return stages
-        self._knee_chain = chain()
-        self._ankle_chain = chain()
+        # Designed for the measured rate once there is one (issue #78).
+        fs = self._rate_meter.rate if self._rate_meter.ready else self._fs
+        self._knee_smoother = DisplaySmoother(self.cutoff_hz, fs, self.median_window)
+        self._ankle_smoother = DisplaySmoother(self.cutoff_hz, fs, self.median_window)
 
     def set_smoothing(self, cutoff_hz: float, median_window: int = 1,
                       landmark_smoothing: bool = True) -> None:
@@ -150,12 +154,6 @@ class PoseStream:
         self.landmark_smoothing = landmark_smoothing
         if self._camera is not None:
             self._make_filters()
-
-    @staticmethod
-    def _run(chain: list, value: float) -> float:
-        for stage in chain:
-            value = stage.update(value)
-        return value
 
     def read(self) -> Optional[Tuple[Dict[str, Any], np.ndarray]]:
         """
@@ -193,9 +191,12 @@ class PoseStream:
                                    self.side, self.visibility, smoothed)
         knee = result.angle_deg if result else math.nan
         ankle = result.ankle_deg if result else math.nan
-        knee_f = self._run(self._knee_chain, result.angle_smoothed_deg if result else math.nan)
-        ankle_f = self._run(self._ankle_chain,
-                            result.ankle_smoothed_deg if result else math.nan)
+        rate = self._rate_meter.tick(ts)
+        if self._rate_meter.ready:
+            self._knee_smoother.set_rate(rate)
+            self._ankle_smoother.set_rate(rate)
+        knee_f = self._knee_smoother(result.angle_smoothed_deg if result else math.nan)
+        ankle_f = self._ankle_smoother(result.ankle_smoothed_deg if result else math.nan)
         fps = self._fps.tick()
         sample = {
             "t": ts,

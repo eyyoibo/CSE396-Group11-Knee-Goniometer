@@ -225,6 +225,14 @@ class OnlineMedianFilter:
         return float(np.median(self._buf))
 
 
+# Redesign of the causal filter from the measured frame rate (issue #78), as
+# in the mobile app (motionPipeline.ts setSmoothing, filters.ts DisplaySmoother).
+MIN_SAMPLE_RATE_HZ = 8.0
+MAX_SAMPLE_RATE_HZ = 60.0
+RATE_TOLERANCE = 0.25  # redesign when the rate differs from the design by more
+MAX_CUTOFF_RATIO = 0.45  # cutoff at most 0.45 x rate, safely below Nyquist (0.5)
+
+
 class OnlineButterworthFilter:
     """
     Causal (real-time) low-pass Butterworth filter, one sample at a time.
@@ -247,6 +255,12 @@ class OnlineButterworthFilter:
         y   = b0*x + z1
         z1' = b1*x - a1*y + z2
         z2' = b2*x - a2*y
+
+    The coefficients depend on the sample rate. A camera often delivers fewer
+    frames than its driver reports (21 instead of 30 FPS in the baseline); a
+    filter designed for 30 FPS that runs at 21 has a real cutoff 30 % lower
+    than intended, and more lag. :meth:`set_sample_rate` redesigns it from the
+    measured rate.
     """
 
     def __init__(
@@ -258,16 +272,52 @@ class OnlineButterworthFilter:
     ) -> None:
         if order != 2:
             raise ValueError("only order=2 is implemented")
+        self.cutoff_hz = cutoff_hz  # requested cutoff
+        self._design(cutoff_hz, fs)  # raises ValueError outside (0, fs/2)
+        self._state: Optional[Tuple[float, float]] = None  # (z1, z2)
+        self._last = float("nan")  # last output, to continue after a redesign
+        self._gap = 0
+        self.reset_after_gap = reset_after_gap
+
+    def _design(self, cutoff_hz: float, fs: float) -> None:
         b, a = butterworth_lowpass_coefficients(cutoff_hz, fs)
         self._b0, self._b1, self._b2 = map(float, b)
         _, self._a1, self._a2 = map(float, a)
-        self._state: Optional[Tuple[float, float]] = None  # (z1, z2)
-        self._gap = 0
-        self.reset_after_gap = reset_after_gap
+        self.fs = fs
+        self.effective_cutoff_hz = cutoff_hz
+
+    def _steady_state(self, value: float) -> Tuple[float, float]:
+        """State (z1, z2) as if the input had always been ``value``."""
+        z2 = (self._b2 - self._a2) * value
+        return (self._b1 - self._a1) * value + z2, z2
+
+    def set_sample_rate(self, fs: float) -> bool:
+        """
+        Redesigns the filter for a measured sample rate ``fs`` (Hz).
+
+        Nothing happens while ``fs`` stays within RATE_TOLERANCE (25 %) of the
+        rate the filter is designed for, so FPS noise does not redesign it
+        every frame. Otherwise ``fs`` is clamped to 8 - 60 Hz, the cutoff to at
+        most 0.45 x fs, and the filter continues from its last output without
+        a jump (steady state at that value).
+
+        Returns:
+            True if the filter was redesigned.
+        """
+        if fs is None or not math.isfinite(fs) or fs <= 0:
+            return False
+        fs = min(max(fs, MIN_SAMPLE_RATE_HZ), MAX_SAMPLE_RATE_HZ)
+        if abs(fs - self.fs) <= RATE_TOLERANCE * self.fs:
+            return False
+        self._design(min(self.cutoff_hz, MAX_CUTOFF_RATIO * fs), fs)
+        if self._state is not None and math.isfinite(self._last):
+            self._state = self._steady_state(self._last)
+        return True
 
     def reset(self) -> None:
         """Clears the filter state; the next valid sample re-initialises it."""
         self._state = None
+        self._last = float("nan")
         self._gap = 0
 
     def update(self, value: float) -> float:
@@ -288,11 +338,11 @@ class OnlineButterworthFilter:
             # Start in steady state at the first value (no ramp-up from 0):
             # as if the input had always been `value`. The DC gain is 1, so
             # the output is `value` too; solve the equations above for z1, z2.
-            z2 = (self._b2 - self._a2) * value
-            self._state = ((self._b1 - self._a1) * value + z2, z2)
+            self._state = self._steady_state(value)
         z1, z2 = self._state
         y = self._b0 * value + z1
         self._state = (self._b1 * value - self._a1 * y + z2, self._b2 * value - self._a2 * y)
+        self._last = float(y)
         return float(y)
 
 

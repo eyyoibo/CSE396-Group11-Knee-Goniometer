@@ -259,6 +259,16 @@ Parameters chosen on the two baseline recordings, replayed with their real frame
 - The **standard deviation** of the still run hardly changes (2.22 to 2.12 deg): it is dominated by the 7 deg drift over the minute, a slow change of the landmark positions while the brightness changed (114 - 147), not by jitter. No causal filter can remove it without lagging by seconds; the exposure lock of #75 and the new recordings of #79 address it.
 - `scripts/analyze_camera_run.py --angle raw|smoothed|filtered` measures any of the three columns.
 
+### Display filter follows the measured FPS (issue #78)
+
+The causal Butterworth filter's coefficients depend on the sample rate. It used to be designed for the FPS the driver reports (30), but the baseline camera loop delivered 21: a 3 Hz filter then really cut at about 2.1 Hz and lagged more. Now the frame rate is measured from the frames' own timestamps over the last 30 frames (`RateMeter`; in a replay that is the recorded rate, not the processing speed) and `OnlineButterworthFilter.set_sample_rate` redesigns the filter when it differs from the design rate by more than 25 %:
+
+- the rate is clamped to 8 - 60 Hz and the cutoff to at most 0.45 x the rate (below the Nyquist limit of 0.5 x the rate);
+- the filter continues from its last output (steady state at that value), so the displayed angle does not jump;
+- small FPS changes (within 25 %) leave it alone.
+
+`live_pipeline` and Module 2's `PoseStream` share this `DisplaySmoother`, as the mobile app does (`motionPipeline.ts` `setSmoothing`, `filters.ts` `DisplaySmoother`). On the squat baseline (21 FPS) with the old settings (median 5 + 3 Hz, no landmark smoothing) the lag drops from 200 to 170 ms and the still jitter rises from 0.33 to 0.40 deg: the filter now does what its 3 Hz say. With the new defaults (landmarks + 6 Hz) the difference is within 10 ms, because 6 Hz at 21 FPS was still fast.
+
 ### Camera baseline (issue #74)
 
 Measure first, then fix: every change for jitter, frame rate and focus (#75 - #78) is checked against these numbers. Each camera is measured on its own (`--camera 0`, `--camera 1`).
