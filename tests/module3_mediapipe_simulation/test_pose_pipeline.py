@@ -307,10 +307,63 @@ class TestWorldLandmarks:
 
 
 class TestCaptureBackends:
-    @pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
-    def test_every_system_uses_only_the_default_backend(self, monkeypatch, platform):
+    def test_windows_tries_media_foundation_then_directshow(self, monkeypatch):
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert camera_capture._backends() == [cv2.CAP_MSMF, cv2.CAP_DSHOW]
+
+    @pytest.mark.parametrize("platform", ["linux", "darwin"])
+    def test_other_systems_use_the_default_backend(self, monkeypatch, platform):
         cv2 = pytest.importorskip("cv2")
         from module3_mediapipe_simulation.src import camera_capture
 
         monkeypatch.setattr(sys, "platform", platform)
         assert camera_capture._backends() == [cv2.CAP_ANY]
+
+    def test_hanging_open_falls_back_to_the_next_backend(self, monkeypatch):
+        import threading
+        import time
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        released = threading.Event()
+
+        class Cap:
+            def __init__(self, index, api):
+                self.api = api
+                if api == 1:
+                    time.sleep(0.3)  # the "hanging" driver
+
+            def isOpened(self):
+                return True
+
+            def read(self):
+                return True, np.full((48, 64, 3), 120, np.uint8)
+
+            def get(self, prop):
+                return 30.0
+
+            def getBackendName(self):
+                return "B" if self.api == 2 else "A"
+
+            def release(self):
+                if self.api == 1:
+                    released.set()
+
+        np = pytest.importorskip("numpy")
+        monkeypatch.setattr(cv2, "VideoCapture", Cap)
+        monkeypatch.setattr(camera_capture, "_backends", lambda: [1, 2])
+        monkeypatch.setattr(camera_capture, "OPEN_TIMEOUT_S", 0.05)
+        monkeypatch.setattr(camera_capture._open_capture, "__defaults__", (0.05,))
+        assert camera_capture.probe_camera(0) == (64, 48, 30.0, "B", 120.0)
+        assert released.wait(1.0)  # the late capture did not keep the camera
+
+    def test_dark_camera_is_labelled(self, monkeypatch):
+        from module3_mediapipe_simulation.src import camera_capture
+
+        monkeypatch.setattr(camera_capture, "probe_camera",
+                            lambda i: (1280, 720, 30.0, "DSHOW", 5.0) if i == 1 else None)
+        assert camera_capture.list_cameras(2) == [
+            (1, "Camera 1 - 1280x720 @ 30 FPS (DSHOW) - dark image: lens covered?")]

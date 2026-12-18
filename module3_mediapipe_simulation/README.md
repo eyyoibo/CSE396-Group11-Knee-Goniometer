@@ -169,14 +169,32 @@ Auto-exposure and auto white balance re-adjust whenever the scene changes, for e
 
 The outcome is printed (`Camera controls: exposure locked -11, white balance unsupported, focus unsupported`), shown in the Module 2 status line and saved in `.meta.json` under `camera_controls`. Module 2's camera panel has the same choice (**Exposure**: Lock after settling / Automatic) and the **Backend**. `--exposure auto --white-balance auto --focus auto` leaves the driver alone; a number sets a manual value.
 
-Measured on the team's cameras (18 Dec 2026, OpenCV 5.1):
+**Which camera is which.** Windows numbers the cameras in the order it finds them, and the numbers change when a camera is plugged in or out: the A4Tech side camera was index 1 in the baseline and became index 2 when the Logitech C270 was connected. List the current numbers before a session:
+
+```bash
+python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; [print(l) for _, l in list_cameras()]"
+```
+
+With the three cameras of the team laptop connected (18 Dec 2026):
+
+```text
+Camera 0 - 640x480 (DSHOW)                                     laptop camera
+Camera 1 - 640x480 (DSHOW) - dark image: lens covered?         Logitech C270 HD WebCam (new, lens was covered)
+Camera 2 - 640x480 @ 30 FPS (MSMF)                             A4Tech USB2.0 PC Camera J (side camera of the baseline)
+```
+
+Module 2's camera list (Scan) shows the same labels. **Backend `auto`** tries Media Foundation for at most 5 s and then DirectShow: Media Foundation hangs while opening the laptop camera and the C270 at any resolution, which used to freeze both the pipeline and Module 2's scan; DirectShow opens them, and the scan now takes about 15 s. A camera whose image is black (mean grey level below 15) is flagged in the list and its exposure and white balance are never locked, since a value measured with the lens covered is wrong once it is uncovered.
+
+Measured on the team's cameras (18 Dec 2026, OpenCV 5.1; indices as in the baseline, before the C270 was connected):
 
 | Camera | Backend | Mode | Focus | Manual exposure | White balance | Result of `lock` |
 |---|---|---|---|---|---|---|
 | Camera 1 (side camera of the baseline) | Media Foundation (default) | 640x480 @ 30 | not exposed (fixed focus) | depends on the light: at 106 grey levels every value down to the driver minimum turned the image white (213); at 159 grey levels -11 matched auto and held for 30 s | not exposed | rejected in the dimmer light, locked at -11 in the brighter one (30 s run: brightness 158 - 160) |
 | Camera 1 | DirectShow | 640x480 @ 30 | not exposed | white after about 0.5 s, 16 FPS | reported value shifts the colour | both rejected, stay auto |
 | Camera 0 | DirectShow | 1280x720 @ 10 | not exposed | works, but matching the auto brightness needs 1/8 s (8 FPS) | reported value shifts the colour | both rejected, stay auto |
-| Camera 0 | Media Foundation | - | - | - | - | opening hangs (known driver problem) |
+| Camera 0 | Media Foundation | - | - | - | - | opening hangs (known driver problem); `auto` falls back to DirectShow |
+| Logitech C270 (index 1 since 18 Dec) | DirectShow | 1280x720 @ 9 - 14, 640x480 @ 14 - 30 | not exposed | accepted (-7 ... -1), but the lens was covered: even 1/2 s gave a black image | reported but not checked yet | rejected as too dark; to be measured once it sees the scene |
+| Logitech C270 | Media Foundation | - | - | - | - | opening hangs; `auto` falls back to DirectShow |
 
 So neither camera has a focus that can drift: both are fixed-focus, and the sharpness changes of the baseline came from exposure and gain. Whether the exposure can be held depends on the camera and on the light, which is why every lock is verified on the image and printed: camera 1 held it in the brighter lab light, camera 0 never without losing FPS. Where the lock is rejected auto-exposure stays on, and the remaining jitter is handled by the landmark smoothing (#77). The `lock` path is what a camera with working manual controls will use; it is covered by tests with a simulated driver. With a rejected lock the camera takes about 9 - 12 s to open instead of 2 s; pass `--exposure auto --white-balance auto` (or choose Automatic in Module 2) to skip the check on these cameras.
 
@@ -209,7 +227,7 @@ Live, with the defaults (30 s each, nobody in view, so MediaPipe runs its person
 | Camera 0 | DSHOW | 640x480 | 15.0 (14-16) | 50 | 32.0 | 30.5 | 3.3 |
 
 - **Resolution.** MediaPipe takes the same time at 1280x720 as at 640x480 (it scales the image down to its own input size), but drawing costs twice as much and camera 0 only delivers 10 FPS at 720p. 640x480 is therefore the default of `live_pipeline` and `PoseStream`.
-- **Camera 0 limits itself.** On this laptop it delivers only 10 - 15 FPS through DirectShow; the loop waits 32 - 60 ms for each frame. Media Foundation, which would be faster, hangs while opening it.
+- **Camera 0 limits itself.** On this laptop it delivers only 10 - 15 FPS through DirectShow; the loop waits 32 - 60 ms for each frame. Media Foundation, which would be faster, hangs while opening it (as it does for the C270).
 - **The lite model** is not on the team laptops yet. It can be compared with `python scripts/download_pose_model.py --variant lite` and `--model module3_mediapipe_simulation/models/pose_landmarker_lite.task` on the same clip.
 - The knee angle RMSE against the encoder per setting needs a run with the brace; until then the jitter figures of `analyze_camera_run.py` are the accuracy check.
 

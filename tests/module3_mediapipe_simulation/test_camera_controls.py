@@ -240,3 +240,15 @@ def test_slow_exposures_are_not_tried():
     tried = [v for p, v in d.sets if p == cc.PROP_EXPOSURE]
     assert max(tried) <= -5  # 1/32 s: still 24 FPS or more at 30 FPS auto
 
+
+
+def test_black_image_is_never_locked():
+    # Lens cap on: locking now would be wrong once the cap comes off.
+    d = FakeDriver(auto_brightness=5.0)
+    report = cc.apply_controls(d, cc.ControlSettings(), d.clock)
+    assert report.results["exposure"].mode == "rejected"
+    assert "lens covered" in report.results["exposure"].detail
+    assert report.results["white_balance"].mode == "rejected"
+    assert report.changed == []
+    assert d.props[cc.PROP_AUTO_EXPOSURE] == cc.AUTO_EXPOSURE_AUTO
+    assert d.props[cc.PROP_AUTO_WB] == 1.0

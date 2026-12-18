@@ -8,6 +8,7 @@ timestamps.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -22,23 +23,69 @@ from .camera_controls import ControlReport, ControlSettings, apply_controls, res
 MAX_CAMERA_INDEX = 5
 
 
+# How long one backend may take to open a camera before the next one is tried.
+OPEN_TIMEOUT_S = 5.0
+# Mean grey level below which a probed camera is reported as dark (lens
+# covered or facing a surface): a working camera in a lit room gives 100+.
+DARK_IMAGE_LEVEL = 15.0
+
+
 def _backends() -> List[int]:
     """
-    Capture backends to try, in order: only the platform default.
+    Capture backends to try, in order.
 
-    On Windows that is Media Foundation, which opens a laptop webcam at about 30 FPS where
-    DirectShow only reached about 10. Known limitation: Media Foundation can hang while
-    opening some USB webcams (seen with a Logitech one), and a hang cannot be recovered from.
-    Putting ``cv2.CAP_DSHOW`` in front of the list opens those webcams (at about 7-14 FPS).
+    On Windows: Media Foundation first, which runs the A4Tech side camera at
+    25 - 30 FPS where DirectShow reaches 15, then DirectShow. Media Foundation
+    hangs while opening some cameras (the laptop camera and the Logitech C270
+    on the team laptop, at any resolution); _open_capture() gives up on it
+    after OPEN_TIMEOUT_S and DirectShow opens them. Elsewhere: the platform
+    default.
     """
+    if sys.platform == "win32":
+        return [cv2.CAP_MSMF, cv2.CAP_DSHOW]
     return [cv2.CAP_ANY]
+
+
+def _open_capture(index: Union[int, str], api: int,
+                  timeout_s: float = OPEN_TIMEOUT_S) -> Optional["cv2.VideoCapture"]:
+    """
+    Opens ``cv2.VideoCapture(index, api)``, giving up after ``timeout_s``.
+
+    The constructor runs in a daemon thread, because a hanging driver cannot
+    be interrupted. Measured on the team laptop: while a Media Foundation
+    open hangs, DirectShow still opens the same camera, and the program exits
+    normally. A capture that opens after the timeout is released at once, so
+    it does not keep the camera.
+
+    Returns:
+        The capture (possibly not opened), or None if the open timed out.
+    """
+    box: Dict[str, Any] = {"abandoned": False}
+    lock = threading.Lock()
+
+    def target() -> None:
+        cap = cv2.VideoCapture(index, api)
+        with lock:
+            if box["abandoned"]:
+                cap.release()
+            else:
+                box["cap"] = cap
+
+    thread = threading.Thread(target=target, name="CameraOpen", daemon=True)
+    thread.start()
+    thread.join(timeout_s)
+    with lock:
+        if "cap" not in box:
+            box["abandoned"] = True
+            return None
+        return box["cap"]
 
 
 # --backend names -> OpenCV capture API. "auto" is the platform default above.
 BACKENDS = {"auto": None, "msmf": cv2.CAP_MSMF, "dshow": cv2.CAP_DSHOW}
 
 
-def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float]]:
+def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float, str, float]]:
     """
     Checks whether a camera index really works, without keeping it open.
 
@@ -51,21 +98,32 @@ def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float]]
         tries: How many frame reads to attempt before giving up.
 
     Returns:
-        ``(width, height, fps)`` the driver reports, or None if the index is
-        unusable.
+        ``(width, height, fps, backend, brightness)``: what the driver reports,
+        the backend that opened it (e.g. "MSMF", "DSHOW") and the mean grey
+        level of the last frame read; None if the index is unusable.
     """
     for backend in _backends():
-        cap = cv2.VideoCapture(index, backend)
+        cap = _open_capture(index, backend)
+        if cap is None:
+            continue
         try:
             if not cap.isOpened():
                 continue
+            frame = None
             for _ in range(tries):
-                ok, frame = cap.read()
-                if ok and frame is not None and frame.size > 0:
-                    height, width = frame.shape[:2]
-                    fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
-                    return int(width), int(height), float(fps)
-                time.sleep(0.03)
+                ok, img = cap.read()
+                if ok and img is not None and img.size > 0:
+                    frame = img
+                elif frame is None:
+                    time.sleep(0.03)
+            if frame is not None:
+                height, width = frame.shape[:2]
+                fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
+                try:
+                    name = cap.getBackendName()
+                except cv2.error:
+                    name = ""
+                return int(width), int(height), float(fps), name, float(frame.mean())
         finally:
             cap.release()
     return None
@@ -83,8 +141,10 @@ def list_cameras(max_index: int = MAX_CAMERA_INDEX) -> List[Tuple[int, str]]:
         max_index: Highest index to try (0..max_index inclusive).
 
     Returns:
-        ``[(index, label)]`` such as ``[(0, "Camera 0 - 640x480 @ 30 FPS")]``,
-        in index order. Empty if no camera responded: every index was absent
+        ``[(index, label)]`` such as
+        ``[(0, "Camera 0 - 640x480 @ 30 FPS (MSMF)")]``, in index order. A
+        camera whose image is almost black gets "dark image: lens covered?".
+        Indices change when cameras are plugged in or out. Empty if no camera responded: every index was absent
         or already in use by another application.
     """
     found: List[Tuple[int, str]] = []
@@ -92,10 +152,14 @@ def list_cameras(max_index: int = MAX_CAMERA_INDEX) -> List[Tuple[int, str]]:
         info = probe_camera(index)
         if info is None:
             continue
-        width, height, fps = info
+        width, height, fps, backend, brightness = info
         label = f"Camera {index} - {width}x{height}"
         if fps > 0:
             label += f" @ {fps:.0f} FPS"
+        if backend:
+            label += f" ({backend})"
+        if brightness < DARK_IMAGE_LEVEL:
+            label += " - dark image: lens covered?"
         found.append((index, label))
     return found
 
@@ -221,7 +285,9 @@ class CameraCapture:
             # frame, not just report "opened".
             chosen = BACKENDS[self.backend]
             for backend in ([chosen] if chosen is not None else _backends()):
-                cap = cv2.VideoCapture(self.camera_id, backend)
+                cap = _open_capture(self.camera_id, backend)
+                if cap is None:  # driver hung while opening: try the next backend
+                    continue
                 if cap.isOpened():
                     self._configure(cap)
                     if self._delivers_frames(cap):

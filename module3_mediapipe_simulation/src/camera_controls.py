@@ -75,6 +75,9 @@ AUTO_EXPOSURE_AUTO = 0.75
 # Exposure values tried by the search, in the drivers' log2-seconds scale
 # (-6 = 1/64 s, -5 = 1/32 s); brightness grows with the value.
 EXPOSURE_RANGE = (-13, -1)
+# Mean grey level (0..255) below which nothing is locked: the camera sees
+# (almost) nothing, e.g. a lens cap. A lit room gives 100 and more.
+MIN_LOCK_BRIGHTNESS = 15.0
 
 Setting = Union[str, float]  # "auto", "lock" or a number in driver units
 
@@ -312,9 +315,17 @@ def apply_controls(cap: Any, settings: ControlSettings,
         report.results = {name: ControlResult("rejected", None, "no frames") for name in wanted}
         return report
 
+    # A lock measured on a black image (lens cap on, camera facing a surface)
+    # would be wrong as soon as the camera sees the scene: keep auto instead.
+    too_dark = target.brightness < MIN_LOCK_BRIGHTNESS
+    dark_reason = (f"image too dark to lock (mean {target.brightness:.0f}, lens covered?); "
+                   "automatic kept")
+
     # Exposure
     if s.exposure == "auto":
         report.results["exposure"] = ControlResult("auto")
+    elif s.exposure == "lock" and too_dark:
+        report.results["exposure"] = ControlResult("rejected", None, dark_reason)
     elif s.exposure == "lock":
         report.results["exposure"] = _lock_exposure(cap, s, target, clock)
     else:
@@ -329,6 +340,8 @@ def apply_controls(cap: Any, settings: ControlSettings,
     # White balance (measured after the exposure is fixed)
     if s.white_balance == "auto":
         report.results["white_balance"] = ControlResult("auto")
+    elif s.white_balance == "lock" and too_dark and _supported(cap, PROP_AUTO_WB):
+        report.results["white_balance"] = ControlResult("rejected", None, dark_reason)
     elif s.white_balance == "lock":
         report.results["white_balance"] = _lock_white_balance(cap, s, target, clock)
     else:
