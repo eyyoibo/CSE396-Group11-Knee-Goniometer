@@ -373,6 +373,7 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "min_tracking": args.min_tracking,
             "cutoff_hz": args.cutoff,
             "median": args.median,
+            "rotate": args.rotate,
             "landmark_smoothing": None if args.no_landmark_smoothing else {
                 "min_cutoff_hz": args.landmark_min_cutoff, "beta": args.landmark_beta},
             "display": not args.no_display,
@@ -628,7 +629,7 @@ def run(args: argparse.Namespace) -> int:
                                focus=args.focus)
     camera: Any = CameraCapture(source, width=args.width, height=args.height, fps=args.fps,
                                 backend=args.backend, controls=controls,
-                                threaded=not args.no_capture_thread)
+                                threaded=not args.no_capture_thread, rotate=args.rotate)
     if not camera.start():
         print(f"Could not open video source: {source}", file=sys.stderr)
         return 1
@@ -736,6 +737,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="'lock' (default), 'auto' or a temperature in kelvin")
     p.add_argument("--focus", type=parse_setting, default="lock",
                    help="'lock' (default: autofocus off), 'auto' or a driver focus value")
+    p.add_argument("--rotate", type=int, choices=(0, 90, 180, 270), default=0,
+                   help="rotate every frame clockwise by this many degrees, for a camera "
+                        "that delivers its image upside down (180) or sideways")
     p.add_argument("--duration", type=float, default=None,
                    help="stop after this many seconds of video (measurement runs)")
     p.add_argument("--no-capture-thread", action="store_true",

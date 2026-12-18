@@ -563,6 +563,13 @@ class MainWindow(QMainWindow):
             "for ~1.5 s when it opens and are then held, so the brightness no longer\n"
             "changes while you move. Controls the driver ignores stay automatic;\n"
             "the status line below says which were locked. Takes effect on start.")
+        self.rotate_combo = QComboBox()
+        for label, degrees in (("None", 0), ("180 (upside down)", 180),
+                               ("90 clockwise", 90), ("90 counter-clockwise", 270)):
+            self.rotate_combo.addItem(label, degrees)
+        self.rotate_combo.setToolTip(
+            "Turns the camera image. Use 180 if the picture is upside down: the pose\n"
+            "model does not find a person standing on their head. Takes effect on start.")
         self.backend_combo = QComboBox()
         for label, data in (("Default", "auto"), ("Media Foundation", "msmf"),
                             ("DirectShow", "dshow")):
@@ -588,6 +595,7 @@ class MainWindow(QMainWindow):
         form.addRow("Smoothing", self.smooth_combo)
         form.addRow("Exposure", self.exposure_combo)
         form.addRow("Backend", self.backend_combo)
+        form.addRow("Rotate", self.rotate_combo)
         form.addRow("Metrics on", self.metric_combo)
         form.addRow(self.camera_button)
         form.addRow(self.camera_status)
@@ -1118,6 +1126,7 @@ class MainWindow(QMainWindow):
         self.camera_scan_button.setEnabled(False)
         self.exposure_combo.setEnabled(False)
         self.backend_combo.setEnabled(False)
+        self.rotate_combo.setEnabled(False)
         self.camera_button.setText("Stop camera [C]")
         if source == SIM_CAMERA:
             self._sim_camera_timer = QTimer(self)
@@ -1131,6 +1140,7 @@ class MainWindow(QMainWindow):
                                     side=self.side_combo.currentData(),
                                     cutoff_hz=cutoff, median_window=median,
                                     landmark_smoothing=landmarks,
+                                    rotate=self.rotate_combo.currentData(),
                                     backend=self.backend_combo.currentData(),
                                     lock_controls=self.exposure_combo.currentData())
         self._camera.started_ok.connect(
@@ -1159,6 +1169,7 @@ class MainWindow(QMainWindow):
         self.camera_scan_button.setEnabled(True)
         self.exposure_combo.setEnabled(True)
         self.backend_combo.setEnabled(True)
+        self.rotate_combo.setEnabled(True)
         self.camera_button.setText("Start camera [C]")
         self.camera_status.setText("Camera off")
         self.preview_label.setPixmap(QPixmap())

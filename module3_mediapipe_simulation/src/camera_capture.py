@@ -23,6 +23,17 @@ from .camera_controls import ControlReport, ControlSettings, apply_controls, res
 MAX_CAMERA_INDEX = 5
 
 
+# Clockwise rotation in degrees -> cv2.rotate code. Some cameras deliver the
+# image upside down: the team laptop's camera 0 does through DirectShow
+# (Media Foundation, which would apply the driver's rotation, hangs on it),
+# and MediaPipe does not find an upside-down person.
+ROTATIONS = {
+    0: None,
+    90: cv2.ROTATE_90_CLOCKWISE,
+    180: cv2.ROTATE_180,
+    270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+}
+
 # How long one backend may take to open a camera before the next one is tried.
 OPEN_TIMEOUT_S = 5.0
 # Mean grey level below which a probed camera is reported as dark (lens
@@ -217,6 +228,7 @@ class CameraCapture:
         backend: str = "auto",
         controls: Optional[ControlSettings] = None,
         threaded: bool = False,
+        rotate: int = 0,
     ) -> None:
         """
         Args:
@@ -235,9 +247,16 @@ class CameraCapture:
                 is ready. Frames the loop was too slow for are counted in
                 ``frames_skipped``. Ignored for video files, where no frame
                 may be skipped.
+            rotate: Clockwise rotation (0, 90, 180 or 270 degrees) applied to
+                every frame, for a camera that delivers its image upside down
+                or sideways. ``width`` and ``height`` describe the rotated
+                frame.
         """
         if backend not in BACKENDS:
             raise ValueError(f"backend must be one of {', '.join(BACKENDS)}")
+        if rotate not in ROTATIONS:
+            raise ValueError("rotate must be 0, 90, 180 or 270")
+        self.rotate = rotate
         self.backend = backend
         self.controls = controls
         self.threaded = threaded
@@ -302,6 +321,8 @@ class CameraCapture:
         actual_fps = self._capture.get(cv2.CAP_PROP_FPS)
         if actual_w > 0 and actual_h > 0:
             self.width, self.height = actual_w, actual_h
+            if self.rotate in (90, 270):
+                self.width, self.height = actual_h, actual_w
         if actual_fps and actual_fps > 0:
             self.fps = actual_fps
         try:
@@ -337,11 +358,18 @@ class CameraCapture:
 
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
-        Reads a single frame.
+        Reads a single frame, rotated by ``rotate``.
 
         Returns:
             Tuple of (success, BGR frame array or None, timestamp_seconds).
         """
+        success, frame, timestamp = self._read_raw()
+        code = ROTATIONS[self.rotate]
+        if success and frame is not None and code is not None:
+            frame = cv2.rotate(frame, code)
+        return success, frame, timestamp
+
+    def _read_raw(self) -> Tuple[bool, Optional[np.ndarray], float]:
         if self._capture is None or not self._capture.isOpened():
             return False, None, 0.0
         if self._thread is not None:

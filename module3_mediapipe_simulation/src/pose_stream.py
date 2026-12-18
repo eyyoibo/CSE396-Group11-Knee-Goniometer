@@ -66,9 +66,12 @@ class PoseStream:
         backend: str = "auto",
         controls: Optional[ControlSettings] = None,
         landmark_smoothing: bool = True,
+        rotate: int = 0,
     ) -> None:
         """
         Args:
+            rotate: clockwise rotation of every frame (0, 90, 180, 270), for
+                a camera that delivers its image upside down or sideways.
             landmark_smoothing: smooth the landmarks with a One Euro filter
                 before the displayed angle is computed (issue #77). The raw
                 angles (``knee``, ``ankle``) never are.
@@ -90,6 +93,7 @@ class PoseStream:
         self.median_window = median_window
         self.landmark_smoothing = landmark_smoothing
         self._landmark_smoother = LandmarkSmoother()
+        self.rotate = rotate
         self._fs = float(fps)
         self._rate_meter = RateMeter()  # frame rate for the display filters
         self.preview_width = preview_width
@@ -116,7 +120,7 @@ class PoseStream:
         self._detector._ensure_landmarker()
         self._camera = CameraCapture(self.source, self.width, self.height, self.fps,
                                      backend=self.backend, controls=self.controls,
-                                     threaded=True)
+                                     threaded=True, rotate=self.rotate)
         if not self._camera.start():
             self.close()
             raise RuntimeError(f"Could not open camera {self.source}.")

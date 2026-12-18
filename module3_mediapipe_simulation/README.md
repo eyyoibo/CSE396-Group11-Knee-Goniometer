@@ -158,6 +158,20 @@ python scripts/analyze_static_holds.py sag_diz_01.csv --ref 0 30 60 90 --plot sa
 
 The script detects the still periods automatically, averages the middle of each hold and prints per-hold error, MAE, RMSE, bias and max error. If the number of holds found differs from `--ref`, check the plot and adjust `--max-std` / `--min-hold`.
 
+### Camera placement: the whole body must be in view
+
+MediaPipe Pose first finds the person from the head and the torso, and only then tracks the joints. A camera that sees only the legs finds almost nobody. Measured on the still baseline by greying out the top of each frame (90 frames):
+
+| Visible | Person found |
+|---|---|
+| Whole body | 90 of 90 |
+| From the shoulders down | 88 of 90 |
+| From the hips down (legs only) | 8 of 90 |
+
+So place each camera 2.5 - 3 m away, at about hip height, looking at the leg from the side, with at least the shoulders to the feet in the picture (head to feet is best). To keep the other leg out of a measurement, choose the leg with `--side left|right` (Module 2: **Leg**) or put the second camera on the other side; do not crop the body out of the picture. Light the person, not the camera: in a dim room the A4Tech camera's auto-exposure lengthens the exposure, the image turns blue and blurs with every movement.
+
+**Upside-down cameras.** The team laptop's camera 0 delivers its image upside down through DirectShow (Media Foundation, which would apply the driver's rotation, hangs on it). MediaPipe still finds an upside-down person (150 of 150 frames, knee angle within 0.8 deg on average), but the overlay and the side panel are upside down. `--rotate 180` (Module 2: **Rotate**) turns every frame; 90 and 270 are for a camera mounted sideways. The recorded video and the CSV use the rotated frame.
+
 ### Camera controls (issue #75)
 
 Auto-exposure and auto white balance re-adjust whenever the scene changes, for example when the subject moves, so a still scene can change brightness and the landmarks jitter with it. By default (`lock`) the pipeline lets the automatic controls settle for 1.5 s when the camera opens, then holds them:

@@ -64,3 +64,53 @@ class TestThreadedCapture:
         assert results[-1] is False
         cam.stop()
         assert driver.released
+
+
+class TestRotation:
+    """CameraCapture(rotate=...) for cameras that deliver the image upside down."""
+
+    class Driver:
+        def isOpened(self):
+            return True
+
+        def read(self):
+            frame = np.zeros((4, 6, 3), np.uint8)
+            frame[0, 0] = 255  # marks the top-left corner
+            return True, frame
+
+        def get(self, prop):
+            return 0.0
+
+        def release(self):
+            pass
+
+    def _capture(self, rotate, threaded=False):
+        pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src.camera_capture import CameraCapture
+
+        cam = CameraCapture(0, rotate=rotate, threaded=threaded)
+        cam._capture = self.Driver()
+        if threaded:
+            cam._start_reader()
+        return cam
+
+    @pytest.mark.parametrize("threaded", [False, True])
+    def test_upside_down_camera_is_turned(self, threaded):
+        cam = self._capture(180, threaded)
+        ok, frame, _ = cam.read_frame()
+        cam.stop()
+        assert ok and frame.shape == (4, 6, 3)
+        assert frame[3, 5, 0] == 255 and frame[0, 0, 0] == 0
+
+    def test_sideways_rotation_swaps_the_size(self):
+        cam = self._capture(90)
+        ok, frame, _ = cam.read_frame()
+        assert frame.shape == (6, 4, 3)
+        assert frame[0, 3, 0] == 255  # top-left went to top-right
+
+    def test_bad_rotation(self):
+        pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src.camera_capture import CameraCapture
+
+        with pytest.raises(ValueError):
+            CameraCapture(0, rotate=45)

@@ -72,9 +72,11 @@ class CameraWorker(QThread):
                  model_path: Optional[str] = None, cutoff_hz: float = 6.0,
                  median_window: int = 1, backend: str = "auto",
                  lock_controls: bool = True, landmark_smoothing: bool = True,
-                 parent=None) -> None:
+                 rotate: int = 0, parent=None) -> None:
         """
         Args:
+            rotate: clockwise rotation of every frame (0, 90, 180, 270), for
+                a camera that delivers its image upside down or sideways.
             cutoff_hz, median_window, landmark_smoothing: display smoothing,
                 see PoseStream.set_smoothing.
             backend: capture backend, "auto", "msmf" or "dshow".
@@ -85,6 +87,7 @@ class CameraWorker(QThread):
         super().__init__(parent)
         self.backend = backend
         self.lock_controls = lock_controls
+        self.rotate = rotate
         self.camera_index = camera_index
         self._side = side
         self.model_path = model_path
@@ -132,6 +135,7 @@ class CameraWorker(QThread):
         stream = PoseStream(source=self.camera_index, side=self._side,
                             model_path=self.model_path, cutoff_hz=cutoff, median_window=median,
                             landmark_smoothing=landmarks, backend=self.backend,
+                            rotate=self.rotate,
                             controls=ControlSettings(mode, mode, mode))
         try:
             info = stream.open()
