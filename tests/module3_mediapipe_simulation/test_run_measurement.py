@@ -109,7 +109,9 @@ def test_run_metadata(tmp_path):
                                  started_at="2026-12-15T10:00:00+03:00")
     assert meta["note"] == "lab, ceiling light, 3 m"
     assert meta["source"] == {"kind": "camera", "camera_index": 0, "video_path": None,
-                              "timestamps": None, "backend": "FAKE"}
+                              "timestamps": None, "backend": "FAKE",
+                              "backend_requested": "auto"}
+    assert meta["camera_controls"] == {}  # the fake camera has no controls
     assert meta["requested"] == {"width": 1280, "height": 720, "fps": 30}
     assert meta["actual"] == {"width": 64, "height": 48, "driver_fps": 30.0}
     assert meta["model"] == "pose_landmarker_full.task"

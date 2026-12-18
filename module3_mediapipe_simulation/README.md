@@ -115,7 +115,7 @@ python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv trial0
 python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv
 ```
 
-Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`).
+Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`), `--backend auto|msmf|dshow` and `--exposure / --white-balance / --focus lock|auto|<value>` (see Camera controls below).
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid, capture_ms, inference_ms, display_ms, fps, hip_visibility, knee_visibility, ankle_visibility, sharpness, brightness`. Invalid frames leave the angle columns empty. The timing columns say where each frame's time went: waiting for the camera (`capture_ms`), MediaPipe (`inference_ms`, including the BGR to RGB conversion) and drawing plus showing the window (`display_ms`); `fps` is the processing rate over the last 30 frames. `sharpness` (variance of the Laplacian) and `brightness` (mean grey level) describe the raw frame, so focus hunting and auto-exposure show up as changes over a still scene.
 
@@ -157,6 +157,30 @@ python scripts/analyze_static_holds.py sag_diz_01.csv --ref 0 30 60 90 --plot sa
 ```
 
 The script detects the still periods automatically, averages the middle of each hold and prints per-hold error, MAE, RMSE, bias and max error. If the number of holds found differs from `--ref`, check the plot and adjust `--max-std` / `--min-hold`.
+
+### Camera controls (issue #75)
+
+Auto-exposure and auto white balance re-adjust whenever the scene changes, for example when the subject moves, so a still scene can change brightness and the landmarks jitter with it. By default (`lock`) the pipeline lets the automatic controls settle for 1.5 s when the camera opens, then holds them:
+
+1. The settled brightness is the target. The camera is switched to manual exposure at the value the driver reports and, if the brightness is off by more than 15 %, the exposure is searched by bisection. Exposures that would lower the FPS are not tried.
+2. The chosen exposure is held for 1 s and measured again. Some drivers apply it late and the image turns white. Only a value that keeps the brightness and at least 80 % of the FPS is kept; otherwise auto-exposure stays on.
+3. White balance is locked at the reported temperature if the colour (blue / red) stays within 10 %. Focus is locked with autofocus off where the driver exposes it.
+4. Every locked control is put back to automatic when the camera closes, because drivers keep these settings for the next application.
+
+The outcome is printed (`Camera controls: exposure locked -11, white balance unsupported, focus unsupported`), shown in the Module 2 status line and saved in `.meta.json` under `camera_controls`. Module 2's camera panel has the same choice (**Exposure**: Lock after settling / Automatic) and the **Backend**. `--exposure auto --white-balance auto --focus auto` leaves the driver alone; a number sets a manual value.
+
+Measured on the team's cameras (18 Dec 2026, OpenCV 5.1):
+
+| Camera | Backend | Mode | Focus | Manual exposure | White balance | Result of `lock` |
+|---|---|---|---|---|---|---|
+| Camera 1 (side camera of the baseline) | Media Foundation (default) | 640x480 @ 30 | not exposed (fixed focus) | white at every value, down to the driver minimum (213 vs 106 grey levels in auto) | not exposed | exposure rejected, stays auto, 30 FPS |
+| Camera 1 | DirectShow | 640x480 @ 30 | not exposed | white after about 0.5 s, 16 FPS | reported value shifts the colour | both rejected, stay auto |
+| Camera 0 | DirectShow | 1280x720 @ 10 | not exposed | works, but matching the auto brightness needs 1/8 s (8 FPS) | reported value shifts the colour | both rejected, stay auto |
+| Camera 0 | Media Foundation | - | - | - | - | opening hangs (known driver problem) |
+
+So neither camera has a focus that can drift: both are fixed-focus, and the sharpness changes of the baseline came from exposure and gain. Neither lets OpenCV hold the exposure at the auto brightness, so on these cameras auto-exposure stays on and the remaining jitter is handled by the landmark smoothing (#77). The `lock` path is what a camera with working manual controls will use; it is covered by tests with a simulated driver. With a rejected lock the camera takes about 9 - 12 s to open instead of 2 s; pass `--exposure auto --white-balance auto` (or choose Automatic in Module 2) to skip the check on these cameras.
+
+**Light.** Camera 1 keeps 30 FPS in the lab light (mean grey level 100 - 150). Auto-exposure lengthens the exposure in dim light and the frame rate drops with it; if `Processed %` in `analyze_camera_run.py` falls or `capture_ms` rises above about 33 ms, add light rather than changing the exposure.
 
 ### Camera baseline (issue #74)
 

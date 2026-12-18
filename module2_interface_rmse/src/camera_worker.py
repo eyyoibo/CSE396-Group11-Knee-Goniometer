@@ -70,8 +70,18 @@ class CameraWorker(QThread):
 
     def __init__(self, camera_index: int = 1, side: str = "auto",
                  model_path: Optional[str] = None, cutoff_hz: float = 3.0,
-                 median_window: int = 5, parent=None) -> None:
+                 median_window: int = 5, backend: str = "auto",
+                 lock_controls: bool = True, parent=None) -> None:
+        """
+        Args:
+            backend: capture backend, "auto", "msmf" or "dshow".
+            lock_controls: lock exposure, white balance and focus once they
+                have settled (Module 3 camera_controls); False leaves the
+                camera's automatic controls on.
+        """
         super().__init__(parent)
+        self.backend = backend
+        self.lock_controls = lock_controls
         self.camera_index = camera_index
         self._side = side
         self.model_path = model_path
@@ -111,9 +121,14 @@ class CameraWorker(QThread):
                              "module3_mediapipe_simulation/requirements.txt.")
             return
 
+        from module3_mediapipe_simulation.src.camera_controls import ControlSettings
+
         cutoff, median = self._smoothing
+        mode = "lock" if self.lock_controls else "auto"
         stream = PoseStream(source=self.camera_index, side=self._side,
-                            model_path=self.model_path, cutoff_hz=cutoff, median_window=median)
+                            model_path=self.model_path, cutoff_hz=cutoff, median_window=median,
+                            backend=self.backend,
+                            controls=ControlSettings(mode, mode, mode))
         try:
             info = stream.open()
         except Exception as exc:  # model missing, camera busy, MediaPipe error

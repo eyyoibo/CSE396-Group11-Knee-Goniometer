@@ -549,6 +549,22 @@ class MainWindow(QMainWindow):
             "Camera display smoothing: a running median removes single-frame jumps,\n"
             "then a low-pass filter calms the jitter. Stronger = smoother but more delay.")
         self.smooth_combo.currentIndexChanged.connect(self._on_smoothing_changed)
+        self.exposure_combo = QComboBox()
+        self.exposure_combo.addItem("Lock after settling", True)
+        self.exposure_combo.addItem("Automatic", False)
+        self.exposure_combo.setToolTip(
+            "Lock: the camera's automatic exposure, white balance and focus settle\n"
+            "for ~1.5 s when it opens and are then held, so the brightness no longer\n"
+            "changes while you move. Controls the driver ignores stay automatic;\n"
+            "the status line below says which were locked. Takes effect on start.")
+        self.backend_combo = QComboBox()
+        for label, data in (("Default", "auto"), ("Media Foundation", "msmf"),
+                            ("DirectShow", "dshow")):
+            self.backend_combo.addItem(label, data)
+        self.backend_combo.setToolTip(
+            "Windows capture backend. Some cameras accept manual exposure only on\n"
+            "one of them; Media Foundation can hang on some USB webcams.\n"
+            "Takes effect on start.")
         self.metric_combo = QComboBox()
         self.metric_combo.addItem("Raw camera", "raw")
         self.metric_combo.addItem("Smoothed camera", "smooth")
@@ -564,6 +580,8 @@ class MainWindow(QMainWindow):
         form.addRow("Leg", self.side_combo)
         form.addRow("Latency", self.latency_spin)
         form.addRow("Smoothing", self.smooth_combo)
+        form.addRow("Exposure", self.exposure_combo)
+        form.addRow("Backend", self.backend_combo)
         form.addRow("Metrics on", self.metric_combo)
         form.addRow(self.camera_button)
         form.addRow(self.camera_status)
@@ -1092,6 +1110,8 @@ class MainWindow(QMainWindow):
         self._pairer.reset()
         self.camera_combo.setEnabled(False)
         self.camera_scan_button.setEnabled(False)
+        self.exposure_combo.setEnabled(False)
+        self.backend_combo.setEnabled(False)
         self.camera_button.setText("Stop camera [C]")
         if source == SIM_CAMERA:
             self._sim_camera_timer = QTimer(self)
@@ -1103,7 +1123,9 @@ class MainWindow(QMainWindow):
         cutoff, median = self.smooth_combo.currentData()
         self._camera = CameraWorker(camera_index=int(source),
                                     side=self.side_combo.currentData(),
-                                    cutoff_hz=cutoff, median_window=median)
+                                    cutoff_hz=cutoff, median_window=median,
+                                    backend=self.backend_combo.currentData(),
+                                    lock_controls=self.exposure_combo.currentData())
         self._camera.started_ok.connect(
             lambda info: self.camera_status.setText(f"Camera on: {info}"))
         self._camera.failed.connect(self._on_camera_failed)
@@ -1128,6 +1150,8 @@ class MainWindow(QMainWindow):
         self.figure.clear_camera_pose()
         self.camera_combo.setEnabled(True)
         self.camera_scan_button.setEnabled(True)
+        self.exposure_combo.setEnabled(True)
+        self.backend_combo.setEnabled(True)
         self.camera_button.setText("Start camera [C]")
         self.camera_status.setText("Camera off")
         self.preview_label.setPixmap(QPixmap())

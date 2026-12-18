@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .camera_controls import ControlSettings
 from .live_pipeline import FpsMeter, _draw, analyze_landmarks
 from .pose_detector import PoseDetector
 
@@ -54,7 +55,20 @@ class PoseStream:
         cutoff_hz: float = 3.0,
         median_window: int = 5,
         preview_width: int = 480,
+        backend: str = "auto",
+        controls: Optional[ControlSettings] = None,
     ) -> None:
+        """
+        Args:
+            backend: "auto", "msmf" or "dshow" (see CameraCapture).
+            controls: exposure / white balance / focus handling; None locks
+                all three after they settle (ControlSettings()). Pass
+                ``ControlSettings("auto", "auto", "auto")`` to leave the
+                camera's automatic controls on.
+        """
+        self.backend = backend
+        self.controls = controls if controls is not None else ControlSettings()
+        self.control_report: Any = None
         self.source = source
         self.side = side
         self.model_path = model_path
@@ -73,7 +87,8 @@ class PoseStream:
         Loads the model and opens the camera.
 
         Returns:
-            Description such as "1280x720 @ 30 FPS".
+            Description such as "1280x720 @ 30 FPS; exposure locked -11,
+            white balance unsupported, focus unsupported".
 
         Raises:
             FileNotFoundError: pose model missing (see download_pose_model.py).
@@ -84,7 +99,8 @@ class PoseStream:
 
         self._detector = PoseDetector(model_path=self.model_path)
         self._detector._ensure_landmarker()
-        self._camera = CameraCapture(self.source, self.width, self.height, self.fps)
+        self._camera = CameraCapture(self.source, self.width, self.height, self.fps,
+                                     backend=self.backend, controls=self.controls)
         if not self._camera.start():
             self.close()
             raise RuntimeError(f"Could not open camera {self.source}.")
@@ -95,7 +111,11 @@ class PoseStream:
         self._renderer = SimulationRenderer()
         self._fps = FpsMeter()
         self._t0 = None
-        return f"{self._camera.width}x{self._camera.height} @ {fs:.0f} FPS"
+        info = f"{self._camera.width}x{self._camera.height} @ {fs:.0f} FPS"
+        self.control_report = self._camera.control_report
+        if self.control_report is not None:
+            info += f"; {self.control_report.summary()}"
+        return info
 
     def _make_filters(self) -> None:
         def chain() -> list:

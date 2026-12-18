@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .camera_controls import parse_setting
 from .pose_detector import PoseDetector, to_pixels
 
 CSV_COLUMNS = (
@@ -299,7 +300,10 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "video_path": args.video,
             "timestamps": args.timestamps,
             "backend": getattr(camera, "backend_name", ""),
+            "backend_requested": args.backend,
         },
+        "camera_controls": camera.control_summary() if hasattr(camera, "control_summary")
+        else {},
         "requested": {"width": args.width, "height": args.height, "fps": args.fps},
         "actual": {
             "width": camera.width,
@@ -483,12 +487,16 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
 
 def run(args: argparse.Namespace) -> int:
     from .camera_capture import CameraCapture
+    from .camera_controls import ControlSettings
 
     if args.timestamps and not args.video:
         print("--timestamps needs --video (it replays a recorded run).", file=sys.stderr)
         return 2
     source = args.video if args.video else args.camera
-    camera: Any = CameraCapture(source, width=args.width, height=args.height, fps=args.fps)
+    controls = ControlSettings(exposure=args.exposure, white_balance=args.white_balance,
+                               focus=args.focus)
+    camera: Any = CameraCapture(source, width=args.width, height=args.height, fps=args.fps,
+                                backend=args.backend, controls=controls)
     if not camera.start():
         print(f"Could not open video source: {source}", file=sys.stderr)
         return 1
@@ -510,6 +518,11 @@ def run(args: argparse.Namespace) -> int:
 
     backend = f" via {camera.backend_name}" if camera.backend_name else ""
     print(f"Source opened: {camera.width}x{camera.height} @ {camera.fps:.1f} FPS{backend}")
+    if camera.control_report is not None:
+        print(f"Camera controls: {camera.control_report.summary()}")
+        for name, r in camera.control_report.results.items():
+            if r.detail and r.mode in ("rejected", "unsupported"):
+                print(f"  {name}: {r.detail}")
     display: Optional[_Display] = None
     recorder: Any = None
     frame_count, duration_s = 0, 0.0
@@ -570,6 +583,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="hide the side panel (leg gauge, plot, Min/Max/ROM)")
     p.add_argument("--record", type=str, default=None,
                    help="also save the raw camera frames to this video (.mp4/.avi/.mkv)")
+    p.add_argument("--backend", choices=("auto", "msmf", "dshow"), default="auto",
+                   help="capture backend (Windows: msmf = Media Foundation, dshow = DirectShow)")
+    p.add_argument("--exposure", type=parse_setting, default="lock",
+                   help="'lock' (default: settle, then hold), 'auto' or a driver value (e.g. -6)")
+    p.add_argument("--white-balance", type=parse_setting, default="lock",
+                   help="'lock' (default), 'auto' or a temperature in kelvin")
+    p.add_argument("--focus", type=parse_setting, default="lock",
+                   help="'lock' (default: autofocus off), 'auto' or a driver focus value")
     p.add_argument("--timestamps", type=str, default=None,
                    help="with --video: use the frame times of this run CSV (the CSV "
                         "written together with a --record video)")

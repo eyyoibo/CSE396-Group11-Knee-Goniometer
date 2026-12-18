@@ -9,10 +9,12 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import time
-from typing import List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
+
+from .camera_controls import ControlReport, ControlSettings, apply_controls, restore_auto
 
 # Camera indices probed by list_cameras(). OpenCV has no portable way to
 # enumerate devices, so the indices are simply tried in turn.
@@ -29,6 +31,10 @@ def _backends() -> List[int]:
     Putting ``cv2.CAP_DSHOW`` in front of the list opens those webcams (at about 7-14 FPS).
     """
     return [cv2.CAP_ANY]
+
+
+# --backend names -> OpenCV capture API. "auto" is the platform default above.
+BACKENDS = {"auto": None, "msmf": cv2.CAP_MSMF, "dshow": cv2.CAP_DSHOW}
 
 
 def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float]]:
@@ -141,7 +147,27 @@ class CameraCapture:
         height: int = 720,
         fps: int = 30,
         use_mjpg: bool = True,
+        backend: str = "auto",
+        controls: Optional[ControlSettings] = None,
     ) -> None:
+        """
+        Args:
+            camera_id: Camera index, or a video file path.
+            width, height, fps: Requested capture mode (the driver may refuse).
+            use_mjpg: Ask for MJPG compression (needed for 720p30 on many webcams).
+            backend: "auto" (platform default), "msmf" or "dshow" (Windows).
+                Drivers accept manual exposure on one backend and not the
+                other, and Media Foundation can hang on some USB webcams.
+            controls: Exposure / white balance / focus handling after the
+                camera opens (see camera_controls); None leaves the driver's
+                automatic controls alone. Ignored for video files.
+        """
+        if backend not in BACKENDS:
+            raise ValueError(f"backend must be one of {', '.join(BACKENDS)}")
+        self.backend = backend
+        self.controls = controls
+        # Outcome of the controls, set by start(); see ControlReport.
+        self.control_report: Optional[ControlReport] = None
         self.camera_id = camera_id
         self.width = width
         self.height = height
@@ -174,7 +200,8 @@ class CameraCapture:
         else:
             # See _backends() for the order. Each candidate must return a real
             # frame, not just report "opened".
-            for backend in _backends():
+            chosen = BACKENDS[self.backend]
+            for backend in ([chosen] if chosen is not None else _backends()):
                 cap = cv2.VideoCapture(self.camera_id, backend)
                 if cap.isOpened():
                     self._configure(cap)
@@ -196,6 +223,8 @@ class CameraCapture:
             self.backend_name = self._capture.getBackendName()
         except cv2.error:
             self.backend_name = ""
+        if self.controls is not None and not self.is_file:
+            self.control_report = apply_controls(self._capture, self.controls)
 
         self._start_time = time.perf_counter()
         self._frame_count = 0
@@ -246,8 +275,14 @@ class CameraCapture:
     def stop(self) -> None:
         """Releases capture resources."""
         if self._capture is not None:
+            # Drivers keep manual exposure etc. for the next application.
+            restore_auto(self._capture, self.control_report)
             self._capture.release()
             self._capture = None
+
+    def control_summary(self) -> Dict[str, Any]:
+        """Control results for the run info: {} if controls were not applied."""
+        return self.control_report.as_dict() if self.control_report else {}
 
     def get_timestamp(self) -> float:
         """Returns current monotonic timestamp in seconds."""
