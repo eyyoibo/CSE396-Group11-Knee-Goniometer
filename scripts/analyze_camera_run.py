@@ -177,8 +177,9 @@ def video_quality(video_path: Path) -> Tuple[np.ndarray, np.ndarray]:
             grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             while grey.shape[1] > 640:
                 grey = cv2.pyrDown(grey)
-            sharp.append(cv2.Laplacian(grey, cv2.CV_64F).var())
-            bright.append(grey.mean())
+            _, std = cv2.meanStdDev(cv2.Laplacian(grey, cv2.CV_16S))
+            sharp.append(float(std[0, 0]) ** 2)
+            bright.append(cv2.mean(grey)[0])
     finally:
         cap.release()
     return np.asarray(sharp, dtype=float), np.asarray(bright, dtype=float)

@@ -34,6 +34,10 @@ GHOST = (90, 90, 90)
 PLOT = (0, 255, 128)
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
+# Empty panel, copied for each render: np.full with a colour tuple took
+# 1.6 ms per frame, a copy 0.05 ms (issue #76).
+_BACKGROUND = np.full((BASE_H, BASE_W, 3), BG, dtype=np.uint8)
+
 
 class PanelState:
     """
@@ -216,7 +220,7 @@ def render_panel(state: PanelState, height: int) -> np.ndarray:
     Returns:
         BGR ``uint8`` image of shape (height, round(360 * height / 720), 3).
     """
-    img = np.full((BASE_H, BASE_W, 3), BG, dtype=np.uint8)
+    img = _BACKGROUND.copy()
     side = f"{state.side.capitalize()} leg" if state.side else "No leg"
     _text(img, "KNEE ANGLE", (20, 35), 0.7, TEXT, 2)
     _text(img, side, (240, 35), 0.55, DIM)

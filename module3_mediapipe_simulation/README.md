@@ -115,7 +115,7 @@ python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv trial0
 python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv
 ```
 
-Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 1280x720 @ 30, the team camera's native mode), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`), `--backend auto|msmf|dshow` and `--exposure / --white-balance / --focus lock|auto|<value>` (see Camera controls below).
+Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 640x480 @ 30, see Loop speed below), `--duration 30` (stop after 30 s), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`), `--backend auto|msmf|dshow` and `--exposure / --white-balance / --focus lock|auto|<value>` (see Camera controls below).
 
 CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtered_deg, valid, ankle_raw_deg, ankle_filtered_deg, ankle_valid, capture_ms, inference_ms, display_ms, fps, hip_visibility, knee_visibility, ankle_visibility, sharpness, brightness`. Invalid frames leave the angle columns empty. The timing columns say where each frame's time went: waiting for the camera (`capture_ms`), MediaPipe (`inference_ms`, including the BGR to RGB conversion) and drawing plus showing the window (`display_ms`); `fps` is the processing rate over the last 30 frames. `sharpness` (variance of the Laplacian) and `brightness` (mean grey level) describe the raw frame, so focus hunting and auto-exposure show up as changes over a still scene.
 
@@ -173,14 +173,45 @@ Measured on the team's cameras (18 Dec 2026, OpenCV 5.1):
 
 | Camera | Backend | Mode | Focus | Manual exposure | White balance | Result of `lock` |
 |---|---|---|---|---|---|---|
-| Camera 1 (side camera of the baseline) | Media Foundation (default) | 640x480 @ 30 | not exposed (fixed focus) | white at every value, down to the driver minimum (213 vs 106 grey levels in auto) | not exposed | exposure rejected, stays auto, 30 FPS |
+| Camera 1 (side camera of the baseline) | Media Foundation (default) | 640x480 @ 30 | not exposed (fixed focus) | depends on the light: at 106 grey levels every value down to the driver minimum turned the image white (213); at 159 grey levels -11 matched auto and held for 30 s | not exposed | rejected in the dimmer light, locked at -11 in the brighter one (30 s run: brightness 158 - 160) |
 | Camera 1 | DirectShow | 640x480 @ 30 | not exposed | white after about 0.5 s, 16 FPS | reported value shifts the colour | both rejected, stay auto |
 | Camera 0 | DirectShow | 1280x720 @ 10 | not exposed | works, but matching the auto brightness needs 1/8 s (8 FPS) | reported value shifts the colour | both rejected, stay auto |
 | Camera 0 | Media Foundation | - | - | - | - | opening hangs (known driver problem) |
 
-So neither camera has a focus that can drift: both are fixed-focus, and the sharpness changes of the baseline came from exposure and gain. Neither lets OpenCV hold the exposure at the auto brightness, so on these cameras auto-exposure stays on and the remaining jitter is handled by the landmark smoothing (#77). The `lock` path is what a camera with working manual controls will use; it is covered by tests with a simulated driver. With a rejected lock the camera takes about 9 - 12 s to open instead of 2 s; pass `--exposure auto --white-balance auto` (or choose Automatic in Module 2) to skip the check on these cameras.
+So neither camera has a focus that can drift: both are fixed-focus, and the sharpness changes of the baseline came from exposure and gain. Whether the exposure can be held depends on the camera and on the light, which is why every lock is verified on the image and printed: camera 1 held it in the brighter lab light, camera 0 never without losing FPS. Where the lock is rejected auto-exposure stays on, and the remaining jitter is handled by the landmark smoothing (#77). The `lock` path is what a camera with working manual controls will use; it is covered by tests with a simulated driver. With a rejected lock the camera takes about 9 - 12 s to open instead of 2 s; pass `--exposure auto --white-balance auto` (or choose Automatic in Module 2) to skip the check on these cameras.
 
 **Light.** Camera 1 keeps 30 FPS in the lab light (mean grey level 100 - 150). Auto-exposure lengthens the exposure in dim light and the frame rate drops with it; if `Processed %` in `analyze_camera_run.py` falls or `capture_ms` rises above about 33 ms, add light rather than changing the exposure.
+
+### Loop speed (issue #76)
+
+Where the time of one frame went, before and after (same 300-frame clip of the still baseline, window and side panel on, team laptop CPU, full model):
+
+| | Capture ms | Inference ms | Display ms | Loop ms | FPS |
+|---|---|---|---|---|---|
+| Before (code of the baseline) | 2.1 | 31.0 | 13.2 | 46.3 | 21.6 |
+| After | 2.1 | 29.7 | 3.8 | 35.6 | 28.1 |
+
+What changed:
+
+- **Side panel drawn every third frame.** Its state still takes every sample; only the image is reused in between (about 6 ms saved). It updates 10 times per second, which is more than the numbers can be read at.
+- **`cv2.pollKey` instead of `cv2.waitKey(1)`.** `waitKey(1)` waits for the Windows timer: about 5 ms per frame.
+- **Panel background copied instead of built.** `np.full` with a colour took 1.6 ms, a copy takes 0.05 ms.
+- **Sharpness measured with a 16-bit Laplacian and `meanStdDev`.** Same value, 1.0 instead of 4.4 ms (the #74 column).
+- **Camera read in a background thread** that keeps only the newest frame (`CameraCapture(threaded=True)`, default for live cameras; `--no-capture-thread` turns it off). The loop never waits for the driver while a frame is ready, the timestamp is taken when the frame arrives, and `frames_skipped` in `.meta.json` counts the camera frames the loop was too slow for.
+- **Module 2 preview drawn after shrinking** the frame instead of drawing on the full frame and shrinking the drawing.
+
+Live, with the defaults (30 s each, nobody in view, so MediaPipe runs its person detector every frame, the slowest case):
+
+| Camera | Backend | Resolution | FPS mean (min-max) | Processed % | Capture ms | Inference ms | Display ms |
+|---|---|---|---|---|---|---|---|
+| Camera 1 | MSMF | 640x480 | 26.2 (23-30) | 87 | 3.3 | 28.8 | 4.9 |
+| Camera 0 | DSHOW | 1280x720 | 10.0 (10-11) | 34 | 60.2 | 31.8 | 7.0 |
+| Camera 0 | DSHOW | 640x480 | 15.0 (14-16) | 50 | 32.0 | 30.5 | 3.3 |
+
+- **Resolution.** MediaPipe takes the same time at 1280x720 as at 640x480 (it scales the image down to its own input size), but drawing costs twice as much and camera 0 only delivers 10 FPS at 720p. 640x480 is therefore the default of `live_pipeline` and `PoseStream`.
+- **Camera 0 limits itself.** On this laptop it delivers only 10 - 15 FPS through DirectShow; the loop waits 32 - 60 ms for each frame. Media Foundation, which would be faster, hangs while opening it.
+- **The lite model** is not on the team laptops yet. It can be compared with `python scripts/download_pose_model.py --variant lite` and `--model module3_mediapipe_simulation/models/pose_landmarker_lite.task` on the same clip.
+- The knee angle RMSE against the encoder per setting needs a run with the brace; until then the jitter figures of `analyze_camera_run.py` are the accuracy check.
 
 ### Camera baseline (issue #74)
 

@@ -112,11 +112,11 @@ def test_run_metadata(tmp_path):
                               "timestamps": None, "backend": "FAKE",
                               "backend_requested": "auto"}
     assert meta["camera_controls"] == {}  # the fake camera has no controls
-    assert meta["requested"] == {"width": 1280, "height": 720, "fps": 30}
+    assert meta["requested"] == {"width": 640, "height": 480, "fps": 30}
     assert meta["actual"] == {"width": 64, "height": 48, "driver_fps": 30.0}
     assert meta["model"] == "pose_landmarker_full.task"
     assert meta["settings"]["record"] == "run.mp4" and meta["settings"]["display"] is False
-    assert meta["result"] == {"frames": 900, "duration_s": 29.97}
+    assert meta["result"] == {"frames": 900, "duration_s": 29.97, "frames_skipped": 0}
     assert lp.metadata_path(str(tmp_path / "still_01.csv")) == tmp_path / "still_01.meta.json"
 
 

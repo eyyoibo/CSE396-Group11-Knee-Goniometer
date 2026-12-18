@@ -38,6 +38,7 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 
 import argparse
 import csv
+import dataclasses
 import datetime
 import json
 import math
@@ -160,6 +161,14 @@ def analyze_landmarks(
             "ankle": float(ankle.visibility),
         },
     )
+
+
+def scale_analysis(result: Optional[FrameAnalysis], scale: float) -> Optional[FrameAnalysis]:
+    """The same analysis with its pixel positions scaled, to draw on a resized frame."""
+    if result is None or scale == 1.0:
+        return result
+    return dataclasses.replace(
+        result, pixels={k: (x * scale, y * scale) for k, (x, y) in result.pixels.items()})
 
 
 class FpsMeter:
@@ -322,7 +331,12 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "panel": not args.no_display and not args.no_panel,
             "record": args.record,
         },
-        "result": {"frames": frame_count, "duration_s": round(duration_s, 3)},
+        "result": {
+            "frames": frame_count,
+            "duration_s": round(duration_s, 3),
+            # camera frames the loop was too slow for (threaded capture only)
+            "frames_skipped": getattr(camera, "frames_skipped", 0),
+        },
         "versions": {
             "python": platform.python_version(),
             "opencv": _package_version("opencv-python") or _package_version(
@@ -363,9 +377,18 @@ WINDOW_NAME = "Knee Goniometer - MediaPipe"
 
 
 class _Display:
-    """Window with the annotated video and, unless disabled, the side panel."""
+    """
+    Window with the annotated video and, unless disabled, the side panel.
 
-    def __init__(self, show_panel: bool) -> None:
+    The panel's state is updated every frame (its plot needs every sample),
+    but the panel image is drawn only every ``panel_every`` frames and reused
+    in between: drawing it cost about 6 ms per frame, and its numbers cannot
+    be read at 30 updates per second anyway. Keys are polled with
+    ``cv2.pollKey`` where available: ``waitKey(1)`` waits for the Windows
+    timer and cost about 5 ms per frame (issue #76).
+    """
+
+    def __init__(self, show_panel: bool, panel_every: int = 3) -> None:
         import cv2
 
         from .side_panel import PanelState
@@ -373,6 +396,9 @@ class _Display:
 
         self.renderer = SimulationRenderer()
         self.panel = PanelState() if show_panel else None
+        self.panel_every = max(1, panel_every)
+        self._panel_image: Any = None
+        self._poll = getattr(cv2, "pollKey", None) or (lambda: cv2.waitKey(1))
         # Resizable window: video + panel can be wider than a small screen.
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
 
@@ -393,9 +419,12 @@ class _Display:
                 fps=fps, frame_idx=frame_idx,
                 direction=leg_direction(result.pixels) if result and result.valid else None,
             )
-            frame = np.hstack((frame, render_panel(self.panel, frame.shape[0])))
+            if (self._panel_image is None or frame_idx % self.panel_every == 0
+                    or self._panel_image.shape[0] != frame.shape[0]):
+                self._panel_image = render_panel(self.panel, frame.shape[0])
+            frame = np.hstack((frame, self._panel_image))
         cv2.imshow(WINDOW_NAME, frame)
-        key = cv2.waitKey(1) & 0xFF
+        key = self._poll() & 0xFF
         if key == ord("c") and self.panel is not None:
             self.panel.reset_range()
         return key not in (ord("q"), 27)
@@ -480,7 +509,7 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
             writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered,
                                      ankle_filtered, timing))
         frame_idx += 1
-        if not keep_going:
+        if not keep_going or (args.duration and rel_ts >= args.duration):
             break
     return frame_idx, rel_ts
 
@@ -496,7 +525,8 @@ def run(args: argparse.Namespace) -> int:
     controls = ControlSettings(exposure=args.exposure, white_balance=args.white_balance,
                                focus=args.focus)
     camera: Any = CameraCapture(source, width=args.width, height=args.height, fps=args.fps,
-                                backend=args.backend, controls=controls)
+                                backend=args.backend, controls=controls,
+                                threaded=not args.no_capture_thread)
     if not camera.start():
         print(f"Could not open video source: {source}", file=sys.stderr)
         return 1
@@ -569,8 +599,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="leg to measure; 'auto' picks the camera-facing leg")
     p.add_argument("--csv", type=str, help="write per-frame results to this CSV file")
     p.add_argument("--model", type=str, default=None, help="path to pose_landmarker_*.task")
-    p.add_argument("--width", type=int, default=1280)
-    p.add_argument("--height", type=int, default=720)
+    # 640x480: MediaPipe takes the same ~30 ms at 1280x720 (it scales the image
+    # down itself), but drawing costs more and camera 0 only delivers 10 instead
+    # of 15 FPS at 720p (issue #76).
+    p.add_argument("--width", type=int, default=640)
+    p.add_argument("--height", type=int, default=480)
     p.add_argument("--fps", type=int, default=30)
     p.add_argument("--visibility", type=float, default=0.6, help="min landmark visibility")
     p.add_argument("--min-detection", type=float, default=0.5)
@@ -591,6 +624,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="'lock' (default), 'auto' or a temperature in kelvin")
     p.add_argument("--focus", type=parse_setting, default="lock",
                    help="'lock' (default: autofocus off), 'auto' or a driver focus value")
+    p.add_argument("--duration", type=float, default=None,
+                   help="stop after this many seconds of video (measurement runs)")
+    p.add_argument("--no-capture-thread", action="store_true",
+                   help="read the camera in the processing loop instead of a background "
+                        "thread that keeps the newest frame")
     p.add_argument("--timestamps", type=str, default=None,
                    help="with --video: use the frame times of this run CSV (the CSV "
                         "written together with a --record video)")

@@ -8,6 +8,7 @@ timestamps.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -125,8 +126,10 @@ def frame_quality(frame_bgr: np.ndarray) -> Tuple[float, float]:
     grey = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
     while grey.shape[1] > QUALITY_MAX_WIDTH:
         grey = cv2.pyrDown(grey)
-    sharpness = float(cv2.Laplacian(grey, cv2.CV_64F).var())
-    return sharpness, float(grey.mean())
+    # 16-bit Laplacian + meanStdDev: same value as a float64 Laplacian's
+    # var(), about 1 ms instead of 4.4 ms at 640x480 (issue #76).
+    _, std = cv2.meanStdDev(cv2.Laplacian(grey, cv2.CV_16S))
+    return float(std[0, 0]) ** 2, float(cv2.mean(grey)[0])
 
 
 class CameraCapture:
@@ -149,6 +152,7 @@ class CameraCapture:
         use_mjpg: bool = True,
         backend: str = "auto",
         controls: Optional[ControlSettings] = None,
+        threaded: bool = False,
     ) -> None:
         """
         Args:
@@ -161,11 +165,26 @@ class CameraCapture:
             controls: Exposure / white balance / focus handling after the
                 camera opens (see camera_controls); None leaves the driver's
                 automatic controls alone. Ignored for video files.
+            threaded: For a live camera, read frames in a background thread
+                that keeps only the newest one, so processing always gets
+                the latest frame and never waits for the driver while one
+                is ready. Frames the loop was too slow for are counted in
+                ``frames_skipped``. Ignored for video files, where no frame
+                may be skipped.
         """
         if backend not in BACKENDS:
             raise ValueError(f"backend must be one of {', '.join(BACKENDS)}")
         self.backend = backend
         self.controls = controls
+        self.threaded = threaded
+        self.frames_skipped = 0  # camera frames replaced before read_frame() took them
+        self._thread: Optional[threading.Thread] = None
+        self._cond = threading.Condition()
+        self._latest: Optional[Tuple[np.ndarray, float]] = None
+        self._latest_seq = 0  # frames delivered by the reader thread
+        self._taken_seq = 0  # last frame handed out by read_frame()
+        self._reader_stop = False
+        self._reader_failed = False
         # Outcome of the controls, set by start(); see ControlReport.
         self.control_report: Optional[ControlReport] = None
         self.camera_id = camera_id
@@ -225,6 +244,8 @@ class CameraCapture:
             self.backend_name = ""
         if self.controls is not None and not self.is_file:
             self.control_report = apply_controls(self._capture, self.controls)
+        if self.threaded and not self.is_file:
+            self._start_reader()
 
         self._start_time = time.perf_counter()
         self._frame_count = 0
@@ -257,6 +278,8 @@ class CameraCapture:
         """
         if self._capture is None or not self._capture.isOpened():
             return False, None, 0.0
+        if self._thread is not None:
+            return self._read_latest()
 
         success, frame = self._capture.read()
         if self.is_file:
@@ -267,6 +290,46 @@ class CameraCapture:
             self._frame_count += 1
         return success, frame, timestamp
 
+    def _start_reader(self) -> None:
+        """Starts the background reader on the open capture (threaded mode)."""
+        self._reader_stop = self._reader_failed = False
+        self._latest, self._latest_seq, self._taken_seq = None, 0, 0
+        self.frames_skipped = 0
+        self._thread = threading.Thread(target=self._reader, name="CameraReader", daemon=True)
+        self._thread.start()
+
+    def _reader(self, max_failures: int = 50) -> None:
+        """Background thread: keeps the newest frame and its capture time."""
+        failures = 0
+        while not self._reader_stop:
+            ok, frame = self._capture.read()
+            ts = time.perf_counter()
+            with self._cond:
+                if ok and frame is not None:
+                    failures = 0
+                    self._latest = (frame, ts)
+                    self._latest_seq += 1
+                else:
+                    failures += 1
+                    if failures >= max_failures:  # camera unplugged or claimed
+                        self._reader_failed = True
+                self._cond.notify_all()
+                if self._reader_failed:
+                    return
+
+    def _read_latest(self, timeout_s: float = 2.0) -> Tuple[bool, Optional[np.ndarray], float]:
+        """Waits for a frame newer than the last one returned."""
+        with self._cond:
+            if not self._cond.wait_for(
+                    lambda: self._latest_seq > self._taken_seq or self._reader_failed,
+                    timeout=timeout_s) or self._latest_seq <= self._taken_seq:
+                return False, None, 0.0
+            self.frames_skipped += self._latest_seq - self._taken_seq - 1
+            self._taken_seq = self._latest_seq
+            frame, ts = self._latest  # type: ignore[misc]
+        self._frame_count += 1
+        return True, frame, ts
+
     @property
     def frame_count(self) -> int:
         """Number of frames successfully read since start()."""
@@ -274,6 +337,10 @@ class CameraCapture:
 
     def stop(self) -> None:
         """Releases capture resources."""
+        if self._thread is not None:
+            self._reader_stop = True
+            self._thread.join(timeout=2.0)
+            self._thread = None
         if self._capture is not None:
             # Drivers keep manual exposure etc. for the next application.
             restore_auto(self._capture, self.control_report)

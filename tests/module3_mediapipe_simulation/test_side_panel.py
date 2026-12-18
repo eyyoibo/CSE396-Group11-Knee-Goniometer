@@ -172,6 +172,7 @@ class TestLiveWindow:
         monkeypatch.setattr(cv2, "namedWindow", lambda *args: None)
         monkeypatch.setattr(cv2, "imshow", lambda name, img: shown.update(img=img))
         monkeypatch.setattr(cv2, "waitKey", lambda ms: shown["keys"].pop(0))
+        monkeypatch.setattr(cv2, "pollKey", lambda: shown["keys"].pop(0), raising=False)
         return shown
 
     @staticmethod
@@ -194,6 +195,21 @@ class TestLiveWindow:
         assert display.panel.direction == 1
         assert math.isnan(display.panel.max_angle)  # cleared by 'c'
         assert not display.show(frame, None, NAN, NAN, 30.0, 0.1, 1)  # 'q': quit
+
+    def test_panel_image_is_redrawn_every_third_frame(self, fake_window, monkeypatch):
+        from module3_mediapipe_simulation.src import live_pipeline, side_panel
+
+        renders = []
+        real = side_panel.render_panel
+        monkeypatch.setattr(side_panel, "render_panel",
+                            lambda state, h: renders.append(state.frame_idx) or real(state, h))
+        display = live_pipeline._Display(show_panel=True, panel_every=3)
+        fake_window["keys"] = [-1] * 7
+        for i in range(7):
+            display.show(np.zeros((480, 640, 3), np.uint8), self._result(), 45.0 + i, NAN,
+                         30.0, i / 30, i)
+        assert renders == [0, 3, 6]
+        assert display.panel.frame_idx == 6  # the state still saw every frame
 
     def test_no_panel_shows_the_video_only(self, fake_window):
         from module3_mediapipe_simulation.src.live_pipeline import _Display

@@ -239,3 +239,4 @@ def test_slow_exposures_are_not_tried():
     _apply(d, white_balance="auto", focus="auto")
     tried = [v for p, v in d.sets if p == cc.PROP_EXPOSURE]
     assert max(tried) <= -5  # 1/32 s: still 24 FPS or more at 30 FPS auto
+

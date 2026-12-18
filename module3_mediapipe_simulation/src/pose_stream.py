@@ -22,7 +22,7 @@ import numpy as np
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .camera_controls import ControlSettings
-from .live_pipeline import FpsMeter, _draw, analyze_landmarks
+from .live_pipeline import FpsMeter, _draw, analyze_landmarks, scale_analysis
 from .pose_detector import PoseDetector
 
 
@@ -48,8 +48,8 @@ class PoseStream:
         source: Union[int, str] = 1,
         side: str = "auto",
         model_path: Optional[str] = None,
-        width: int = 1280,
-        height: int = 720,
+        width: int = 640,
+        height: int = 480,
         fps: int = 30,
         visibility: float = 0.6,
         cutoff_hz: float = 3.0,
@@ -87,7 +87,7 @@ class PoseStream:
         Loads the model and opens the camera.
 
         Returns:
-            Description such as "1280x720 @ 30 FPS; exposure locked -11,
+            Description such as "640x480 @ 30 FPS; exposure locked -11,
             white balance unsupported, focus unsupported".
 
         Raises:
@@ -100,7 +100,8 @@ class PoseStream:
         self._detector = PoseDetector(model_path=self.model_path)
         self._detector._ensure_landmarker()
         self._camera = CameraCapture(self.source, self.width, self.height, self.fps,
-                                     backend=self.backend, controls=self.controls)
+                                     backend=self.backend, controls=self.controls,
+                                     threaded=True)
         if not self._camera.start():
             self.close()
             raise RuntimeError(f"Could not open camera {self.source}.")
@@ -195,9 +196,12 @@ class PoseStream:
             "world_landmarks": landmarks_as_tuples(
                 getattr(self._detector, "last_world_landmarks", None) if landmarks else None),
         }
-        _draw(frame, self._renderer, result, knee_f, fps, ankle_f)
+        # Shrink first, then draw on the small preview: cheaper than drawing on
+        # the full frame and resizing the drawing (issue #76).
         scale = self.preview_width / w
-        small = cv2.resize(frame, (self.preview_width, max(1, int(h * scale))))
+        small = cv2.resize(frame, (self.preview_width, max(1, int(h * scale))),
+                           interpolation=cv2.INTER_AREA)
+        _draw(small, self._renderer, scale_analysis(result, scale), knee_f, fps, ankle_f)
         return sample, cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
 
     def close(self) -> None:
