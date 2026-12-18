@@ -367,3 +367,47 @@ class TestCaptureBackends:
                             lambda i: (1280, 720, 30.0, "DSHOW", 5.0) if i == 1 else None)
         assert camera_capture.list_cameras(2) == [
             (1, "Camera 1 - 1280x720 @ 30 FPS (DSHOW) - dark image: lens covered?")]
+
+
+class TestProbeBrightness:
+    @staticmethod
+    def _driver(levels):
+        np = pytest.importorskip("numpy")
+
+        class Cap:
+            def __init__(self, index, api):
+                self.levels = iter(levels)
+
+            def isOpened(self):
+                return True
+
+            def read(self):
+                return True, np.full((8, 8, 3), next(self.levels, levels[-1]), np.uint8)
+
+            def get(self, prop):
+                return 30.0
+
+            def getBackendName(self):
+                return "X"
+
+            def release(self):
+                pass
+        return Cap
+
+    def test_black_first_frames_are_not_called_dark(self, monkeypatch):
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        # Auto-exposure starting: black, then the real picture.
+        monkeypatch.setattr(cv2, "VideoCapture", self._driver([0, 0, 2, 5, 40, 90]))
+        monkeypatch.setattr(camera_capture, "_backends", lambda: [0])
+        assert camera_capture.probe_camera(0)[4] >= camera_capture.DARK_IMAGE_LEVEL
+
+    def test_covered_lens_is_still_dark(self, monkeypatch):
+        cv2 = pytest.importorskip("cv2")
+        from module3_mediapipe_simulation.src import camera_capture
+
+        monkeypatch.setattr(cv2, "VideoCapture", self._driver([3]))
+        monkeypatch.setattr(camera_capture, "_backends", lambda: [0])
+        monkeypatch.setattr(camera_capture, "DARK_PROBE_S", 0.05)
+        assert camera_capture.probe_camera(0)[4] < camera_capture.DARK_IMAGE_LEVEL

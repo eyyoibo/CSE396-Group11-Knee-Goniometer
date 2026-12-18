@@ -19,7 +19,8 @@ Usage (from the repository root, after
     python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv run.csv \
         --record run.mp4 --note "lab, ceiling light, 3 m"   # measurement run
 
-Press 'q' or ESC in the window to stop, 'c' to reset the panel's Min / Max.
+Press 'q' or ESC in the window (or Ctrl+C in the terminal) to stop, 'c' to
+reset the panel's Min / Max.
 The side panel (leg-shaped angle gauge, 10 s plot, session range) is drawn
 to the right of the video; ``--no-panel`` shows the video only.
 
@@ -423,6 +424,11 @@ def _draw(frame: Any, renderer: Any, result: Optional[FrameAnalysis],
 
 
 WINDOW_NAME = "Knee Goniometer - MediaPipe"
+# After this long without a person, the window and the terminal say why
+# (MediaPipe needs the head and torso to find a person, README).
+NO_PERSON_HINT_S = 3.0
+NO_PERSON_ADVICE = "show the body at least from shoulders to feet"
+NO_PERSON_HINT = f"No person found: {NO_PERSON_ADVICE}"
 
 
 class _Display:
@@ -452,14 +458,23 @@ class _Display:
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
 
     def show(self, frame: Any, result: Optional[FrameAnalysis], filtered: float,
-             ankle_filtered: float, fps: float, rel_ts: float, frame_idx: int) -> bool:
-        """Draws and shows one frame. Returns False when the user wants to quit."""
+             ankle_filtered: float, fps: float, rel_ts: float, frame_idx: int,
+             hint: str = "") -> bool:
+        """
+        Draws and shows one frame; ``hint`` is written across the bottom of
+        the video. Returns False when the user wants to quit.
+        """
         import cv2
         import numpy as np
 
         from .side_panel import leg_direction, render_panel
 
         _draw(frame, self.renderer, result, filtered, fps, ankle_filtered)
+        if hint:
+            h = frame.shape[0]
+            cv2.rectangle(frame, (0, h - 34), (frame.shape[1], h), (0, 0, 0), -1)
+            cv2.putText(frame, hint, (10, h - 11), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5, (0, 220, 255), 1, cv2.LINE_AA)
         if self.panel is not None:
             self.panel.update(
                 rel_ts, filtered, ankle_filtered,
@@ -565,55 +580,69 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
     rel_ts = 0.0
     t0: Optional[float] = None
     clock = time.perf_counter
-    while True:
-        timing = FrameTiming()
-        t_start = clock()
-        ok, frame, ts = camera.read_frame()
-        timing.capture_ms = (clock() - t_start) * 1000.0
-        if not ok or frame is None:
-            break
-        if t0 is None:
-            t0 = ts
-        rel_ts = ts - t0
-        h, w = frame.shape[:2]
-        if recorder is not None:
-            recorder.write(frame)  # raw frame, before the overlay is drawn
-        if writer:
-            timing.sharpness, timing.brightness = frame_quality(frame)
+    last_person_ts = 0.0  # time a person was last found
+    last_hint_ts = -math.inf
+    try:
+        while True:
+            timing = FrameTiming()
+            t_start = clock()
+            ok, frame, ts = camera.read_frame()
+            timing.capture_ms = (clock() - t_start) * 1000.0
+            if not ok or frame is None:
+                break
+            if t0 is None:
+                t0 = ts
+            rel_ts = ts - t0
+            h, w = frame.shape[:2]
+            if recorder is not None:
+                recorder.write(frame)  # raw frame, before the overlay is drawn
+            if writer:
+                timing.sharpness, timing.brightness = frame_quality(frame)
 
-        t_start = clock()
-        landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
-        timing.inference_ms = (clock() - t_start) * 1000.0
-        smoothed = landmark_smoother.update(landmarks, rel_ts) if landmark_smoother else None
-        result = analyze_landmarks(
-            landmarks, detector, calculator, w, h, args.side, args.visibility, smoothed
-        )
-        raw = result.angle_deg if result else float("nan")
-        rate = rate_meter.tick(rel_ts)
-        if rate_meter.ready:
-            knee_smoother.set_rate(rate)
-            ankle_smoother.set_rate(rate)
-        filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"))
-        ankle_filtered = ankle_smoother(result.ankle_smoothed_deg if result else float("nan"))
-        fps = fps_meter.tick()
-        timing.fps = fps
+            t_start = clock()
+            landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
+            timing.inference_ms = (clock() - t_start) * 1000.0
+            smoothed = landmark_smoother.update(landmarks, rel_ts) if landmark_smoother else None
+            result = analyze_landmarks(
+                landmarks, detector, calculator, w, h, args.side, args.visibility, smoothed
+            )
+            hint = ""
+            if landmarks is not None:
+                last_person_ts = rel_ts
+            elif rel_ts - last_person_ts >= NO_PERSON_HINT_S:
+                hint = NO_PERSON_HINT
+                if rel_ts - last_hint_ts >= 10.0:
+                    print(f"{rel_ts:5.1f} s: no person found for "
+                          f"{rel_ts - last_person_ts:.0f} s; {NO_PERSON_ADVICE}.")
+                    last_hint_ts = rel_ts
+            raw = result.angle_deg if result else float("nan")
+            rate = rate_meter.tick(rel_ts)
+            if rate_meter.ready:
+                knee_smoother.set_rate(rate)
+                ankle_smoother.set_rate(rate)
+            filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"))
+            ankle_filtered = ankle_smoother(result.ankle_smoothed_deg if result else float("nan"))
+            fps = fps_meter.tick()
+            timing.fps = fps
 
-        keep_going = True
-        t_start = clock()
-        if display is None:
-            if frame_idx % 30 == 0:
-                print(f"frame {frame_idx}  fps {fps:5.1f}  angle {_fmt(filtered) or '-'}")
-        else:
-            keep_going = display.show(frame, result, filtered, ankle_filtered, fps,
-                                      rel_ts, frame_idx)
-        timing.display_ms = (clock() - t_start) * 1000.0
+            keep_going = True
+            t_start = clock()
+            if display is None:
+                if frame_idx % 30 == 0:
+                    print(f"frame {frame_idx}  fps {fps:5.1f}  angle {_fmt(filtered) or '-'}")
+            else:
+                keep_going = display.show(frame, result, filtered, ankle_filtered, fps,
+                                          rel_ts, frame_idx, hint=hint)
+            timing.display_ms = (clock() - t_start) * 1000.0
 
-        if writer:
-            writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered,
-                                     ankle_filtered, timing))
-        frame_idx += 1
-        if not keep_going or (args.duration and rel_ts >= args.duration):
-            break
+            if writer:
+                writer.writerow(_csv_row(rel_ts, frame_idx, result, raw, filtered,
+                                         ankle_filtered, timing))
+            frame_idx += 1
+            if not keep_going or (args.duration and rel_ts >= args.duration):
+                break
+    except KeyboardInterrupt:  # Ctrl+C in the terminal: stop like 'q'
+        print("Stopped with Ctrl+C.")
     return frame_idx, rel_ts
 
 
@@ -656,6 +685,7 @@ def run(args: argparse.Namespace) -> int:
         for name, r in camera.control_report.results.items():
             if r.detail and r.mode in ("rejected", "unsupported"):
                 print(f"  {name}: {r.detail}")
+    print("Running. Stop with 'q' in the window or Ctrl+C here.")
     display: Optional[_Display] = None
     recorder: Any = None
     frame_count, duration_s = 0, 0.0

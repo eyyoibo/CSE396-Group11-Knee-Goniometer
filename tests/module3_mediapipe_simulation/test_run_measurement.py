@@ -219,3 +219,36 @@ class TestVideoRecorder:
 
         with pytest.raises(ValueError):
             VideoRecorder(str(tmp_path / "clip.gif"), 64, 48, 30.0).start()
+
+
+class _InterruptedCamera(_FakeCamera):
+    """Ctrl+C arrives while waiting for frame ``n + 1``."""
+
+    def read_frame(self):
+        if self._i >= self._n:
+            raise KeyboardInterrupt
+        return super().read_frame()
+
+
+def test_ctrl_c_stops_like_q(capsys):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    count, duration = lp._process_frames(_args(side="left"), _InterruptedCamera(3),
+                                         _FakeDetector(), writer, None)
+    assert count == 3 and duration == pytest.approx(2 / 30.0)
+    assert len(buf.getvalue().strip().splitlines()) == 3  # rows written so far are kept
+    assert "Stopped with Ctrl+C" in capsys.readouterr().out
+
+
+class _NobodyDetector(PoseDetector):
+    def detect_landmarks(self, frame_bgr, timestamp_ms):
+        return None
+
+
+def test_no_person_hint(capsys):
+    shown = []
+    display = SimpleNamespace(show=lambda *a, hint="", **k: shown.append(hint) or True)
+    lp._process_frames(_args(), _FakeCamera(150), _NobodyDetector(), None, display)
+    assert shown[0] == "" and shown[-1] == lp.NO_PERSON_HINT  # after 3 s
+    assert shown.index(lp.NO_PERSON_HINT) == 90  # frame 90 is at 3.0 s (30 FPS)
+    assert capsys.readouterr().out.count("no person found") == 1  # once per 10 s

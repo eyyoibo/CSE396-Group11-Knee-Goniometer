@@ -39,6 +39,9 @@ OPEN_TIMEOUT_S = 5.0
 # Mean grey level below which a probed camera is reported as dark (lens
 # covered or facing a surface): a working camera in a lit room gives 100+.
 DARK_IMAGE_LEVEL = 15.0
+# Webcams deliver black frames for a moment after opening while their
+# auto-exposure starts; the probe watches this long before calling one dark.
+DARK_PROBE_S = 1.0
 
 
 def _backends() -> List[int]:
@@ -125,16 +128,24 @@ def probe_camera(index: int, tries: int = 6) -> Optional[Tuple[int, int, float, 
                 ok, img = cap.read()
                 if ok and img is not None and img.size > 0:
                     frame = img
-                elif frame is None:
-                    time.sleep(0.03)
+                    break
+                time.sleep(0.03)
             if frame is not None:
+                # Brightest frame of the first second: the first frames of a
+                # webcam are black until its auto-exposure has started.
+                brightness = float(frame.mean())
+                deadline = time.perf_counter() + DARK_PROBE_S
+                while brightness < DARK_IMAGE_LEVEL and time.perf_counter() < deadline:
+                    ok, img = cap.read()
+                    if ok and img is not None and img.size > 0:
+                        brightness = max(brightness, float(img.mean()))
                 height, width = frame.shape[:2]
                 fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
                 try:
                     name = cap.getBackendName()
                 except cv2.error:
                     name = ""
-                return int(width), int(height), float(fps), name, float(frame.mean())
+                return int(width), int(height), float(fps), name, brightness
         finally:
             cap.release()
     return None
