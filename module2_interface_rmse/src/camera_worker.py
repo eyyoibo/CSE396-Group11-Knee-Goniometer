@@ -69,11 +69,14 @@ class CameraWorker(QThread):
     preview = pyqtSignal(QImage)
 
     def __init__(self, camera_index: int = 1, side: str = "auto",
-                 model_path: Optional[str] = None, cutoff_hz: float = 3.0,
-                 median_window: int = 5, backend: str = "auto",
-                 lock_controls: bool = True, parent=None) -> None:
+                 model_path: Optional[str] = None, cutoff_hz: float = 6.0,
+                 median_window: int = 1, backend: str = "auto",
+                 lock_controls: bool = True, landmark_smoothing: bool = True,
+                 parent=None) -> None:
         """
         Args:
+            cutoff_hz, median_window, landmark_smoothing: display smoothing,
+                see PoseStream.set_smoothing.
             backend: capture backend, "auto", "msmf" or "dshow".
             lock_controls: lock exposure, white balance and focus once they
                 have settled (Module 3 camera_controls); False leaves the
@@ -85,7 +88,7 @@ class CameraWorker(QThread):
         self.camera_index = camera_index
         self._side = side
         self.model_path = model_path
-        self._smoothing = (cutoff_hz, median_window)
+        self._smoothing = (cutoff_hz, median_window, landmark_smoothing)
         self._stream = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -97,12 +100,13 @@ class CameraWorker(QThread):
             if self._stream is not None:
                 self._stream.side = side
 
-    def set_smoothing(self, cutoff_hz: float, median_window: int) -> None:
+    def set_smoothing(self, cutoff_hz: float, median_window: int,
+                      landmark_smoothing: bool = True) -> None:
         """Display smoothing; takes effect from the next frame."""
         with self._lock:
-            self._smoothing = (cutoff_hz, median_window)
+            self._smoothing = (cutoff_hz, median_window, landmark_smoothing)
             if self._stream is not None:
-                self._stream.set_smoothing(cutoff_hz, median_window)
+                self._stream.set_smoothing(cutoff_hz, median_window, landmark_smoothing)
 
     def request_stop(self) -> None:
         """Asks the thread to stop; returns immediately."""
@@ -123,11 +127,11 @@ class CameraWorker(QThread):
 
         from module3_mediapipe_simulation.src.camera_controls import ControlSettings
 
-        cutoff, median = self._smoothing
+        cutoff, median, landmarks = self._smoothing
         mode = "lock" if self.lock_controls else "auto"
         stream = PoseStream(source=self.camera_index, side=self._side,
                             model_path=self.model_path, cutoff_hz=cutoff, median_window=median,
-                            backend=self.backend,
+                            landmark_smoothing=landmarks, backend=self.backend,
                             controls=ControlSettings(mode, mode, mode))
         try:
             info = stream.open()

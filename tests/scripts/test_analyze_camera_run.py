@@ -204,3 +204,17 @@ def test_default_skips_model_loading_frame(tmp_path, capsys):
     assert "| 30.0 (30-30) |" in capsys.readouterr().out
     assert acr.main([str(path), "--markdown", "--from", "0"]) == 0
     assert "(0-30)" in capsys.readouterr().out  # the loading gap is an empty second
+
+
+def test_angle_choice_selects_the_column():
+    t = np.arange(0, 10, 1 / 30)
+    rng = np.random.default_rng(3)
+    run = {name: np.full(len(t), np.nan) for name in acr.NUMERIC_COLUMNS}
+    run.update(timestamp_s=t, valid=np.ones(len(t)),
+               angle_raw_deg=5 + rng.normal(0, 1.0, len(t)),
+               angle_filtered_deg=5 + rng.normal(0, 0.2, len(t)))
+    raw = acr.analyze(run)
+    filtered = acr.analyze(run, angle="filtered")
+    assert raw.angle == "raw" and filtered.angle == "filtered"
+    assert filtered.knee_noise_deg < 0.5 * raw.knee_noise_deg
+    assert "Knee angle (filtered)" in acr.format_report(filtered)

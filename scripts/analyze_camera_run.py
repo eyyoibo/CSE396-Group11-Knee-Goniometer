@@ -60,6 +60,8 @@ import numpy as np
 NUMERIC_COLUMNS = (
     "timestamp_s",
     "angle_raw_deg",
+    "angle_smoothed_deg",
+    "angle_filtered_deg",
     "valid",
     "capture_ms",
     "inference_ms",
@@ -71,6 +73,11 @@ NUMERIC_COLUMNS = (
     "sharpness",
     "brightness",
 )
+# --angle choices -> CSV column. raw: unfiltered landmarks (what the encoder
+# comparison uses); smoothed: after the landmark filter (issue #77);
+# filtered: the displayed angle, after the display filter as well.
+ANGLE_COLUMNS = {"raw": "angle_raw_deg", "smoothed": "angle_smoothed_deg",
+                 "filtered": "angle_filtered_deg"}
 GAP_FACTOR = 1.5  # a frame interval longer than this many periods is a gap
 DEFAULT_START_S = 1.0  # skips the model loading in the first frame
 NOISE_HALF_WINDOW_S = 0.25  # centred window of the noise reference mean
@@ -116,6 +123,7 @@ class RunReport:
     visibility_mean: Dict[str, float] = field(default_factory=dict)
     visibility_min: Dict[str, float] = field(default_factory=dict)
     meta: Dict[str, Any] = field(default_factory=dict)
+    angle: str = "raw"  # ANGLE_COLUMNS key the knee figures were computed from
 
 
 def _to_float(text: Optional[str]) -> float:
@@ -341,11 +349,16 @@ def knee_spread(angle: np.ndarray, valid: np.ndarray) -> Dict[str, float]:
 
 
 def analyze(run: Dict[str, np.ndarray], name: str = "",
-            meta: Optional[Dict[str, Any]] = None, quality_source: str = "") -> RunReport:
-    """Computes every figure of one (already windowed) run."""
+            meta: Optional[Dict[str, Any]] = None, quality_source: str = "",
+            angle: str = "raw") -> RunReport:
+    """
+    Computes every figure of one (already windowed) run; the knee figures
+    use the ANGLE_COLUMNS column named by ``angle``.
+    """
     meta = meta or {}
     t = run["timestamp_s"]
-    angle, valid = run["angle_raw_deg"], run["valid"]
+    angle_name = angle
+    angle, valid = run[ANGLE_COLUMNS[angle_name]], run["valid"]
     rate = frame_rate(t)
     driver_fps = meta.get("actual", {}).get("driver_fps")
     gaps = stalls(t, driver_fps)
@@ -380,6 +393,7 @@ def analyze(run: Dict[str, np.ndarray], name: str = "",
         visibility_mean=vis_mean,
         visibility_min=vis_min,
         meta=meta,
+        angle=angle_name,
     )
 
 
@@ -428,7 +442,7 @@ def format_report(r: RunReport) -> str:
                      f"max {_f(s.max)} ms")
     lines += [
         f"Valid:      {_f(r.valid_ratio * 100, '.0f')} % of frames",
-        f"Knee angle: noise {_f(r.knee_noise_deg, '.2f')} deg  drift "
+        f"Knee angle ({r.angle}): noise {_f(r.knee_noise_deg, '.2f')} deg  drift "
         f"{_f(r.knee_drift_deg, '.1f')} deg (still runs only)  std "
         f"{_f(r.knee_std_deg, '.2f')} deg  frame-to-frame RMS "
         f"{_f(r.knee_step_rms_deg, '.2f')} deg",
@@ -481,6 +495,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         "model loading)")
     p.add_argument("--to", dest="end", type=float, default=None,
                    help="ignore frames after this time (s)")
+    p.add_argument("--angle", choices=tuple(ANGLE_COLUMNS), default="raw",
+                   help="knee angle column for noise and drift (default raw)")
     p.add_argument("--markdown", action="store_true",
                    help="print a README table (one row per run) instead of the report")
     args = p.parse_args(argv)
@@ -493,7 +509,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if len(run["timestamp_s"]) == 0:
             print(f"{path}: no frames in the selected time window.", file=sys.stderr)
             return 1
-        reports.append(analyze(run, Path(path).stem, load_metadata(path), source))
+        reports.append(analyze(run, Path(path).stem, load_metadata(path), source,
+                               angle=args.angle))
 
     if args.markdown:
         print(MARKDOWN_HEADER)

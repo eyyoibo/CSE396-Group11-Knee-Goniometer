@@ -22,6 +22,7 @@ import numpy as np
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .camera_controls import ControlSettings
+from .landmark_filter import LandmarkSmoother
 from .live_pipeline import FpsMeter, _draw, analyze_landmarks, scale_analysis
 from .pose_detector import PoseDetector
 
@@ -52,14 +53,18 @@ class PoseStream:
         height: int = 480,
         fps: int = 30,
         visibility: float = 0.6,
-        cutoff_hz: float = 3.0,
-        median_window: int = 5,
+        cutoff_hz: float = 6.0,
+        median_window: int = 1,
         preview_width: int = 480,
         backend: str = "auto",
         controls: Optional[ControlSettings] = None,
+        landmark_smoothing: bool = True,
     ) -> None:
         """
         Args:
+            landmark_smoothing: smooth the landmarks with a One Euro filter
+                before the displayed angle is computed (issue #77). The raw
+                angles (``knee``, ``ankle``) never are.
             backend: "auto", "msmf" or "dshow" (see CameraCapture).
             controls: exposure / white balance / focus handling; None locks
                 all three after they settle (ControlSettings()). Pass
@@ -76,6 +81,8 @@ class PoseStream:
         self.visibility = visibility
         self.cutoff_hz = cutoff_hz
         self.median_window = median_window
+        self.landmark_smoothing = landmark_smoothing
+        self._landmark_smoother = LandmarkSmoother()
         self._fs = float(fps)
         self.preview_width = preview_width
         self._camera: Any = None
@@ -129,12 +136,18 @@ class PoseStream:
         self._knee_chain = chain()
         self._ankle_chain = chain()
 
-    def set_smoothing(self, cutoff_hz: float, median_window: int = 5) -> None:
+    def set_smoothing(self, cutoff_hz: float, median_window: int = 1,
+                      landmark_smoothing: bool = True) -> None:
         """
         Changes the display smoothing (0 Hz cutoff = no low-pass filter,
-        median_window 1 = no spike removal). Safe to call between reads.
+        median_window 1 = no spike removal, landmark_smoothing False = the
+        displayed angle comes from the raw landmarks). Safe to call between
+        reads.
         """
         self.cutoff_hz, self.median_window = cutoff_hz, median_window
+        if landmark_smoothing != self.landmark_smoothing:
+            self._landmark_smoother.reset()
+        self.landmark_smoothing = landmark_smoothing
         if self._camera is not None:
             self._make_filters()
 
@@ -151,7 +164,8 @@ class PoseStream:
         Returns:
             (sample, preview) or None if no frame was available.
             sample keys: t (PC perf_counter time of the frame; file position
-            for a video), side, knee, knee_filtered, ankle, ankle_filtered,
+            for a video), side, knee (raw), knee_filtered (smoothed
+            landmarks, then the display filter), ankle, ankle_filtered,
             valid, ankle_valid, visibility, fps, landmarks, frame_aspect and
             world_landmarks. Angles are
             NaN when invalid. ``landmarks`` is the full pose as 33 (x, y, z, visibility)
@@ -173,12 +187,15 @@ class PoseStream:
             self._t0 = ts
         h, w = frame.shape[:2]
         landmarks = self._detector.detect_landmarks(frame, int(round((ts - self._t0) * 1000)))
+        smoothed = self._landmark_smoother.update(landmarks, ts - self._t0) \
+            if self.landmark_smoothing else None
         result = analyze_landmarks(landmarks, self._detector, self._calculator, w, h,
-                                   self.side, self.visibility)
+                                   self.side, self.visibility, smoothed)
         knee = result.angle_deg if result else math.nan
         ankle = result.ankle_deg if result else math.nan
-        knee_f = self._run(self._knee_chain, knee)
-        ankle_f = self._run(self._ankle_chain, ankle)
+        knee_f = self._run(self._knee_chain, result.angle_smoothed_deg if result else math.nan)
+        ankle_f = self._run(self._ankle_chain,
+                            result.ankle_smoothed_deg if result else math.nan)
         fps = self._fps.tick()
         sample = {
             "t": ts,

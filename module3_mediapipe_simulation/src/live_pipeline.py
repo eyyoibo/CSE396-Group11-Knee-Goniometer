@@ -4,8 +4,9 @@ Live Pipeline — Camera -> MediaPipe -> Knee Angle -> Overlay -> Display + CSV
 Runs the complete Module 3 chain on a live camera or a recorded video:
 
     CameraCapture -> PoseDetector (MediaPipe Pose Landmarker, VIDEO mode)
+    -> LandmarkSmoother (One Euro per landmark coordinate, issue #77)
     -> camera-facing leg selection -> pixel conversion -> AngleCalculator
-    -> OnlineMedianFilter + OnlineButterworthFilter (causal, for display)
+    -> optional OnlineMedianFilter + OnlineButterworthFilter (causal, for display)
     -> SimulationRenderer
     -> window (video + side panel) + CSV log
 
@@ -22,7 +23,8 @@ Press 'q' or ESC in the window to stop, 'c' to reset the panel's Min / Max.
 The side panel (leg-shaped angle gauge, 10 s plot, session range) is drawn
 to the right of the video; ``--no-panel`` shows the video only.
 
-The CSV keeps the RAW per-frame angle. The final camera-vs-encoder
+The CSV keeps the RAW per-frame angle (from the unsmoothed landmarks) next to
+the smoothed and the displayed one. The final camera-vs-encoder
 comparison (Module 2) should filter the raw column offline with the
 zero-phase AngleCalculator.apply_butterworth_filter, not use the causal
 display filter.
@@ -51,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
+from .landmark_filter import DEFAULT_BETA, DEFAULT_MIN_CUTOFF_HZ, LandmarkSmoother
 from .camera_controls import parse_setting
 from .pose_detector import PoseDetector, to_pixels
 
@@ -76,6 +79,9 @@ CSV_COLUMNS = (
     # Image quality of the raw frame (focus and exposure drift, issue #75).
     "sharpness",
     "brightness",
+    # Knee angle from the One Euro smoothed landmarks, before the display
+    # filter (issue #77).
+    "angle_smoothed_deg",
 )
 
 
@@ -92,6 +98,9 @@ class FrameAnalysis:
     ankle_valid: bool = False  # knee, ankle and foot index above the threshold
     # 'hip', 'knee', 'ankle' -> visibility of that landmark on the measured side
     landmark_visibility: Dict[str, float] = field(default_factory=dict)
+    # Angles from the smoothed landmarks (= the raw ones without smoothing), NaN if invalid
+    angle_smoothed_deg: float = float("nan")
+    ankle_smoothed_deg: float = float("nan")
 
 
 @dataclass
@@ -114,22 +123,32 @@ def analyze_landmarks(
     height: int,
     side: str = "auto",
     visibility_threshold: float = 0.6,
+    smoothed: Optional[Sequence[Any]] = None,
 ) -> Optional[FrameAnalysis]:
     """
     Turns one frame's MediaPipe landmarks into knee and ankle angles.
 
-    Pure function of its inputs (apart from the detector's side-selection
-    hysteresis), so it is unit-tested without a camera or a model.
+    Pure function of its inputs (apart from the detector's side-selection and
+    visibility hysteresis), so it is unit-tested without a camera or a model.
 
     Args:
         landmarks: 33 normalized landmarks, or None if no person was found.
         side: 'left', 'right' or 'auto' (camera-facing leg by visibility).
-        visibility_threshold: Minimum visibility for each of hip/knee/ankle.
+        visibility_threshold: Minimum visibility for each of hip/knee/ankle to become
+            valid; once valid, a leg stays valid down to the detector's hysteresis
+            (threshold - 0.2 by default).
+        smoothed: The same frame's landmarks after LandmarkSmoother, or None.
+            The raw angles (``angle_deg``, ``ankle_deg``) always come from
+            ``landmarks``, so the accuracy metrics see the unfiltered
+            measurement; ``angle_smoothed_deg``, ``ankle_smoothed_deg`` and
+            the drawn ``pixels`` come from ``smoothed``. Leg choice and
+            validity use the raw visibilities (smoothing keeps them).
 
     Returns:
         FrameAnalysis, or None if ``landmarks`` is None.
     """
     if landmarks is None:
+        detector.reset_visibility()  # a returning person must reach the threshold again
         return None
 
     chosen = detector.select_camera_facing_side(landmarks) if side == "auto" else side
@@ -142,11 +161,26 @@ def analyze_landmarks(
         "foot": to_pixels(foot, width, height),
     }
     angle = calculator.compute_angle(pixels["hip"], pixels["knee"], pixels["ankle"])
-    visible = detector.check_visibility((hip, knee, ankle), visibility_threshold)
+    visible = detector.check_visibility((hip, knee, ankle), visibility_threshold,
+                                        key=f"{chosen} knee")
     valid = visible and math.isfinite(angle)
     ankle_angle = calculator.compute_ankle_angle(pixels["knee"], pixels["ankle"], pixels["foot"])
-    ankle_valid = detector.check_visibility((knee, ankle, foot), visibility_threshold) \
+    ankle_valid = detector.check_visibility((knee, ankle, foot), visibility_threshold,
+                                            key=f"{chosen} ankle") \
         and math.isfinite(ankle_angle)
+    smooth_angle, smooth_ankle = angle, ankle_angle
+    if smoothed is not None:
+        s_hip, s_knee, s_ankle = detector.get_knee_landmarks(smoothed, chosen)
+        s_foot = detector.get_foot_index_landmark(smoothed, chosen)
+        pixels = {
+            "hip": to_pixels(s_hip, width, height),
+            "knee": to_pixels(s_knee, width, height),
+            "ankle": to_pixels(s_ankle, width, height),
+            "foot": to_pixels(s_foot, width, height),
+        }
+        smooth_angle = calculator.compute_angle(pixels["hip"], pixels["knee"], pixels["ankle"])
+        smooth_ankle = calculator.compute_ankle_angle(pixels["knee"], pixels["ankle"],
+                                                      pixels["foot"])
     return FrameAnalysis(
         side=chosen,
         visibility=min(hip.visibility, knee.visibility, ankle.visibility),
@@ -160,6 +194,10 @@ def analyze_landmarks(
             "knee": float(knee.visibility),
             "ankle": float(ankle.visibility),
         },
+        angle_smoothed_deg=smooth_angle if valid and math.isfinite(smooth_angle)
+        else float("nan"),
+        ankle_smoothed_deg=smooth_ankle if ankle_valid and math.isfinite(smooth_ankle)
+        else float("nan"),
     )
 
 
@@ -218,6 +256,7 @@ def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
         *(f"{vis[k]:.3f}" if k in vis else "" for k in ("hip", "knee", "ankle")),
         _fmt_ms(timing.sharpness),
         _fmt_ms(timing.brightness),
+        _fmt(result.angle_smoothed_deg if result else float("nan")),
     ]
 
 
@@ -327,6 +366,8 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "min_tracking": args.min_tracking,
             "cutoff_hz": args.cutoff,
             "median": args.median,
+            "landmark_smoothing": None if args.no_landmark_smoothing else {
+                "min_cutoff_hz": args.landmark_min_cutoff, "beta": args.landmark_beta},
             "display": not args.no_display,
             "panel": not args.no_display and not args.no_panel,
             "record": args.record,
@@ -438,13 +479,20 @@ class _Display:
 def make_display_smoother(cutoff_hz: float, fs: float,
                           median_window: int = 5) -> Callable[[float], float]:
     """
-    Causal display smoothing, same chain as Module 2's camera view (PoseStream):
-    a running median removes single-frame landmark spikes, then the low-pass
-    Butterworth filter removes the remaining jitter. ``median_window`` 1 = no median.
+    Causal display smoothing of an angle, same chain as Module 2's camera view
+    (PoseStream): a running median removes single-frame spikes, then the
+    low-pass Butterworth filter removes the remaining jitter.
+    ``median_window`` 1 = no median, ``cutoff_hz`` 0 = no low-pass filter.
     """
     median = OnlineMedianFilter(median_window) if median_window > 1 else None
-    low_pass = OnlineButterworthFilter(cutoff_hz=cutoff_hz, fs=fs)
-    return lambda value: low_pass.update(median.update(value) if median else value)
+    low_pass = OnlineButterworthFilter(cutoff_hz=cutoff_hz, fs=fs) \
+        if 0 < cutoff_hz < fs / 2 else None
+
+    def smooth(value: float) -> float:
+        if median is not None:
+            value = median.update(value)
+        return low_pass.update(value) if low_pass is not None else value
+    return smooth
 
 
 def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetector,
@@ -462,6 +510,8 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
     fs = camera.fps or 30.0
     knee_smoother = make_display_smoother(args.cutoff, fs, args.median)
     ankle_smoother = make_display_smoother(args.cutoff, fs, args.median)
+    landmark_smoother = None if args.no_landmark_smoothing else LandmarkSmoother(
+        args.landmark_min_cutoff, args.landmark_beta)
     fps_meter = FpsMeter()
     frame_idx = 0
     rel_ts = 0.0
@@ -486,12 +536,13 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
         t_start = clock()
         landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
         timing.inference_ms = (clock() - t_start) * 1000.0
+        smoothed = landmark_smoother.update(landmarks, rel_ts) if landmark_smoother else None
         result = analyze_landmarks(
-            landmarks, detector, calculator, w, h, args.side, args.visibility
+            landmarks, detector, calculator, w, h, args.side, args.visibility, smoothed
         )
         raw = result.angle_deg if result else float("nan")
-        filtered = knee_smoother(raw)
-        ankle_filtered = ankle_smoother(result.ankle_deg if result else float("nan"))
+        filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"))
+        ankle_filtered = ankle_smoother(result.ankle_smoothed_deg if result else float("nan"))
         fps = fps_meter.tick()
         timing.fps = fps
 
@@ -608,8 +659,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--visibility", type=float, default=0.6, help="min landmark visibility")
     p.add_argument("--min-detection", type=float, default=0.5)
     p.add_argument("--min-tracking", type=float, default=0.5)
-    p.add_argument("--cutoff", type=float, default=3.0, help="display filter cutoff (Hz)")
-    p.add_argument("--median", type=int, default=5,
+    # Defaults from the baseline recordings (README, issue #77): the landmark
+    # filter halves the jitter of the raw angle with 80 ms of lag; a 6 Hz
+    # low-pass after it adds 30 ms, a median of 5 frames another 90 ms.
+    p.add_argument("--landmark-min-cutoff", type=float, default=DEFAULT_MIN_CUTOFF_HZ,
+                   help="One Euro cutoff of a still landmark (Hz); lower = smoother")
+    p.add_argument("--landmark-beta", type=float, default=DEFAULT_BETA,
+                   help="One Euro speed coefficient; higher = less lag in fast movement")
+    p.add_argument("--no-landmark-smoothing", action="store_true",
+                   help="compute the displayed angle from the raw landmarks")
+    p.add_argument("--cutoff", type=float, default=6.0,
+                   help="display low-pass cutoff (Hz, 0 = off)")
+    p.add_argument("--median", type=int, default=1,
                    help="display median window in frames (1 = off)")
     p.add_argument("--no-display", action="store_true", help="run without a window")
     p.add_argument("--no-panel", action="store_true",

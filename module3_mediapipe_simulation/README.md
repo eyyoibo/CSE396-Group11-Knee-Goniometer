@@ -231,6 +231,34 @@ Live, with the defaults (30 s each, nobody in view, so MediaPipe runs its person
 - **The lite model** is not on the team laptops yet. It can be compared with `python scripts/download_pose_model.py --variant lite` and `--model module3_mediapipe_simulation/models/pose_landmarker_lite.task` on the same clip.
 - The knee angle RMSE against the encoder per setting needs a run with the brace; until then the jitter figures of `analyze_camera_run.py` are the accuracy check.
 
+### Landmark smoothing (issue #77)
+
+MediaPipe's landmarks move by a pixel or two between frames even when the leg is still. `landmark_filter.py` smooths every landmark coordinate (x, y, z) with a **One Euro filter** before the angle is computed: an exponential smoother whose cutoff rises with the speed of the point,
+
+```text
+alpha(fc, dt) = 1 / (1 + 1 / (2 pi fc dt))
+fc = min_cutoff + beta * |speed|        (speed itself smoothed at 1 Hz)
+x_hat = x_hat + alpha(fc, dt) * (x - x_hat)
+```
+
+so a still point gets a 1 Hz cutoff and a moving one a much higher cutoff (little lag). `dt` is the real time between frames, so the result does not depend on the frame rate; a gap of more than 0.5 s (nobody in view) restarts the filter. The angle drawn and shown (`angle_smoothed_deg`, then `angle_filtered_deg` after the display filter) comes from the smoothed landmarks; **`angle_raw_deg` and Module 2's `knee` stay raw**, for the comparison with the encoder.
+
+**Visibility hysteresis.** A leg becomes valid when hip, knee and ankle all reach the threshold (0.6) and stays valid until one falls below 0.4, so a score around 0.6 no longer makes the angle flicker on and off (`PoseDetector.check_visibility(..., key=...)`). When nobody is found the state is reset.
+
+Parameters chosen on the two baseline recordings, replayed with their real frame times (`min_cutoff` 1 Hz, `beta` 2). Jitter = noise of the still run; lag = shift that best matches the raw angle during the squats:
+
+| Angle | Still: jitter (deg) | Still: frame-to-frame RMS (deg) | Squat: lag |
+|---|---|---|---|
+| Raw | 0.78 | 0.93 | 0 ms |
+| Smoothed landmarks | 0.40 | 0.34 | 80 ms |
+| Displayed, new default (landmarks + 6 Hz low-pass) | 0.39 | 0.30 | 120 ms |
+| Displayed, old default (median 5 + 3 Hz low-pass) | 0.33 | 0.23 | 200 ms |
+
+- The jitter of the measured angle halves. The old display filter looked a little calmer only because it was designed for 30 FPS and ran at 21, which lowered its real cutoff to about 2 Hz (#78) and cost 200 ms of lag.
+- Stacking filters adds lag faster than it removes jitter: landmarks + median 5 + 3 Hz reached 0.29 deg but 250 ms. The defaults are therefore `--cutoff 6 --median 1` after the landmark filter; `--landmark-min-cutoff`, `--landmark-beta` and `--no-landmark-smoothing` change it. Module 2's **Smoothing** choices are Off (raw), Light (landmarks), Medium (landmarks + 6 Hz, default) and Strong (landmarks + 3 Hz + median 5).
+- The **standard deviation** of the still run hardly changes (2.22 to 2.12 deg): it is dominated by the 7 deg drift over the minute, a slow change of the landmark positions while the brightness changed (114 - 147), not by jitter. No causal filter can remove it without lagging by seconds; the exposure lock of #75 and the new recordings of #79 address it.
+- `scripts/analyze_camera_run.py --angle raw|smoothed|filtered` measures any of the three columns.
+
 ### Camera baseline (issue #74)
 
 Measure first, then fix: every change for jitter, frame rate and focus (#75 - #78) is checked against these numbers. Each camera is measured on its own (`--camera 0`, `--camera 1`).

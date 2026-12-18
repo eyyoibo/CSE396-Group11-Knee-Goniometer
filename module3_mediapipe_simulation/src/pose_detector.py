@@ -20,9 +20,11 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import numpy as np
+
+from .landmark_filter import VisibilityGate
 
 # Default model location: module3_mediapipe_simulation/models/<file>
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
@@ -89,6 +91,7 @@ class PoseDetector:
         min_tracking_confidence: float = 0.5,
         side_switch_margin: float = 0.15,
         side_switch_frames: int = 15,
+        visibility_hysteresis: float = 0.2,
     ) -> None:
         """
         Args:
@@ -102,12 +105,17 @@ class PoseDetector:
             side_switch_frames: ...and it must stay that much more visible for
                 this many consecutive frames (0.5 s at 30 FPS), so a single
                 noisy frame cannot flip the measured leg.
+            visibility_hysteresis: For :meth:`check_visibility` with a
+                ``key``: a group that is valid stays valid until its lowest
+                visibility falls this far below the threshold (0.6 -> 0.4).
         """
         self.model_path = Path(model_path) if model_path else DEFAULT_MODEL_PATH
         self.min_detection_confidence = min_detection_confidence
         self.min_tracking_confidence = min_tracking_confidence
         self.side_switch_margin = side_switch_margin
         self.side_switch_frames = max(1, side_switch_frames)
+        self.visibility_hysteresis = visibility_hysteresis
+        self._gates: Dict[float, VisibilityGate] = {}  # one per threshold
         self._switch_votes = 0
         self._landmarker: Any = None
         self._last_timestamp_ms: int = -1
@@ -289,11 +297,29 @@ class PoseDetector:
         self,
         landmarks: Tuple[LandmarkPoint, ...],
         threshold: float = 0.6,
+        key: Optional[str] = None,
     ) -> bool:
         """
-        Checks whether all specified landmarks satisfy minimum visibility confidence.
+        Checks whether all specified landmarks are visible enough.
+
+        Without ``key`` this is a plain threshold. With ``key`` (a name for
+        the group, e.g. "left knee") it has hysteresis: the group becomes
+        valid when every landmark reaches ``threshold`` and stays valid until
+        one falls below ``threshold - visibility_hysteresis``, so a score
+        hovering around the threshold does not flicker (issue #77).
 
         Returns:
-            True if all landmarks exceed threshold, False otherwise.
+            True if the group counts as visible.
         """
-        return all(lm.visibility >= threshold for lm in landmarks)
+        if key is None:
+            return all(lm.visibility >= threshold for lm in landmarks)
+        gate = self._gates.get(threshold)
+        if gate is None:
+            gate = VisibilityGate(threshold, max(0.0, threshold - self.visibility_hysteresis))
+            self._gates[threshold] = gate
+        return gate.update(key, (lm.visibility for lm in landmarks))
+
+    def reset_visibility(self) -> None:
+        """Forgets the hysteresis state (e.g. the person left the picture)."""
+        for gate in self._gates.values():
+            gate.reset()
