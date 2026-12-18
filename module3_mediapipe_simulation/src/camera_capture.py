@@ -93,6 +93,36 @@ def list_cameras(max_index: int = MAX_CAMERA_INDEX) -> List[Tuple[int, str]]:
     return found
 
 
+# Frames wider than this are halved before frame_quality() measures them.
+QUALITY_MAX_WIDTH = 640
+
+
+def frame_quality(frame_bgr: np.ndarray) -> Tuple[float, float]:
+    """
+    Image sharpness and brightness of one frame, to see focus hunting and
+    auto-exposure changes over a run.
+
+    Sharpness is the variance of the Laplacian of the grey image,
+    ``var(d2I/dx2 + d2I/dy2)``: high when edges are crisp, falling when the
+    image blurs. It depends on the scene, so compare it only within a run or
+    between runs of the same scene. Brightness is the mean grey level
+    (0..255). Frames wider than QUALITY_MAX_WIDTH are halved first (about
+    1 ms at 640x480), which keeps the two numbers comparable between 640 and
+    1280 wide cameras only roughly; compare runs at the same resolution.
+
+    Args:
+        frame_bgr: OpenCV BGR image (H x W x 3, uint8).
+
+    Returns:
+        (sharpness, brightness).
+    """
+    grey = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    while grey.shape[1] > QUALITY_MAX_WIDTH:
+        grey = cv2.pyrDown(grey)
+    sharpness = float(cv2.Laplacian(grey, cv2.CV_64F).var())
+    return sharpness, float(grey.mean())
+
+
 class CameraCapture:
     """
     Video frame ingestion and monotonic timestamp management.

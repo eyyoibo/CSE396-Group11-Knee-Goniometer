@@ -36,7 +36,8 @@ def test_analysis_keeps_each_landmark_visibility():
 def test_csv_row_matches_columns_with_and_without_timing():
     r = lp.analyze_landmarks(_landmarks(), PoseDetector(), AngleCalculator(), 1280, 720,
                              side="left")
-    timing = lp.FrameTiming(capture_ms=4.25, inference_ms=31.5, display_ms=6.0, fps=29.7)
+    timing = lp.FrameTiming(capture_ms=4.25, inference_ms=31.5, display_ms=6.0, fps=29.7,
+                            sharpness=512.345, brightness=131.0)
     row = dict(zip(lp.CSV_COLUMNS, lp._csv_row(1.0, 3, r, r.angle_deg, r.angle_deg,
                                                timing=timing)))
     assert len(lp._csv_row(1.0, 3, r, 1.0, 1.0, timing=timing)) == len(lp.CSV_COLUMNS)
@@ -44,6 +45,7 @@ def test_csv_row_matches_columns_with_and_without_timing():
     assert row["display_ms"] == "6.00" and row["fps"] == "29.70"
     assert (row["hip_visibility"], row["knee_visibility"], row["ankle_visibility"]) == \
         ("0.950", "0.900", "0.850")
+    assert row["sharpness"] == "512.35" and row["brightness"] == "131.00"
 
     empty = dict(zip(lp.CSV_COLUMNS, lp._csv_row(1.0, 4, None, math.nan, math.nan)))
     assert len(empty) == len(lp.CSV_COLUMNS)
@@ -96,6 +98,7 @@ def test_process_frames_writes_timing_for_every_frame(capsys):
     for row in rows:
         assert float(row["capture_ms"]) >= 0 and float(row["inference_ms"]) >= 0
         assert row["knee_visibility"] == "0.900" and row["valid"] == "1"
+        assert float(row["sharpness"]) == 0 and float(row["brightness"]) == 0  # black frames
     assert float(rows[-1]["fps"]) > 0  # wall-clock processing rate
 
 
@@ -106,13 +109,69 @@ def test_run_metadata(tmp_path):
                                  started_at="2026-12-15T10:00:00+03:00")
     assert meta["note"] == "lab, ceiling light, 3 m"
     assert meta["source"] == {"kind": "camera", "camera_index": 0, "video_path": None,
-                              "backend": "FAKE"}
+                              "timestamps": None, "backend": "FAKE"}
     assert meta["requested"] == {"width": 1280, "height": 720, "fps": 30}
     assert meta["actual"] == {"width": 64, "height": 48, "driver_fps": 30.0}
     assert meta["model"] == "pose_landmarker_full.task"
     assert meta["settings"]["record"] == "run.mp4" and meta["settings"]["display"] is False
     assert meta["result"] == {"frames": 900, "duration_s": 29.97}
     assert lp.metadata_path(str(tmp_path / "still_01.csv")) == tmp_path / "still_01.meta.json"
+
+
+def test_frame_quality_sees_blur_and_brightness():
+    cv2 = pytest.importorskip("cv2")
+    from module3_mediapipe_simulation.src.camera_capture import frame_quality
+
+    rng = np.random.default_rng(0)
+    sharp = (rng.random((480, 640, 3)) > 0.5).astype(np.uint8) * 255
+    blurred = cv2.GaussianBlur(sharp, (15, 15), 5)
+    s_sharp, b_sharp = frame_quality(sharp)
+    s_blur, _ = frame_quality(blurred)
+    assert s_blur < 0.1 * s_sharp
+    assert b_sharp == pytest.approx(127.5, abs=2)
+    # A 1280 wide frame is halved first, so it costs the same as 640.
+    big = cv2.resize(sharp, (1280, 960), interpolation=cv2.INTER_NEAREST)
+    assert frame_quality(big)[1] == pytest.approx(b_sharp, abs=2)
+
+
+class TestRecordedTimestamps:
+    def test_replays_the_csv_times_and_rate(self):
+        times = [0.0, 0.05, 0.095, 0.14]
+        cam = lp.RecordedTimestamps(_FakeCamera(4), times)
+        assert cam.fps == pytest.approx(3 / 0.14)
+        assert cam.width == 64 and cam.backend_name == "FAKE"  # passed through
+        got = [cam.read_frame()[2] for _ in range(4)]
+        assert got == times
+        assert cam.read_frame()[0] is False
+        assert cam.frames_matched
+
+    def test_more_video_frames_than_rows(self):
+        cam = lp.RecordedTimestamps(_FakeCamera(5), [0.0, 0.1, 0.2])
+        while cam.read_frame()[0]:
+            pass
+        assert cam.extra_frames == 1 and not cam.frames_matched
+
+    def test_video_shorter_than_csv(self):
+        cam = lp.RecordedTimestamps(_FakeCamera(2), [0.0, 0.1, 0.2])
+        while cam.read_frame()[0]:
+            pass
+        assert not cam.frames_matched
+
+    def test_stopping_early_is_not_a_mismatch(self):
+        cam = lp.RecordedTimestamps(_FakeCamera(5), [0.0, 0.1, 0.2, 0.3, 0.4])
+        cam.read_frame()
+        assert cam.frames_matched
+
+    def test_needs_two_rows(self):
+        with pytest.raises(ValueError):
+            lp.RecordedTimestamps(_FakeCamera(1), [0.0])
+
+    def test_load_csv_timestamps_and_cli_check(self, tmp_path, capsys):
+        path = tmp_path / "run.csv"
+        path.write_text("timestamp_s,frame\n0.0000,0\n0.0470,1\n")
+        assert lp.load_csv_timestamps(str(path)) == [0.0, 0.047]
+        assert lp.main(["--timestamps", str(path), "--no-display"]) == 2
+        assert "--timestamps needs --video" in capsys.readouterr().err
 
 
 class TestVideoRecorder:

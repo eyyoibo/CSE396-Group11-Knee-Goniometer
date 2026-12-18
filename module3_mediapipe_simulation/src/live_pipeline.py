@@ -47,7 +47,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .angle_calculator import AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter
 from .pose_detector import PoseDetector, to_pixels
@@ -71,6 +71,9 @@ CSV_COLUMNS = (
     "hip_visibility",
     "knee_visibility",
     "ankle_visibility",
+    # Image quality of the raw frame (focus and exposure drift, issue #75).
+    "sharpness",
+    "brightness",
 )
 
 
@@ -97,6 +100,8 @@ class FrameTiming:
     inference_ms: float = float("nan")  # MediaPipe detect_for_video incl. BGR->RGB
     display_ms: float = float("nan")  # overlay, side panel, imshow and waitKey
     fps: float = float("nan")  # FpsMeter value after this frame
+    sharpness: float = float("nan")  # variance of the Laplacian (camera_capture.frame_quality)
+    brightness: float = float("nan")  # mean grey level, 0..255
 
 
 def analyze_landmarks(
@@ -201,7 +206,65 @@ def _csv_row(rel_ts: float, frame_idx: int, result: Optional[FrameAnalysis],
         _fmt_ms(timing.display_ms),
         _fmt_ms(timing.fps),
         *(f"{vis[k]:.3f}" if k in vis else "" for k in ("hip", "knee", "ankle")),
+        _fmt_ms(timing.sharpness),
+        _fmt_ms(timing.brightness),
     ]
+
+
+def load_csv_timestamps(csv_path: str) -> List[float]:
+    """The ``timestamp_s`` column of a live_pipeline CSV, one value per frame."""
+    with open(csv_path, newline="") as f:
+        return [float(row["timestamp_s"]) for row in csv.DictReader(f)]
+
+
+class RecordedTimestamps:
+    """
+    Replays a ``--record`` video with the true frame times of its run.
+
+    The recorder stores the video at the camera's nominal FPS, but the loop
+    may have processed fewer frames per second (e.g. 21 instead of 30), so
+    the video's own clock runs fast. The CSV of the same run has exactly one
+    row per recorded frame, in order, with the real time of each frame; this
+    wrapper hands those times out instead, and reports the real mean rate as
+    ``fps`` so the display filter is designed for the right sample rate.
+    """
+
+    def __init__(self, camera: Any, timestamps: Sequence[float]) -> None:
+        if len(timestamps) < 2:
+            raise ValueError("The timestamp CSV needs at least two frames.")
+        self._camera = camera
+        self._timestamps = list(timestamps)
+        self._index = 0
+        span = self._timestamps[-1] - self._timestamps[0]
+        self.fps = (len(self._timestamps) - 1) / span if span > 0 else camera.fps
+        self.extra_frames = 0  # video frames left over after the last timestamp
+        self.video_ended = False  # the video ran out (not stopped by the user)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._camera, name)  # width, height, backend_name, ...
+
+    def read_frame(self) -> Tuple[bool, Any, float]:
+        ok, frame, _ = self._camera.read_frame()
+        if not ok or frame is None:
+            self.video_ended = True
+            return False, None, 0.0
+        if self._index >= len(self._timestamps):
+            self.extra_frames += 1
+            return False, None, 0.0
+        ts = self._timestamps[self._index]
+        self._index += 1
+        return True, frame, ts
+
+    @property
+    def frames_matched(self) -> bool:
+        """
+        False if the video and the CSV disagree: frames left over after the
+        last timestamp, or the video ending before the CSV does. Stopping the
+        replay early with 'q' is not a mismatch.
+        """
+        if self.extra_frames:
+            return False
+        return not self.video_ended or self._index == len(self._timestamps)
 
 
 def metadata_path(csv_path: str) -> Path:
@@ -234,6 +297,7 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "kind": "video" if args.video else "camera",
             "camera_index": None if args.video else args.camera,
             "video_path": args.video,
+            "timestamps": args.timestamps,
             "backend": getattr(camera, "backend_name", ""),
         },
         "requested": {"width": args.width, "height": args.height, "fps": args.fps},
@@ -359,6 +423,8 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
     Returns:
         (frame count, time of the last frame relative to the first, in s).
     """
+    from .camera_capture import frame_quality  # imports OpenCV
+
     calculator = AngleCalculator()
     fs = camera.fps or 30.0
     knee_smoother = make_display_smoother(args.cutoff, fs, args.median)
@@ -381,6 +447,8 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
         h, w = frame.shape[:2]
         if recorder is not None:
             recorder.write(frame)  # raw frame, before the overlay is drawn
+        if writer:
+            timing.sharpness, timing.brightness = frame_quality(frame)
 
         t_start = clock()
         landmarks = detector.detect_landmarks(frame, int(round(rel_ts * 1000)))
@@ -416,11 +484,16 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
 def run(args: argparse.Namespace) -> int:
     from .camera_capture import CameraCapture
 
+    if args.timestamps and not args.video:
+        print("--timestamps needs --video (it replays a recorded run).", file=sys.stderr)
+        return 2
     source = args.video if args.video else args.camera
-    camera = CameraCapture(source, width=args.width, height=args.height, fps=args.fps)
+    camera: Any = CameraCapture(source, width=args.width, height=args.height, fps=args.fps)
     if not camera.start():
         print(f"Could not open video source: {source}", file=sys.stderr)
         return 1
+    if args.timestamps:
+        camera = RecordedTimestamps(camera, load_csv_timestamps(args.timestamps))
 
     detector = PoseDetector(
         model_path=args.model,
@@ -428,6 +501,8 @@ def run(args: argparse.Namespace) -> int:
         min_tracking_confidence=args.min_tracking,
     )
     started_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    if args.csv:
+        Path(args.csv).parent.mkdir(parents=True, exist_ok=True)
     csv_file = open(args.csv, "w", newline="") if args.csv else None
     writer = csv.writer(csv_file) if csv_file else None
     if writer:
@@ -462,6 +537,9 @@ def run(args: argparse.Namespace) -> int:
             display.close()
 
     print(f"Processed {frame_count} frames.")
+    if isinstance(camera, RecordedTimestamps) and not camera.frames_matched:
+        print("WARNING: the video and the --timestamps CSV do not have the same number "
+              "of frames; the replay times are not reliable.", file=sys.stderr)
     if args.csv:
         print(f"CSV: {args.csv}  (run info: {metadata_path(args.csv)})")
     if args.record:
@@ -492,6 +570,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help="hide the side panel (leg gauge, plot, Min/Max/ROM)")
     p.add_argument("--record", type=str, default=None,
                    help="also save the raw camera frames to this video (.mp4/.avi/.mkv)")
+    p.add_argument("--timestamps", type=str, default=None,
+                   help="with --video: use the frame times of this run CSV (the CSV "
+                        "written together with a --record video)")
     p.add_argument("--note", type=str, default="",
                    help="free text saved in the run info: room, light, camera distance")
     return p
