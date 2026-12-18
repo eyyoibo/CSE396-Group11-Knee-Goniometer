@@ -144,9 +144,9 @@ terminal:
 python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; print(list_cameras())"
 ```
 
-Live capture tries DirectShow first on Windows and falls back to the default
-backend, because the default Windows backend (Media Foundation) can hang while
-opening some USB webcams. Elsewhere the platform default is used.
+On Windows, live capture (`--backend auto`) tries Media Foundation for at most
+5 s and then DirectShow, because Media Foundation hangs while opening some
+cameras (see Camera controls below). Elsewhere the platform default is used.
 
 ### Static accuracy test
 
@@ -269,6 +269,47 @@ The causal Butterworth filter's coefficients depend on the sample rate. It used 
 
 `live_pipeline` and Module 2's `PoseStream` share this `DisplaySmoother`, as the mobile app does (`motionPipeline.ts` `setSmoothing`, `filters.ts` `DisplaySmoother`). On the squat baseline (21 FPS) with the old settings (median 5 + 3 Hz, no landmark smoothing) the lag drops from 200 to 170 ms and the still jitter rises from 0.33 to 0.40 deg: the filter now does what its 3 Hz say. With the new defaults (landmarks + 6 Hz) the difference is within 10 ms, because 6 Hz at 21 FPS was still fast.
 
+### Before / after (issue #79)
+
+What changed since the baseline, on the same camera (A4Tech side camera, Media Foundation, 640x480, full model, side panel on). "Before" is the baseline of #74; "after" is the live run of #76 for the loop and the two baseline recordings replayed with their frame times through the new code for the angle.
+
+| | Before | After | Source |
+|---|---|---|---|
+| FPS mean (slowest - fastest second) | 21.1 (20 - 22) | 26.2 (23 - 30) | live, 30 s |
+| Camera frames processed | 70 % | 87 % | live |
+| Inference ms mean / p95 | 30.4 / 33.8 | 28.8 / 37.0 | live |
+| Display ms mean | 14.3 | 4.9 | live |
+| Brightness range on a still scene | 114 - 147 (auto-exposure) | 158 - 160 (exposure locked at -11) | live, 30 s |
+| Jitter of the raw angle, still | 0.76 deg | 0.78 deg (unchanged by design) | replay |
+| Jitter of the displayed angle, still | 0.33 deg | 0.39 deg | replay |
+| Lag of the displayed angle, squats | 200 ms | 120 ms | replay |
+| Jitter of the angle from the smoothed landmarks, still | - | 0.40 deg | replay |
+| RMSE against the encoder | not measured | not measured | needs the brace |
+
+The displayed angle now lags 40 % less at about the same jitter, and half the jitter of the raw angle is gone before the low-pass filter (#77). The old display looked slightly calmer only because its filter was designed for 30 FPS and ran at 21 (#78).
+
+**Frame rate to write in the report.** Not "30 FPS": the processed rate per second on the team laptop (full model, 640x480, window and side panel on) is
+
+| Camera | Backend | FPS mean | Range (per second) |
+|---|---|---|---|
+| A4Tech USB2.0 PC Camera J (side camera) | Media Foundation | 26.2 | 23 - 30 |
+| Laptop camera | DirectShow | 15.0 | 14 - 16 (the camera's own limit) |
+| Logitech C270 | DirectShow | not measured yet (lens was covered) | - |
+
+The filters follow the measured rate, so the smoothing behaves the same at 15 and at 30 FPS.
+
+**Still to record.** The issue asks for the two baseline runs repeated with the new settings; they need someone in front of the camera. Same spot, light and protocol as below; the A4Tech camera is now index 2 (check with `list_cameras`), and every default (640x480, exposure lock, landmark smoothing, threaded capture) is already the new setting:
+
+```bash
+python -m module3_mediapipe_simulation.src.live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/still_a4tech_02.csv --record recordings/camera_baseline/still_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
+python -m module3_mediapipe_simulation.src.live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/squat_a4tech_02.csv --record recordings/camera_baseline/squat_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
+
+python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown
+python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown --angle filtered
+```
+
+The RMSE against the encoder comes from a Module 2 session with the brace and the camera running together (Encoder vs camera box, "Metrics on" raw and filtered).
+
 ### Camera baseline (issue #74)
 
 Measure first, then fix: every change for jitter, frame rate and focus (#75 - #78) is checked against these numbers. Each camera is measured on its own (`--camera 0`, `--camera 1`).
@@ -337,7 +378,7 @@ pip install -r requirements.txt
 - [x] Implement Butterworth filter in `angle_calculator.py` (own coefficients, difference equation and forward-backward filtering; NaN-safe)
 - [x] Implement linear interpolation in `angle_calculator.py` (own two-pointer implementation)
 - [x] Side panel with leg-shaped gauge, 10 s plot and session Min / Max / ROM in `side_panel.py`
-- [x] Display smoothing: 5-frame median + 3 Hz Butterworth, as in Module 2's camera view
+- [x] Display smoothing: One Euro landmark filter + 6 Hz Butterworth that follows the measured FPS, as in Module 2's camera view (#77, #78)
 - [x] Implement 2D schematic skeleton and HUD overlay in `simulation_renderer.py`
 - [x] Causal online Butterworth filter for live display
 - [x] OpenCV capture (camera or video file, MJPG, 1-frame buffer) in `camera_capture.py`
