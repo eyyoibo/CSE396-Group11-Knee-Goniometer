@@ -275,6 +275,24 @@ Parameters chosen on the two baseline recordings, replayed with their real frame
 - The **standard deviation** of the still run hardly changes (2.22 to 2.12 deg): it is dominated by the 7 deg drift over the minute, a slow change of the landmark positions while the brightness changed (114 - 147), not by jitter. No causal filter can remove it without lagging by seconds; the exposure lock of #75 and the new recordings of #79 address it.
 - `scripts/analyze_camera_run.py --angle raw|smoothed|filtered` measures any of the three columns.
 
+### Steady angle while the leg is still
+
+The first live tests with the landmark filter still showed a restless angle while standing still: the landmark filter removes the fast jitter, but the angle keeps wandering slowly, by about 1.7 deg within each second (up to 7.7 deg), and a number with a decimal changes on every frame. Two additions:
+
+- **Adaptive angle filter.** After the landmark filter, the displayed angle goes through a One Euro filter of its own (`DisplaySmoother`, `--angle-min-cutoff 0.2 --angle-beta 0.05`, speed smoothed at 0.3 Hz). While the knee is still its cutoff is 0.2 Hz; as soon as the knee moves the speed term opens it. A Butterworth low-pass after it only added lag, so it is off by default (`--cutoff 0`; still available, and still following the measured FPS).
+- **Steady number.** The window and the side panel print whole degrees that change only when the angle has moved by 0.8 deg or more (`SteadyReadout`). The plot, the gauge, Min / Max and the CSV keep the unrounded angle.
+
+Both baseline recordings replayed through the pipeline (still: 5 - 59 s; squats: 15 - 55 s):
+
+| Displayed angle | Swing within one second, still: median / worst | Number changes per second, still | Squat lag | Squat peak (raw 147.8 deg) |
+|---|---|---|---|---|
+| Landmarks + 6 Hz low-pass | 1.71 / 7.7 deg | every frame (1 decimal) | 120 ms | 146.7 deg |
+| Landmarks + adaptive filter (new default) | 0.84 / 3.6 deg | 1.1 | 160 ms | 146.3 deg |
+
+Module 2's **Smoothing** choices: Off (raw), Light (landmarks only: 1.8 deg / 70 ms), Medium (landmarks + adaptive, default: 0.8 deg / 120 ms), Strong (adaptive at 0.1 Hz: 0.7 deg / 160 ms). The raw angle used for the encoder comparison is never filtered.
+
+What is left is a slow wander of a few degrees over tens of seconds (the 7 deg drift of the still baseline), which no causal filter can remove without seconds of lag. It shrinks with a bigger person in the picture (closer camera, person filling most of the frame height), a true side view and good light.
+
 ### Display filter follows the measured FPS (issue #78)
 
 The causal Butterworth filter's coefficients depend on the sample rate. It used to be designed for the FPS the driver reports (30), but the baseline camera loop delivered 21: a 3 Hz filter then really cut at about 2.1 Hz and lagged more. Now the frame rate is measured from the frames' own timestamps over the last 30 frames (`RateMeter`; in a replay that is the recorded rate, not the processing speed) and `OnlineButterworthFilter.set_sample_rate` redesigns the filter when it differs from the design rate by more than 25 %:

@@ -56,6 +56,9 @@ class PanelState:
         self.history_s = history_s
         self.history: Deque[Tuple[float, float, str]] = deque()  # (time_s, angle_deg, leg)
         self.angle = self.ankle = float("nan")
+        # Whole-degree numbers on screen (landmark_filter.SteadyReadout); the
+        # plot, gauge and Min / Max use the unrounded angle.
+        self.shown = self.ankle_shown = float("nan")
         self.last_valid_angle = 0.0
         self.side = ""
         self.leg = ""  # last measured leg, kept through frames without a person
@@ -70,9 +73,18 @@ class PanelState:
 
     def update(self, t: float, angle: float, ankle: float = float("nan"), side: str = "",
                visibility: float = 0.0, fps: float = 0.0, frame_idx: int = 0,
-               direction: Optional[int] = None) -> None:
-        """Adds one frame. ``direction`` None keeps the previous drawing side."""
+               direction: Optional[int] = None, shown: Optional[float] = None,
+               ankle_shown: Optional[float] = None) -> None:
+        """
+        Adds one frame. ``direction`` None keeps the previous drawing side;
+        ``shown`` / ``ankle_shown`` are the numbers to print (default: the
+        angles rounded to whole degrees).
+        """
         self.angle, self.ankle, self.side = angle, ankle, side
+        self.shown = float(round(angle)) if shown is None and math.isfinite(angle) else (
+            float("nan") if shown is None else shown)
+        self.ankle_shown = float(round(ankle)) if ankle_shown is None and math.isfinite(
+            ankle) else (float("nan") if ankle_shown is None else ankle_shown)
         self.visibility, self.fps, self.frame_idx = visibility, fps, frame_idx
         if direction:
             self.direction = direction
@@ -224,15 +236,15 @@ def render_panel(state: PanelState, height: int) -> np.ndarray:
     side = f"{state.side.capitalize()} leg" if state.side else "No leg"
     _text(img, "KNEE ANGLE", (20, 35), 0.7, TEXT, 2)
     _text(img, side, (240, 35), 0.55, DIM)
-    _text(img, _fmt(state.angle) + " deg", (20, 100), 1.5, TEXT, 3)
+    _text(img, _fmt(state.shown, "{:.0f}") + " deg", (20, 100), 1.5, TEXT, 3)
     if not math.isfinite(state.angle):
         _text(img, "No valid pose", (200, 95), 0.6, (80, 80, 230), 2)
 
     _draw_gauge(img, state, (180.0, 265.0))
 
-    _text(img, f"Min {_fmt(state.min_angle)}   Max {_fmt(state.max_angle)}   "
-               f"ROM {_fmt(state.rom)}", (20, 455), 0.55)
-    _text(img, f"Ankle {_fmt(state.ankle, '{:+.1f}')} deg", (20, 482), 0.55)
+    _text(img, f"Min {_fmt(state.min_angle, '{:.0f}')}   Max {_fmt(state.max_angle, '{:.0f}')}"
+               f"   ROM {_fmt(state.rom, '{:.0f}')}", (20, 455), 0.55)
+    _text(img, f"Ankle {_fmt(state.ankle_shown, '{:+.0f}')} deg", (20, 482), 0.55)
     _text(img, f"Last {state.history_s:.0f} s", (20, 512), 0.45, DIM)
     _draw_plot(img, state, 45, 522, 345, 652)
     _text(img, f"FPS {state.fps:.1f}  valid {state.valid_ratio:.0%}  "

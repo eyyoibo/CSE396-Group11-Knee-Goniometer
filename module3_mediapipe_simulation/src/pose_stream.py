@@ -22,7 +22,7 @@ import numpy as np
 
 from .angle_calculator import AngleCalculator
 from .camera_controls import ControlSettings
-from .landmark_filter import LandmarkSmoother
+from .landmark_filter import ANGLE_BETA, ANGLE_MIN_CUTOFF_HZ, LandmarkSmoother
 from .live_pipeline import (
     DisplaySmoother,
     FpsMeter,
@@ -60,7 +60,7 @@ class PoseStream:
         height: int = 480,
         fps: int = 30,
         visibility: float = 0.6,
-        cutoff_hz: float = 6.0,
+        cutoff_hz: float = 0.0,
         median_window: int = 1,
         preview_width: int = 480,
         backend: str = "auto",
@@ -93,6 +93,9 @@ class PoseStream:
         self.median_window = median_window
         self.landmark_smoothing = landmark_smoothing
         self._landmark_smoother = LandmarkSmoother()
+        # adaptive angle filter (0 Hz = off), see DisplaySmoother
+        self.angle_min_cutoff_hz = ANGLE_MIN_CUTOFF_HZ
+        self.angle_beta = ANGLE_BETA
         self.rotate = rotate
         self._fs = float(fps)
         self._rate_meter = RateMeter()  # frame rate for the display filters
@@ -141,18 +144,22 @@ class PoseStream:
     def _make_filters(self) -> None:
         # Designed for the measured rate once there is one (issue #78).
         fs = self._rate_meter.rate if self._rate_meter.ready else self._fs
-        self._knee_smoother = DisplaySmoother(self.cutoff_hz, fs, self.median_window)
-        self._ankle_smoother = DisplaySmoother(self.cutoff_hz, fs, self.median_window)
+        self._knee_smoother, self._ankle_smoother = (
+            DisplaySmoother(self.cutoff_hz, fs, self.median_window,
+                            self.angle_min_cutoff_hz, self.angle_beta) for _ in range(2))
 
     def set_smoothing(self, cutoff_hz: float, median_window: int = 1,
-                      landmark_smoothing: bool = True) -> None:
+                      landmark_smoothing: bool = True,
+                      angle_min_cutoff_hz: float = ANGLE_MIN_CUTOFF_HZ,
+                      angle_beta: float = ANGLE_BETA) -> None:
         """
         Changes the display smoothing (0 Hz cutoff = no low-pass filter,
         median_window 1 = no spike removal, landmark_smoothing False = the
-        displayed angle comes from the raw landmarks). Safe to call between
-        reads.
+        displayed angle comes from the raw landmarks, angle_min_cutoff_hz 0 =
+        no adaptive angle filter). Safe to call between reads.
         """
         self.cutoff_hz, self.median_window = cutoff_hz, median_window
+        self.angle_min_cutoff_hz, self.angle_beta = angle_min_cutoff_hz, angle_beta
         if landmark_smoothing != self.landmark_smoothing:
             self._landmark_smoother.reset()
         self.landmark_smoothing = landmark_smoothing
@@ -199,8 +206,10 @@ class PoseStream:
         if self._rate_meter.ready:
             self._knee_smoother.set_rate(rate)
             self._ankle_smoother.set_rate(rate)
-        knee_f = self._knee_smoother(result.angle_smoothed_deg if result else math.nan)
-        ankle_f = self._ankle_smoother(result.ankle_smoothed_deg if result else math.nan)
+        knee_f = self._knee_smoother(result.angle_smoothed_deg if result else math.nan,
+                                     ts - self._t0)
+        ankle_f = self._ankle_smoother(result.ankle_smoothed_deg if result else math.nan,
+                                       ts - self._t0)
         fps = self._fps.tick()
         sample = {
             "t": ts,

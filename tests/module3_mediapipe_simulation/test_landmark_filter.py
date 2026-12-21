@@ -168,3 +168,56 @@ class TestPipelineUse:
         assert analyze_landmarks(_leg(vis=0.5), det, calc, 640, 480, "left").valid
         assert analyze_landmarks(None, det, calc, 640, 480, "left") is None
         assert not analyze_landmarks(_leg(vis=0.5), det, calc, 640, 480, "left").valid
+
+
+class TestSteadyReadout:
+    def test_whole_degrees_that_do_not_flicker(self):
+        from module3_mediapipe_simulation.src.landmark_filter import SteadyReadout
+
+        r = SteadyReadout(threshold=0.8)
+        shown = [r.update(v) for v in (12.4, 12.6, 12.3, 12.7, 12.5, 12.9, 13.2, 13.6)]
+        assert shown == [12, 12, 12, 12, 12, 13, 13, 13]
+        assert math.isnan(r.update(float("nan")))
+        assert r.update(40.2) == 40  # after an invalid frame: the new value at once
+
+
+class TestAdaptiveAngleFilter:
+    def _smoother(self):
+        from module3_mediapipe_simulation.src.live_pipeline import DisplaySmoother
+
+        return DisplaySmoother(0.0, 30.0, 1, angle_min_cutoff_hz=0.2, angle_beta=0.05)
+
+    def test_still_angle_is_calm_and_movement_is_followed(self):
+        rng = np.random.default_rng(4)
+        t = np.arange(0, 10, 1 / 30)
+        still = 5 + rng.normal(0, 0.6, len(t))  # standing, about +-1 deg of wander
+        s = self._smoother()
+        out = np.array([s(v, ti) for v, ti in zip(still, t)])
+        assert np.ptp(out[60:]) < 0.35 * np.ptp(still[60:])
+        # then a squat at 60 deg/s: within 3 deg of the movement after 0.5 s
+        tm = 10 + np.arange(0, 2, 1 / 30)
+        moving = 5 + 60 * (tm - 10)
+        follow = np.array([s(v, ti) for v, ti in zip(moving, tm)])
+        assert np.all(np.abs(follow[15:] - moving[15:]) < 8.0)
+        assert abs(follow[-1] - moving[-1]) < 6.0
+
+    def test_gap_restarts_the_filter(self):
+        s = self._smoother()
+        for i in range(30):
+            s(10.0, i / 30)
+        assert math.isnan(s(float("nan"), 1.0))
+        assert s(80.0, 2.0) == 80.0  # 1 s later: no blending with 10 deg
+
+    def test_without_time_it_uses_the_frame_rate(self):
+        s = self._smoother()
+        assert s(10.0) == 10.0 and abs(s(11.0) - 10.0) < 0.2
+
+
+def test_panel_prints_whole_degrees():
+    from module3_mediapipe_simulation.src.side_panel import PanelState
+
+    p = PanelState()
+    p.update(0.0, 12.46, -3.6)
+    assert p.shown == 12 and p.ankle_shown == -4 and p.angle == 12.46
+    p.update(0.1, 12.6, shown=12.0)
+    assert p.shown == 12.0

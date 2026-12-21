@@ -541,19 +541,22 @@ class MainWindow(QMainWindow):
             "Camera delay compensation: shifts camera samples earlier before pairing\n"
             "them with the encoder. Increase it until the RMSE is lowest.")
         self.smooth_combo = QComboBox()
-        # (low-pass cutoff Hz, median frames, landmark smoothing); lag and
-        # jitter measured on the still / squat baseline (Module 3 README, #77)
-        for label, data in (("Off (raw)", (0.0, 1, False)),
-                            ("Light (landmarks)", (0.0, 1, True)),
-                            ("Medium (landmarks + 6 Hz)", (6.0, 1, True)),
-                            ("Strong (landmarks + 3 Hz)", (3.0, 5, True))):
+        # (low-pass cutoff Hz, median frames, landmark smoothing, adaptive
+        # angle filter cutoff Hz (0 = off), its beta). Swing of the shown
+        # angle per second while standing still / lag in squats, measured on
+        # the baseline recordings (Module 3 README):
+        #   Light 1.8 deg / 70 ms, Medium 0.8 deg / 120 ms, Strong 0.7 deg / 160 ms
+        for label, data in (("Off (raw)", (0.0, 1, False, 0.0, 0.05)),
+                            ("Light (landmarks)", (0.0, 1, True, 0.0, 0.05)),
+                            ("Medium (steady when still)", (0.0, 1, True, 0.2, 0.05)),
+                            ("Strong (steadier, more delay)", (0.0, 1, True, 0.1, 0.03))):
             self.smooth_combo.addItem(label, data)
         self.smooth_combo.setCurrentIndex(2)
         self.smooth_combo.setToolTip(
             "Camera display smoothing. Landmarks: each body point is smoothed, more\n"
-            "when it is still and less when it moves (about 80 ms delay). Then a\n"
-            "low-pass filter (and a running median for Strong) calms the angle.\n"
-            "Stronger = smoother but more delay. The raw angle is always kept.")
+            "when it is still and less when it moves. Medium and Strong also smooth\n"
+            "the angle strongly while the knee is still and let it follow as soon as\n"
+            "it moves. Stronger = steadier but more delay. The raw angle is always kept.")
         self.smooth_combo.currentIndexChanged.connect(self._on_smoothing_changed)
         self.exposure_combo = QComboBox()
         self.exposure_combo.addItem("Lock after settling", True)
@@ -1135,11 +1138,12 @@ class MainWindow(QMainWindow):
             self.camera_status.setText("Simulated camera: left encoder + 2° bias + noise")
             self.preview_label.setText("Simulated camera — no image")
             return
-        cutoff, median, landmarks = self.smooth_combo.currentData()
+        cutoff, median, landmarks, angle_cutoff, angle_beta = self.smooth_combo.currentData()
         self._camera = CameraWorker(camera_index=int(source),
                                     side=self.side_combo.currentData(),
                                     cutoff_hz=cutoff, median_window=median,
                                     landmark_smoothing=landmarks,
+                                    angle_min_cutoff_hz=angle_cutoff, angle_beta=angle_beta,
                                     rotate=self.rotate_combo.currentData(),
                                     backend=self.backend_combo.currentData(),
                                     lock_controls=self.exposure_combo.currentData())

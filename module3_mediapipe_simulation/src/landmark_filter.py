@@ -40,6 +40,16 @@ DEFAULT_D_CUTOFF_HZ = 1.0
 # an old position is not blended into a new one.
 DEFAULT_RESET_GAP_S = 0.5
 
+# One Euro filter on the displayed knee angle (deg), after the landmark
+# filter. While the leg is still the angle wanders slowly (about 1.7 deg per
+# second with the landmark filter alone); a 0.2 Hz cutoff calms that and the
+# speed term opens the filter as soon as the knee moves. The speed (deg/s)
+# is smoothed at 0.3 Hz so jitter alone does not open it. Chosen on the
+# baseline recordings (module README).
+ANGLE_MIN_CUTOFF_HZ = 0.2
+ANGLE_BETA = 0.05
+ANGLE_D_CUTOFF_HZ = 0.3
+
 
 def _alpha(cutoff_hz: float, dt: float) -> float:
     tau = 1.0 / (2.0 * math.pi * cutoff_hz)
@@ -145,6 +155,31 @@ class LandmarkSmoother:
                 visibility=float(getattr(point, "visibility", 0.0) or 0.0),
             ))
         return out
+
+
+class SteadyReadout:
+    """
+    A whole-degree number for the screen that changes only when the angle has
+    really moved.
+
+    A number with a decimal changes on every frame even when the leg is
+    still. This shows whole degrees and moves to a new value only when the
+    angle is at least ``threshold`` away from the one shown, so a value
+    hovering around 12.5 does not flicker between 12 and 13. The plots and
+    the CSV keep the unrounded angle.
+    """
+
+    def __init__(self, threshold: float = 0.8) -> None:
+        self.threshold = threshold
+        self.shown = float("nan")
+
+    def update(self, value: float) -> float:
+        """The number to show for ``value`` (NaN stays NaN)."""
+        if not math.isfinite(value):
+            self.shown = float("nan")
+        elif not math.isfinite(self.shown) or abs(value - self.shown) >= self.threshold:
+            self.shown = float(round(value))
+        return self.shown
 
 
 class VisibilityGate:

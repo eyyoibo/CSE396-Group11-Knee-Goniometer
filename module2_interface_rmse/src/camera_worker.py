@@ -69,16 +69,17 @@ class CameraWorker(QThread):
     preview = pyqtSignal(QImage)
 
     def __init__(self, camera_index: int = 1, side: str = "auto",
-                 model_path: Optional[str] = None, cutoff_hz: float = 6.0,
+                 model_path: Optional[str] = None, cutoff_hz: float = 0.0,
                  median_window: int = 1, backend: str = "auto",
                  lock_controls: bool = True, landmark_smoothing: bool = True,
-                 rotate: int = 0, parent=None) -> None:
+                 rotate: int = 0, angle_min_cutoff_hz: float = 0.2,
+                 angle_beta: float = 0.05, parent=None) -> None:
         """
         Args:
             rotate: clockwise rotation of every frame (0, 90, 180, 270), for
                 a camera that delivers its image upside down or sideways.
-            cutoff_hz, median_window, landmark_smoothing: display smoothing,
-                see PoseStream.set_smoothing.
+            cutoff_hz, median_window, landmark_smoothing, angle_min_cutoff_hz,
+                angle_beta: display smoothing, see PoseStream.set_smoothing.
             backend: capture backend, "auto", "msmf" or "dshow".
             lock_controls: lock exposure, white balance and focus once they
                 have settled (Module 3 camera_controls); False leaves the
@@ -91,7 +92,8 @@ class CameraWorker(QThread):
         self.camera_index = camera_index
         self._side = side
         self.model_path = model_path
-        self._smoothing = (cutoff_hz, median_window, landmark_smoothing)
+        self._smoothing = (cutoff_hz, median_window, landmark_smoothing,
+                           angle_min_cutoff_hz, angle_beta)
         self._stream = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -104,12 +106,14 @@ class CameraWorker(QThread):
                 self._stream.side = side
 
     def set_smoothing(self, cutoff_hz: float, median_window: int,
-                      landmark_smoothing: bool = True) -> None:
+                      landmark_smoothing: bool = True, angle_min_cutoff_hz: float = 0.2,
+                      angle_beta: float = 0.05) -> None:
         """Display smoothing; takes effect from the next frame."""
         with self._lock:
-            self._smoothing = (cutoff_hz, median_window, landmark_smoothing)
+            self._smoothing = (cutoff_hz, median_window, landmark_smoothing,
+                               angle_min_cutoff_hz, angle_beta)
             if self._stream is not None:
-                self._stream.set_smoothing(cutoff_hz, median_window, landmark_smoothing)
+                self._stream.set_smoothing(*self._smoothing)
 
     def request_stop(self) -> None:
         """Asks the thread to stop; returns immediately."""
@@ -130,7 +134,7 @@ class CameraWorker(QThread):
 
         from module3_mediapipe_simulation.src.camera_controls import ControlSettings
 
-        cutoff, median, landmarks = self._smoothing
+        cutoff, median, landmarks = self._smoothing[:3]
         mode = "lock" if self.lock_controls else "auto"
         stream = PoseStream(source=self.camera_index, side=self._side,
                             model_path=self.model_path, cutoff_hz=cutoff, median_window=median,

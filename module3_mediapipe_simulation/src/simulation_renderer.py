@@ -146,7 +146,7 @@ class SimulationRenderer:
         cv2.rectangle(overlay, (x1, y1), (x2, y2), self.COLOR_PANEL_BG, -1)
         cv2.addWeighted(overlay, self.panel_alpha, frame, 1 - self.panel_alpha, 0, frame)
 
-        cv2.putText(frame, f"Knee Angle: {angle:.1f} deg", (x1 + 12, y1 + 30),
+        cv2.putText(frame, f"Knee Angle: {angle:.0f} deg", (x1 + 12, y1 + 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, self.COLOR_TEXT, 1)
         cv2.putText(frame, f"Visibility: {visibility:.2f}", (x1 + 12, y1 + 55),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, self.COLOR_TEXT, 1)

@@ -61,7 +61,17 @@ from .angle_calculator import (
     OnlineButterworthFilter,
     OnlineMedianFilter,
 )
-from .landmark_filter import DEFAULT_BETA, DEFAULT_MIN_CUTOFF_HZ, LandmarkSmoother
+from .landmark_filter import (
+    ANGLE_BETA,
+    ANGLE_D_CUTOFF_HZ,
+    ANGLE_MIN_CUTOFF_HZ,
+    DEFAULT_BETA,
+    DEFAULT_MIN_CUTOFF_HZ,
+    DEFAULT_RESET_GAP_S,
+    LandmarkSmoother,
+    OneEuroFilter,
+    SteadyReadout,
+)
 from .camera_controls import parse_setting
 from .pose_detector import PoseDetector, to_pixels
 
@@ -374,6 +384,8 @@ def build_run_metadata(args: argparse.Namespace, camera: Any, model_path: Path,
             "min_tracking": args.min_tracking,
             "cutoff_hz": args.cutoff,
             "median": args.median,
+            "angle_filter": {"min_cutoff_hz": args.angle_min_cutoff,
+                             "beta": args.angle_beta} if args.angle_min_cutoff > 0 else None,
             "rotate": args.rotate,
             "landmark_smoothing": None if args.no_landmark_smoothing else {
                 "min_cutoff_hz": args.landmark_min_cutoff, "beta": args.landmark_beta},
@@ -408,7 +420,7 @@ def _draw(frame: Any, renderer: Any, result: Optional[FrameAnalysis],
             cv2.line(frame, px["ankle"], px["foot"], (0, 200, 255), 3)
             cv2.circle(frame, px["foot"], 6, (0, 200, 255), -1)
             if math.isfinite(ankle_filtered):
-                cv2.putText(frame, f"Ankle: {ankle_filtered:+.1f} deg",
+                cv2.putText(frame, f"Ankle: {ankle_filtered:+.0f} deg",
                             (px["ankle"][0] + 12, px["ankle"][1] + 28),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 200, 255), 2)
         if result.valid:
@@ -453,6 +465,8 @@ class _Display:
         self.panel = PanelState() if show_panel else None
         self.panel_every = max(1, panel_every)
         self._panel_image: Any = None
+        # Whole-degree numbers that change only when the angle really moved.
+        self.knee_readout, self.ankle_readout = SteadyReadout(), SteadyReadout()
         self._poll = getattr(cv2, "pollKey", None) or (lambda: cv2.waitKey(1))
         # Resizable window: video + panel can be wider than a small screen.
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
@@ -469,7 +483,9 @@ class _Display:
 
         from .side_panel import leg_direction, render_panel
 
-        _draw(frame, self.renderer, result, filtered, fps, ankle_filtered)
+        knee_shown = self.knee_readout.update(filtered)
+        ankle_shown = self.ankle_readout.update(ankle_filtered)
+        _draw(frame, self.renderer, result, knee_shown, fps, ankle_shown)
         if hint:
             h = frame.shape[0]
             cv2.rectangle(frame, (0, h - 34), (frame.shape[1], h), (0, 0, 0), -1)
@@ -482,6 +498,7 @@ class _Display:
                 visibility=result.visibility if result else 0.0,
                 fps=fps, frame_idx=frame_idx,
                 direction=leg_direction(result.pixels) if result and result.valid else None,
+                shown=knee_shown, ankle_shown=ankle_shown,
             )
             if (self._panel_image is None or frame_idx % self.panel_every == 0
                     or self._panel_image.shape[0] != frame.shape[0]):
@@ -502,17 +519,24 @@ class _Display:
 class DisplaySmoother:
     """
     Causal display smoothing of one angle, used by the pipeline and by
-    Module 2's camera view (PoseStream): a running median removes
-    single-frame spikes, then the low-pass Butterworth filter removes the
-    remaining jitter. ``median_window`` 1 = no median, ``cutoff_hz`` 0 = no
-    low-pass filter. Call it with each new angle.
+    Module 2's camera view (PoseStream), in this order (each stage optional):
 
-    The low-pass filter follows the measured frame rate: :meth:`set_rate`
-    redesigns it when the rate differs from its design rate by more than
-    25 % (issue #78). The cutoff is limited to 0.45 x the rate.
+    1. a running median removes single-frame spikes (``median_window`` > 1);
+    2. a low-pass Butterworth filter (``cutoff_hz`` > 0) that follows the
+       measured frame rate: :meth:`set_rate` redesigns it when the rate
+       differs from its design rate by more than 25 % (issue #78), with the
+       cutoff limited to 0.45 x the rate;
+    3. an adaptive One Euro filter on the angle (``angle_min_cutoff_hz`` > 0):
+       strong smoothing while the knee is still, little lag as soon as it
+       moves. It works on the frames' real timestamps and restarts after a
+       gap of more than 0.5 s.
+
+    Call it with each new angle and the frame's time in seconds.
     """
 
-    def __init__(self, cutoff_hz: float, fs: float, median_window: int = 1) -> None:
+    def __init__(self, cutoff_hz: float, fs: float, median_window: int = 1,
+                 angle_min_cutoff_hz: float = 0.0, angle_beta: float = ANGLE_BETA,
+                 angle_d_cutoff_hz: float = ANGLE_D_CUTOFF_HZ) -> None:
         self.median = OnlineMedianFilter(median_window) if median_window > 1 else None
         self.low_pass: Optional[OnlineButterworthFilter] = None
         if cutoff_hz > 0:
@@ -520,11 +544,27 @@ class DisplaySmoother:
             self.low_pass = OnlineButterworthFilter(
                 cutoff_hz=min(cutoff_hz, MAX_CUTOFF_RATIO * fs), fs=fs)
             self.low_pass.cutoff_hz = cutoff_hz  # what set_rate aims for
+        self.adaptive: Optional[OneEuroFilter] = None
+        if angle_min_cutoff_hz > 0:
+            self.adaptive = OneEuroFilter(angle_min_cutoff_hz, angle_beta, angle_d_cutoff_hz)
+        self._fs = fs if fs > 0 else 30.0
+        self._t = 0.0  # own clock when the caller gives no time
+        self._last_valid_t = -math.inf
 
-    def __call__(self, value: float) -> float:
+    def __call__(self, value: float, t: Optional[float] = None) -> float:
+        if t is None:
+            self._t += 1.0 / self._fs
+            t = self._t
         if self.median is not None:
             value = self.median.update(value)
-        return self.low_pass.update(value) if self.low_pass is not None else value
+        if self.low_pass is not None:
+            value = self.low_pass.update(value)
+        if self.adaptive is not None and math.isfinite(value):
+            if t - self._last_valid_t > DEFAULT_RESET_GAP_S:
+                self.adaptive.reset()  # do not blend in an angle from before a gap
+            self._last_valid_t = t
+            value = self.adaptive.update(value, t)
+        return value
 
     def set_rate(self, fs: float) -> bool:
         """Measured frame rate (Hz); True if the low-pass filter was redesigned."""
@@ -570,8 +610,10 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
 
     calculator = AngleCalculator()
     fs = camera.fps or 30.0
-    knee_smoother = DisplaySmoother(args.cutoff, fs, args.median)
-    ankle_smoother = DisplaySmoother(args.cutoff, fs, args.median)
+    knee_smoother = DisplaySmoother(args.cutoff, fs, args.median,
+                                    args.angle_min_cutoff, args.angle_beta)
+    ankle_smoother = DisplaySmoother(args.cutoff, fs, args.median,
+                                     args.angle_min_cutoff, args.angle_beta)
     rate_meter = RateMeter()
     landmark_smoother = None if args.no_landmark_smoothing else LandmarkSmoother(
         args.landmark_min_cutoff, args.landmark_beta)
@@ -620,8 +662,10 @@ def _process_frames(args: argparse.Namespace, camera: Any, detector: PoseDetecto
             if rate_meter.ready:
                 knee_smoother.set_rate(rate)
                 ankle_smoother.set_rate(rate)
-            filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"))
-            ankle_filtered = ankle_smoother(result.ankle_smoothed_deg if result else float("nan"))
+            filtered = knee_smoother(result.angle_smoothed_deg if result else float("nan"),
+                                     rel_ts)
+            ankle_filtered = ankle_smoother(
+                result.ankle_smoothed_deg if result else float("nan"), rel_ts)
             fps = fps_meter.tick()
             timing.fps = fps
 
@@ -741,16 +785,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--visibility", type=float, default=0.6, help="min landmark visibility")
     p.add_argument("--min-detection", type=float, default=0.5)
     p.add_argument("--min-tracking", type=float, default=0.5)
-    # Defaults from the baseline recordings (README, issue #77): the landmark
-    # filter halves the jitter of the raw angle with 80 ms of lag; a 6 Hz
-    # low-pass after it adds 30 ms, a median of 5 frames another 90 ms.
+    # Defaults from the baseline recordings (README): the landmark filter
+    # halves the jitter of the raw angle (issue #77); the adaptive angle
+    # filter halves the slow wander that is left while the leg is still,
+    # for 50 ms more lag in movement. A low-pass or a median on top only
+    # adds lag.
     p.add_argument("--landmark-min-cutoff", type=float, default=DEFAULT_MIN_CUTOFF_HZ,
                    help="One Euro cutoff of a still landmark (Hz); lower = smoother")
     p.add_argument("--landmark-beta", type=float, default=DEFAULT_BETA,
                    help="One Euro speed coefficient; higher = less lag in fast movement")
     p.add_argument("--no-landmark-smoothing", action="store_true",
                    help="compute the displayed angle from the raw landmarks")
-    p.add_argument("--cutoff", type=float, default=6.0,
+    p.add_argument("--angle-min-cutoff", type=float, default=ANGLE_MIN_CUTOFF_HZ,
+                   help="adaptive angle filter: cutoff while the knee is still "
+                        "(Hz, 0 = off; lower = calmer)")
+    p.add_argument("--angle-beta", type=float, default=ANGLE_BETA,
+                   help="adaptive angle filter: speed coefficient (higher = less lag)")
+    p.add_argument("--cutoff", type=float, default=0.0,
                    help="display low-pass cutoff (Hz, 0 = off)")
     p.add_argument("--median", type=int, default=1,
                    help="display median window in frames (1 = off)")
