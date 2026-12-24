@@ -212,8 +212,10 @@ def one_euro() -> List[str]:
     lines = []
 
     def signal(k: int, scale: float) -> float:
+        # Rounded: sin() and gauss() differ in the last bit between C libraries, and the
+        # inputs must be the same on every platform.
         step = scale if 60 <= k < 90 else 0.0
-        return scale * math.sin(k / 15.0) + step + rng.gauss(0.0, 0.01 * scale)
+        return round(scale * math.sin(k / 15.0) + step + rng.gauss(0.0, 0.01 * scale), 9)
 
     for params, scale in (((1.0, 2.0, 1.0), 0.3), ((0.2, 0.05, 0.3), 90.0), ((1.6, 0.0, 1.0), 1.0)):
         f = hold.OneEuroFilter(*params)
