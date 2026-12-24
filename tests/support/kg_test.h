@@ -66,7 +66,7 @@ static inline int kg_test_result(const char *name)
 
 #ifdef KG_GOLDEN_DIR
 
-#define KG_GOLDEN_FIELDS 16
+#define KG_GOLDEN_FIELDS 64
 
 typedef struct {
     FILE *file;
@@ -120,6 +120,23 @@ static inline bool kg_golden_next(kg_golden_t *golden)
     fclose(golden->file);
     golden->file = NULL;
     return false;
+}
+
+/** Field @p i as a number; fails the test if the line is shorter. */
+static inline double kg_golden_number(const kg_golden_t *golden, int i)
+{
+    return CHECK(i < golden->count) ? strtod(golden->field[i], NULL) : NAN;
+}
+
+/** Compares @p count numbers with the fields from @p first on, to 1e-9. */
+static inline void kg_golden_compare(const kg_golden_t *golden, int first, const double *actual,
+                                     int count)
+{
+    for (int i = 0; i < count; i++) {
+        if (!CHECK_NEAR(actual[i], kg_golden_number(golden, first + i), 1e-9)) {
+            printf("        line %d of the golden file, field %d\n", golden->line, first + i);
+        }
+    }
 }
 
 /** Decodes a hex field ("-" = empty) and appends a NUL; returns the length. */

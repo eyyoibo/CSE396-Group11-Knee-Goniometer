@@ -36,4 +36,7 @@ bool kg_parse_double(kg_span_t text, double *out);
  */
 size_t kg_format_g(double value, int precision, char *out, size_t capacity);
 
+/** The same for "%.*f". */
+size_t kg_format_f(double value, int decimals, char *out, size_t capacity);
+
 #endif /* KG_TEXT_H */
