@@ -119,6 +119,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
         "modules/videoio/src/plugin_writer_api.hpp|3c075a5da3fa66cb954b9eaa164e1b1b9fe0af7ef19ac426dfe1ad212658274c"
         "modules/videoio/include/opencv2/videoio/utils.private.hpp|fae0721a70815121d7a1a124108a3314a14aa344376c7d95608f9f916ccc73a3"
         "modules/core/include/opencv2/core/utils/configuration.private.hpp|ee1ad185d4500def5c9b2de6c202128d2b39bbfc30235d311817776e4203f375"
+        "modules/core/include/opencv2/core/llapi/llapi.h|6e88f44979ceabf8e93ce3a0ed7dc89d72ebe09728bb8c3f78ea6ac2e823afdf"
         "LICENSE|cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30")
         string(REPLACE "|" ";" entry ${entry})
         list(GET entry 0 path)
