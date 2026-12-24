@@ -14,6 +14,7 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import importlib.util
+import json
 import math
 import sys
 from pathlib import Path
@@ -27,6 +28,8 @@ sys.path.insert(0, str(ROOT))
 
 from module3_mediapipe_simulation.src import camera_controls as cc  # noqa: E402
 from module3_mediapipe_simulation.src import landmark_filter as lf  # noqa: E402
+from module3_mediapipe_simulation.src import live_pipeline as lp  # noqa: E402
+from module3_mediapipe_simulation.src import side_panel as sp  # noqa: E402
 from module3_mediapipe_simulation.src.angle_calculator import (  # noqa: E402
     AngleCalculator, OnlineButterworthFilter, OnlineMedianFilter,
     butterworth_lowpass_coefficients)
@@ -309,7 +312,163 @@ trace n total: n calls of apply_controls, then restore_auto up to total calls
   G prop value | S prop value accepted | R ok blue green red | C time""", out)
 
 
+SIDES = {"": -1, "auto": -1, "left": 0, "right": 1}
+LEG = (23, 24, 25, 26, 27, 28, 31, 32)  # hips, knees, ankles, toes
+
+
+def leg_analysis() -> None:
+    """Walking legs with fading visibilities, lost persons and points on top of each other."""
+    rng, out = np.random.default_rng(15), []
+    for side, threshold, smooth in (("auto", 0.6, True), ("left", 0.6, False),
+                                    ("right", 0.1, True)):
+        det, calc, rec, n = PoseDetector(), AngleCalculator(), [], 120
+        base, vis = rng.uniform(0.2, 0.8, (8, 2)), rng.uniform(0.4, 1.0, 8)
+        for i in range(n):
+            if i in (30, 31, 80):
+                assert lp.analyze_landmarks(None, det, calc, 1280, 720, side, threshold) is None
+                rec.append(0)
+                continue
+            base += rng.normal(0, 0.01, (8, 2))
+            vis = np.clip(vis + rng.normal(0, 0.08, 8), 0.0, 1.0)
+            lms = [SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.2) for _ in range(33)]
+            for k, index in enumerate(LEG):
+                lms[index] = SimpleNamespace(x=float(base[k, 0]), y=float(base[k, 1]), z=0.0,
+                                             visibility=float(vis[k]))
+            if i % 17 == 0:
+                lms[25] = lms[27] = SimpleNamespace(x=0.5, y=0.5, z=0.0, visibility=0.9)
+            soft = None
+            if smooth:
+                soft = [SimpleNamespace(x=p.x + 0.01, y=p.y * 0.99, z=0.0,
+                                        visibility=p.visibility) for p in lms]
+            r = lp.analyze_landmarks(lms, det, calc, 1280, 720, side, threshold, soft)
+            rec += [1, *[v for k in LEG for v in (lms[k].x, lms[k].y, lms[k].visibility)],
+                    SIDES[r.side], r.visibility, r.valid, r.ankle_valid, r.angle_deg,
+                    r.ankle_deg, r.angle_smoothed_deg, r.ankle_smoothed_deg,
+                    *[v for k in ("hip", "knee", "ankle", "foot") for v in r.pixels[k]]]
+        out.append(line("leg", SIDES[side], threshold, smooth, n, *rec))
+    write("leg_analysis.txt", """leg side(-1 = auto) threshold smoothed frames, then per frame:
+  0 = nobody | 1 (x y visibility)[left and right hip, knee, ankle, toe]
+  side visibility valid ankle_valid knee ankle knee_smoothed ankle_smoothed
+  (x y)[hip knee ankle foot]
+size 1280 x 720; smoothed landmarks = (x + 0.01, y * 0.99)""", out)
+
+
+def display() -> None:
+    rng, out = np.random.default_rng(16), []
+    for cutoff, fs, median, min_cutoff, beta in (
+            (0.0, 30.0, 1, 0.2, 0.05), (6.0, 30.0, 1, 0.2, 0.05), (3.0, 21.0, 5, 0.0, 0.05),
+            (6.0, 10.0, 3, 0.5, 0.1), (6.0, 240.0, 1, 0.0, 0.05), (0.0, 0.0, 1, 0.0, 0.0)):
+        s, meter, t, rec, n = lp.DisplaySmoother(cutoff, fs, median, min_cutoff, beta), \
+            lp.RateMeter(), 0.0, [], 150
+        for i in range(n):
+            t += {50: 0.6, 100: 0.5}.get(i, float(rng.uniform(0.03, 0.05 if i < 75 else 0.09)))
+            value = NAN if i in (0, 20, 21, 90, 91, 92, 93, 94) else \
+                float(40 + 30 * math.sin(i / 12) + rng.normal(0, 1))
+            rate = meter.tick(t)
+            changed = s.set_rate(rate) if meter.ready else False
+            rec += [t, value, rate, meter.ready, changed, s(value, t)]
+        out.append(line("display", cutoff, fs, median, min_cutoff, beta, n, *rec))
+    s = lp.DisplaySmoother(3.0, 30.0, 5)
+    values = [45.0] * 8 + [100.0, NAN] + [50.0] * 8
+    out.append(line("clockless", 3.0, 30.0, 5, len(values), *[w for v in values
+                                                              for w in (v, s(v))]))
+    s = lp.DisplaySmoother(0.0, 30.0, 1, 0.2, 0.05)
+    out.append(line("clockless", 0.0, 30.0, 1, len(values), *[w for v in values
+                                                              for w in (v, s(v))]))
+    write("display.txt", """display cutoff fs median min_cutoff beta frames, then per frame:
+  t value rate ready redesigned expected
+clockless cutoff fs median n (value expected)[n]
+  no times given; without a low-pass the angle filter is on (0.2, 0.05)""", out)
+
+
+def panel() -> None:
+    rng, out = np.random.default_rng(17), []
+    state, rec, n, t = sp.PanelState(), [], 700, 0.0
+    for i in range(n):
+        t += float(rng.uniform(0.01, 0.05))
+        side = "" if i % 41 == 0 else "left" if 300 <= i < 500 else "right"
+        angle = NAN if side == "" or i % 23 == 0 else float(rng.uniform(-5, 160))
+        direction = [None, 1, -1][int(rng.integers(0, 3))]
+        if i == 200:
+            state.reset_range()
+        state.update(t, angle, side=side, direction=direction, shown=0.0, ankle_shown=0.0)
+        rec += [t, angle, SIDES[side], direction or 0, state.min_angle, state.max_angle,
+                state.rom, state.valid_ratio, len(state.history), state.history[0][0],
+                SIDES[state.leg], state.direction, state.last_valid_angle]
+    out.append(line("panel", n, *rec))
+    for _ in range(40):
+        hip, knee, ankle = (tuple(map(float, p)) for p in rng.uniform(0, 400, (3, 2)))
+        if _ < 8:  # almost straight
+            hip, ankle = (knee[0], knee[1] - 100), (knee[0] + _ * 1.5, knee[1] + 100)
+        out.append(line("direction", *hip, *knee, *ankle, sp.leg_direction(
+            {"hip": hip, "knee": knee, "ankle": ankle}) or 0))
+    for angle in (0.0, 12.5, 90.0, 147.0, 180.0):
+        for direction in (1, -1):
+            p = sp.leg_points(angle, (180.0, 265.0), 95.0, 105.0, direction)
+            out.append(line("points", angle, direction,
+                            *[v for k in ("hip", "knee", "ankle", "toe") for v in p[k]]))
+    write("panel.txt", """panel frames, then per frame (Min / Max reset before frame 200):
+  t angle side direction, then min max rom valid_ratio count oldest_t leg direction last_valid
+direction hip knee ankle expected
+points angle direction (x y)[hip knee ankle toe], knee at (180, 265), thigh 95, shank 105""", out)
+
+
+class _RunCamera:
+    """What build_run_metadata() asks the camera."""
+
+    backend_name, width, height, fps, frames_skipped = "DSHOW", 640, 480, 29.97003, 12
+
+    def control_summary(self) -> Any:
+        return cc.ControlReport({
+            "exposure": cc.ControlResult("locked", -6.0, "value reported by auto-exposure"),
+            "white_balance": cc.ControlResult("unsupported", None,
+                                              "driver has no white balance control"),
+            "focus": cc.ControlResult("auto")}).as_dict()
+
+
+def run_log() -> None:
+    rng, out = np.random.default_rng(18), []
+    for value in (0.0, 1.0, -6.0, 0.1, 0.05, 29.97, 1 / 3, 1e-4, 1.5e-5, 123456789.0, 1e15, 1e16,
+                  2.5e22, 5e-324, 1.7976931348623157e308, 0.30000000000000004, 100.0, 4500.0):
+        out.append(f"number {tok(value)} |{json.dumps(value)}")
+    for i in range(30):
+        leg, v = None, [float(x) for x in rng.uniform(-20, 160, 16)]
+        if i % 5:
+            leg = lp.FrameAnalysis(
+                side="left" if i % 2 else "right", visibility=v[0] / 160, angle_deg=v[1],
+                valid=i % 3 > 0, pixels={}, ankle_deg=v[2] if i % 4 else NAN,
+                ankle_valid=i % 4 > 0, angle_smoothed_deg=v[3],
+                landmark_visibility={"hip": v[4] / 160, "knee": v[5] / 160, "ankle": v[6] / 160})
+        timing = lp.FrameTiming(*v[7:13]) if i % 7 else None
+        filtered = v[13] if i % 6 else NAN
+        row = lp._csv_row(i / 29.7, i, leg, leg.angle_deg if leg else NAN, filtered, v[14], timing)
+        out.append(line("csv", i / 29.7, i, filtered, v[14], int(leg is not None), *v[:7],
+                        i % 2, int(i % 3 > 0), int(i % 4 > 0), int(timing is not None), *v[7:13])
+                   + " |" + ",".join(map(str, row)))
+    out.append("header |" + ",".join(lp.CSV_COLUMNS))
+    write("run_log.txt", """number value |JSON text
+csv t frame filtered ankle_filtered has_leg v0..v6 is_left valid ankle_valid has_timing timing[6] |row
+  v: visibility * 160, knee, ankle (missing if not ankle_valid), knee smoothed,
+  visibility of hip, knee, ankle * 160
+header |first line""", out)
+
+    parse = lp.build_arg_parser().parse_args
+    first = parse(["--camera", "2", "--csv", "x.csv", "--exposure", "-6", "--note",
+                   'lab "A", ışık 3 m \\ 😀\t.'])
+    second = parse(["--video", "klasör/a.mp4", "--timestamps", "a.csv", "--side", "left",
+                    "--no-display", "--no-landmark-smoothing", "--angle-min-cutoff", "0",
+                    "--cutoff", "6", "--median", "5", "--rotate", "180", "--record", "b.mp4"])
+    plain = SimpleNamespace(backend_name="FFMPEG", width=1280, height=720, fps=21.4)
+    for name, args, camera in (("run_info_1.json", first, _RunCamera()),
+                               ("run_info_2.json", second, plain)):
+        meta = lp.build_run_metadata(args, camera, Path("models/pose_landmarker_full.task"),
+                                     1176, 54.98765, "2026-12-15T10:00:00+03:00")
+        del meta["versions"]  # not the same in Python and C
+        (OUT / name).write_text(json.dumps(meta, indent=2) + "\n", encoding="ascii", newline="\n")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for generate in (angles, filters, visibility, smoother, camera_policy):
+    for generate in (angles, filters, visibility, smoother, camera_policy, leg_analysis, display,
+                     panel, run_log):
         generate()

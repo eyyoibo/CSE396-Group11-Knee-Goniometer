@@ -1,0 +1,43 @@
+{
+  "started_at": "2026-12-15T10:00:00+03:00",
+  "note": "",
+  "source": {
+    "kind": "video",
+    "camera_index": null,
+    "video_path": "klas\u00f6r/a.mp4",
+    "timestamps": "a.csv",
+    "backend": "FFMPEG",
+    "backend_requested": "auto"
+  },
+  "camera_controls": {},
+  "requested": {
+    "width": 640,
+    "height": 480,
+    "fps": 30
+  },
+  "actual": {
+    "width": 1280,
+    "height": 720,
+    "driver_fps": 21.4
+  },
+  "model": "pose_landmarker_full.task",
+  "settings": {
+    "side": "left",
+    "visibility": 0.6,
+    "min_detection": 0.5,
+    "min_tracking": 0.5,
+    "cutoff_hz": 6.0,
+    "median": 5,
+    "angle_filter": null,
+    "rotate": 180,
+    "landmark_smoothing": null,
+    "display": false,
+    "panel": false,
+    "record": "b.mp4"
+  },
+  "result": {
+    "frames": 1176,
+    "duration_s": 54.988,
+    "frames_skipped": 0
+  }
+}

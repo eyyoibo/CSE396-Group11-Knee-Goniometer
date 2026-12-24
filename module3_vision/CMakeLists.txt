@@ -17,7 +17,12 @@ target_link_libraries(kg_vision_fake
 
 # MediaPipe is loaded at run time; download_deps.cmake installs it.
 add_library(kg_vision_core STATIC
+    src/display_smoother.c
+    src/leg_analysis.c
+    src/panel_state.c
+    src/pipeline_options.c
     src/pose_landmarker.c
+    src/run_log.c
     src/runtime_files.c
     ${CMAKE_SOURCE_DIR}/tools/common/tool_util.c)
 target_include_directories(kg_vision_core

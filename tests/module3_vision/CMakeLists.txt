@@ -4,9 +4,10 @@ kg_add_test(test_fake_pose_stream
     LIBRARIES kg_vision_fake)
 
 # The part of the pipeline that needs no OpenCV.
-kg_add_test(test_pose_landmarker
-    SOURCES test_pose_landmarker.c
-    LIBRARIES kg_vision_core)
+foreach(name pose_landmarker leg_analysis display_smoother panel_state run_log)
+    kg_add_test(test_${name} SOURCES test_${name}.c LIBRARIES kg_vision_core)
+    target_include_directories(test_${name} PRIVATE ${CMAKE_SOURCE_DIR}/tests/core)
+endforeach()
 
 # Camera analysis tools (tools/analyze_static_holds.c, tools/analyze_camera_run.c).
 set(KG_TOOLS_COMMON ${CMAKE_SOURCE_DIR}/tools/common)

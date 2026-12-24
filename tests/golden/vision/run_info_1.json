@@ -1,0 +1,65 @@
+{
+  "started_at": "2026-12-15T10:00:00+03:00",
+  "note": "lab \"A\", \u0131\u015f\u0131k 3 m \\ \ud83d\ude00\t.",
+  "source": {
+    "kind": "camera",
+    "camera_index": 2,
+    "video_path": null,
+    "timestamps": null,
+    "backend": "DSHOW",
+    "backend_requested": "auto"
+  },
+  "camera_controls": {
+    "exposure": {
+      "mode": "locked",
+      "value": -6.0,
+      "detail": "value reported by auto-exposure"
+    },
+    "white_balance": {
+      "mode": "unsupported",
+      "value": null,
+      "detail": "driver has no white balance control"
+    },
+    "focus": {
+      "mode": "auto",
+      "value": null,
+      "detail": ""
+    }
+  },
+  "requested": {
+    "width": 640,
+    "height": 480,
+    "fps": 30
+  },
+  "actual": {
+    "width": 640,
+    "height": 480,
+    "driver_fps": 29.97
+  },
+  "model": "pose_landmarker_full.task",
+  "settings": {
+    "side": "auto",
+    "visibility": 0.6,
+    "min_detection": 0.5,
+    "min_tracking": 0.5,
+    "cutoff_hz": 0.0,
+    "median": 1,
+    "angle_filter": {
+      "min_cutoff_hz": 0.2,
+      "beta": 0.05
+    },
+    "rotate": 0,
+    "landmark_smoothing": {
+      "min_cutoff_hz": 1.0,
+      "beta": 2.0
+    },
+    "display": true,
+    "panel": true,
+    "record": null
+  },
+  "result": {
+    "frames": 1176,
+    "duration_s": 54.988,
+    "frames_skipped": 12
+  }
+}
