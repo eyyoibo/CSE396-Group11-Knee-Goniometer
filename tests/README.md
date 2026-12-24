@@ -26,6 +26,8 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 |---|---|---|
 | `module1_hardware_encoder/test_packet_core.c` | Module 1 | CRC-16/CCITT-FALSE (reference vector `0x29B1`), pulse-to-angle conversion at the issue_04 bench angles, zero offset, direction and brace ratio, clamping, the 28-byte packet layout, `config.h` / `telemetry_packet.h` consistency |
 | `module2_interface_rmse/test_analysis_engine.py` | Module 2 | Sliding-window RMSE / MAE, Bland-Altman bias, SD and limits of agreement, NaN masking, peak discrepancy at maximum flexion, PNG export of the figure |
+| `module2_interface_rmse/test_analysis_engine_infinity.py` | Module 2 | Infinite angles count as missing in every agreement figure |
+| `module2_interface_rmse/test_csv_logger.py` | Module 2 | Recording file: name, header, rows, characters a file name cannot have |
 | `module2_interface_rmse/test_comparison.py` | Module 2 | Encoder history on the PC clock, linear interpolation, camera pairing, window and session statistics, peak discrepancy |
 | `module2_interface_rmse/test_link_stats.py` | Module 2 | Packet rate, sequence gaps, loss percentage, device restart detection, timestamp spacing |
 | `module2_interface_rmse/test_pose_retarget.py` | Module 2 | Camera landmarks to figure pose: round trip, mirrored person, hidden joints, fixed body size, smoothing |
@@ -41,9 +43,16 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `module3_mediapipe_simulation/test_side_panel.py` | Module 3 | Leg gauge geometry and bending side, panel state (Min / Max / ROM, 10 s history, valid ratio), panel drawing, display smoothing (median + low-pass), video + panel window and keys with OpenCV's window functions faked |
 | `core/test_protocol.c` | libkg | Packet decoding and encoding, stream framing, against `golden/packets.txt` and `golden/stream.txt` |
 | `core/test_commands.c` | libkg | Device command builders, parser and descriptions, against `golden/commands.txt`; limits equal to `config.h`; comma locales |
+| `core/test_agreement.c` | libkg | MAE, RMSE, Bland-Altman and peak discrepancy, missing and infinite values |
+| `core/test_comparison.c` | libkg | Encoder history (jitter, gaps, restart, timestamp wrap), camera pairing, sliding window, full buffers |
+| `core/test_link_stats.c` | libkg | Packet rate, losses, restarts, wraps; a damaged byte stream through the decoder |
+| `core/test_session_csv.c` | libkg | Text of the recordings: rows, file names, small buffers, comma locales |
+| `core/test_body_motion.c` | libkg | Skeleton of the 3D character: hysteresis, hold and rest, root and ground, hinge knee, broken coordinates |
+| `core/test_figure.c` | libkg | Leg geometry, poses, orbit camera, leg dragging |
+| `core/test_retarget.c` | libkg | Camera landmarks to figure pose, smoothing, legs outside the frame |
 | `core/test_one_euro.c` | libkg | One Euro filter against both Python versions (`golden/one_euro.txt`), NaN, no time step |
 | `module3_vision/test_fake_pose_stream.cpp` | Module 3 | The fake camera follows the contract in `kg_vision/pose_stream.hpp` |
-| `shared/test_golden_bridge.py` | Shared | The Python modules, including those that call libkg, reproduce the golden data exactly |
+| `shared/test_golden_bridge.py` | Shared | The Python modules, including those that call libkg, reproduce the golden data (integers and text exactly, results of `sin()`, `exp()` and the like to 1e-9) |
 | `shared/test_packet_parser.py` | Shared | 28-byte packet parsing, CRC verification, header search, malformed input rejection |
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
 | `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |

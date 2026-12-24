@@ -56,6 +56,11 @@ This module provides a responsive PyQt6 desktop application designed to acquire,
 | `src/link_stats.py` | Packet rate, loss, CRC errors, device restarts and timestamp spacing |
 | `src/csv_logger.py` | Buffered CSV file writer with automatic session timestamping |
 
+The calculations of `analysis_engine.py`, `comparison.py`, `link_stats.py`,
+`csv_logger.py`, `body_motion.py`, `figure3d.py` and `pose_retarget.py` are done by the C
+library libkg ([`../core/`](../core/)); `src/kg_types.py` has the C types they share. Run
+`run\build_native.bat` first.
+
 ## Mathematical Formulations
 
 ### Sliding-Window Root Mean Square Error (RMSE)
