@@ -57,7 +57,7 @@ static void test_golden(void)
             const kg_point2_t knee = { 180.0, 265.0 };
             kg_point2_t p[KG_LEG_POINTS];
             const double angle = golden_number(&g);
-            kg_leg_points(angle, knee, 95.0, 105.0, golden_int(&g), p);
+            kg_panel_leg_points(angle, knee, 95.0, 105.0, golden_int(&g), p);
             for (int k = 0; k < KG_LEG_POINTS; k++) {
                 check_near(p[k].x, golden_number(&g), 1e-9, "x", g.line);
                 check_near(p[k].y, golden_number(&g), 1e-9, "y", g.line);

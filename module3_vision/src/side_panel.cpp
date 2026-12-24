@@ -79,11 +79,11 @@ void draw_gauge(cv::Mat &img, const kg_panel_state_t &state)
 
     for (const double limit : { state.min_angle, state.max_angle }) { // range since the start
         if (std::isfinite(limit)) {
-            kg_leg_points(limit, knee, kThigh, kShank, state.direction, p);
+            kg_panel_leg_points(limit, knee, kThigh, kShank, state.direction, p);
             cv::line(img, rounded(knee), rounded(p[KG_LEG_ANKLE]), kGhost, 2, cv::LINE_AA);
         }
     }
-    kg_leg_points(angle, knee, kThigh, kShank, state.direction, p);
+    kg_panel_leg_points(angle, knee, kThigh, kShank, state.direction, p);
     const cv::Scalar &color = valid ? kLeg : kLegInvalid;
     draw_limb(img, p[KG_LEG_HIP], knee, 17, 13, color);
     draw_limb(img, knee, p[KG_LEG_ANKLE], 12, 7, color);

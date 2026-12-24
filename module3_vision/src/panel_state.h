@@ -89,8 +89,8 @@ int kg_leg_direction(const kg_point2_t pixels[KG_LEG_POINTS]);
  * and turns by the angle towards @p direction. The foot is perpendicular to the
  * shank and points away from the bending side.
  */
-void kg_leg_points(double angle_deg, kg_point2_t knee, double thigh, double shank, int direction,
-                   kg_point2_t out[KG_LEG_POINTS]);
+void kg_panel_leg_points(double angle_deg, kg_point2_t knee, double thigh, double shank,
+                         int direction, kg_point2_t out[KG_LEG_POINTS]);
 
 #ifdef __cplusplus
 }

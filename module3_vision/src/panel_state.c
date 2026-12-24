@@ -120,8 +120,8 @@ int kg_leg_direction(const kg_point2_t pixels[KG_LEG_POINTS])
     return cross > 0.0 ? 1 : -1;
 }
 
-void kg_leg_points(double angle_deg, kg_point2_t knee, double thigh, double shank, int direction,
-                   kg_point2_t out[KG_LEG_POINTS])
+void kg_panel_leg_points(double angle_deg, kg_point2_t knee, double thigh, double shank,
+                         int direction, kg_point2_t out[KG_LEG_POINTS])
 {
     const double a = angle_deg * RADIANS_PER_DEGREE;
     const double sx = direction * sin(a), sy = cos(a); /* unit vector along the shank */
