@@ -56,6 +56,16 @@ Known and left alone: the firmware's own parser accepts trailing text (`R50abc`,
 `C1x`) and refuses lowercase letters; libkg, like the Python code, does the
 opposite. The hosts only send lines that both accept.
 
+## Camera contract
+
+`kg_vision/pose_stream.hpp` was reviewed and accepted by the vision branch. Agreed:
+
+- Every `std::string` is UTF-8 (paths, messages, camera labels). The interface
+  converts with `QString::toUtf8()` / `fromUtf8()`; a path with a letter such as
+  "ğ" belongs in the tests of stage 4.
+- `read()` throws `std::runtime_error` when the camera is gone for good; the
+  interface shows the message and stops the camera thread.
+
 ## Third-party code
 
 None added so far. Build tools and Qt come from MSYS2 packages; nothing is copied

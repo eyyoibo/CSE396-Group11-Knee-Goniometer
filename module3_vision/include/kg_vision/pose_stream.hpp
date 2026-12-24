@@ -18,6 +18,13 @@
  * the desktop's camera thread holds a lock around every call. open() and
  * read() block, so neither belongs on a GUI thread.
  *
+ * Text: every std::string here is UTF-8, in both directions: model_path, the
+ * video file in source, backend, the text returned by open(), exception
+ * messages and camera labels. Paths may contain non-ASCII letters, and on
+ * Windows the narrow file functions expect the ANSI code page instead, so the
+ * implementation has to convert a path before it opens the file. Qt code uses
+ * QString::toUtf8() / fromUtf8(), not toLocal8Bit().
+ *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
