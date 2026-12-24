@@ -26,13 +26,17 @@ Two command families share the same byte stream:
 The firmware applies a line command to its live state; nothing is written to
 flash, so a power cycle returns to the ``config.h`` defaults.
 
-Pure stdlib and side-effect free, so both the GUI and the built-in ESP32
-simulator use it and the unit tests cover it without hardware.
+Side-effect free, so both the GUI and the built-in ESP32 simulator use it and
+the unit tests cover it without hardware. The work is done by libkg
+(core/src/commands.c); this module only converts between Python and C types.
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import ctypes
 from typing import Any, Optional, Tuple
+
+from shared import libkg
 
 # ----------------------------------------------------------------------
 # Single-byte commands (unchanged legacy protocol)
@@ -72,9 +76,39 @@ class CommandError(ValueError):
     """A command value is outside the range the firmware accepts."""
 
 
-def _check_range(name: str, value: Any, low: Any, high: Any) -> None:
-    if not low <= value <= high:
-        raise CommandError(f"{name} must be between {low} and {high}, got {value}")
+class _Command(ctypes.Structure):
+    """kg_command_t"""
+    _fields_ = [("letter", ctypes.c_char), ("value", ctypes.c_int32), ("left", ctypes.c_int32),
+                ("right", ctypes.c_int32), ("ratio", ctypes.c_double)]
+
+
+_BUFFER_SIZE = 32  # KG_COMMAND_MAX
+_build_rate = libkg.function("kg_command_build_rate", ctypes.c_int, ctypes.c_int32,
+                             ctypes.c_char_p, ctypes.c_size_t)
+_build_filter = libkg.function("kg_command_build_filter", ctypes.c_int, ctypes.c_int32,
+                               ctypes.c_char_p, ctypes.c_size_t)
+_build_ratio = libkg.function("kg_command_build_ratio", ctypes.c_int, ctypes.c_double,
+                              ctypes.c_char_p, ctypes.c_size_t)
+_build_direction = libkg.function("kg_command_build_direction", ctypes.c_int, ctypes.c_int32,
+                                  ctypes.c_int32, ctypes.c_char_p, ctypes.c_size_t)
+_build_clamp = libkg.function("kg_command_build_clamp", ctypes.c_int, ctypes.c_bool,
+                              ctypes.c_char_p, ctypes.c_size_t)
+_parse = libkg.function("kg_command_parse", ctypes.c_int, ctypes.c_char_p,
+                        ctypes.POINTER(_Command))
+_describe = libkg.function("kg_command_describe", ctypes.c_int, ctypes.c_char_p,
+                           ctypes.c_char_p, ctypes.c_size_t)
+
+
+def _build(builder: Any, *values: Any, error: str) -> str:
+    """Runs one C builder; a value it refuses raises CommandError(error)."""
+    out = ctypes.create_string_buffer(_BUFFER_SIZE)
+    if builder(*values, out, _BUFFER_SIZE) != libkg.KG_OK:
+        raise CommandError(error)
+    return out.value.decode("ascii")
+
+
+def _range_error(name: str, value: Any, low: Any, high: Any) -> str:
+    return f"{name} must be between {low} and {high}, got {value}"
 
 
 def build_rate(hz: int) -> str:
@@ -89,8 +123,8 @@ def build_rate(hz: int) -> str:
         CommandError: ``hz`` is out of range.
     """
     hz = int(hz)
-    _check_range("rate", hz, RATE_MIN_HZ, RATE_MAX_HZ)
-    return f"{CMD_RATE}{hz}{TERMINATOR}"
+    return _build(_build_rate, libkg.to_int32(hz),
+                  error=_range_error("rate", hz, RATE_MIN_HZ, RATE_MAX_HZ))
 
 
 def build_filter(nanoseconds: int) -> str:
@@ -105,8 +139,8 @@ def build_filter(nanoseconds: int) -> str:
         CommandError: ``nanoseconds`` is out of range.
     """
     ns = int(nanoseconds)
-    _check_range("filter", ns, FILTER_MIN_NS, FILTER_MAX_NS)
-    return f"{CMD_FILTER}{ns}{TERMINATOR}"
+    return _build(_build_filter, libkg.to_int32(ns),
+                  error=_range_error("filter", ns, FILTER_MIN_NS, FILTER_MAX_NS))
 
 
 def build_ratio(knee_per_encoder: float) -> str:
@@ -118,8 +152,7 @@ def build_ratio(knee_per_encoder: float) -> str:
         CommandError: the ratio is out of range.
     """
     ratio = float(knee_per_encoder)
-    _check_range("ratio", ratio, RATIO_MIN, RATIO_MAX)
-    return f"{CMD_RATIO}{ratio:g}{TERMINATOR}"
+    return _build(_build_ratio, ratio, error=_range_error("ratio", ratio, RATIO_MIN, RATIO_MAX))
 
 
 def build_direction(left: int, right: int) -> str:
@@ -134,15 +167,14 @@ def build_direction(left: int, right: int) -> str:
         CommandError: a value is not +1 or -1.
     """
     left, right = int(left), int(right)
-    for name, value in (("left direction", left), ("right direction", right)):
-        if value not in VALID_DIRECTIONS:
-            raise CommandError(f"{name} must be +1 or -1, got {value}")
-    return f"{CMD_DIRECTION}{left},{right}{TERMINATOR}"
+    name, value = (("left", left) if left not in VALID_DIRECTIONS else ("right", right))
+    return _build(_build_direction, libkg.to_int32(left), libkg.to_int32(right),
+                  error=f"{name} direction must be +1 or -1, got {value}")
 
 
 def build_clamp(enabled: bool) -> str:
     """Angle clamping command: True limits the angle to [0, 180] degrees."""
-    return f"{CMD_CLAMP}{1 if enabled else 0}{TERMINATOR}"
+    return _build(_build_clamp, bool(enabled), error="clamp command failed")
 
 
 def parse(line: str) -> Optional[Tuple[str, Any]]:
@@ -159,63 +191,24 @@ def parse(line: str) -> Optional[Tuple[str, Any]]:
         if the line is empty, unknown or malformed. A single ``Z`` / ``S`` /
         ``P`` is returned as ``(letter, None)``.
     """
-    line = line.strip()
-    if not line:
+    command = _Command()
+    if "\0" in line or _parse(line.encode("utf-8"), ctypes.byref(command)) != libkg.KG_OK:
         return None
-    letter, rest = line[0].upper(), line[1:].strip()
-    if letter in SINGLE_BYTE_COMMANDS and not rest:
+    letter = command.letter.decode("ascii")
+    if letter in SINGLE_BYTE_COMMANDS:
         return letter, None
-    try:
-        if letter == CMD_RATE:
-            value = int(rest)
-            _check_range("rate", value, RATE_MIN_HZ, RATE_MAX_HZ)
-            return letter, value
-        if letter == CMD_FILTER:
-            value = int(rest)
-            _check_range("filter", value, FILTER_MIN_NS, FILTER_MAX_NS)
-            return letter, value
-        if letter == CMD_RATIO:
-            ratio = float(rest)
-            _check_range("ratio", ratio, RATIO_MIN, RATIO_MAX)
-            return letter, ratio
-        if letter == CMD_DIRECTION:
-            left_text, right_text = rest.split(",", 1)
-            left, right = int(left_text), int(right_text)
-            if left not in VALID_DIRECTIONS or right not in VALID_DIRECTIONS:
-                return None
-            return letter, (left, right)
-        if letter == CMD_CLAMP:
-            if rest not in ("0", "1"):
-                return None
-            return letter, rest == "1"
-    except (CommandError, ValueError):
-        return None
-    return None
+    if letter == CMD_RATIO:
+        return letter, command.ratio
+    if letter == CMD_DIRECTION:
+        return letter, (command.left, command.right)
+    if letter == CMD_CLAMP:
+        return letter, command.value == 1
+    return letter, command.value
 
 
 def describe(command: str) -> str:
     """Short human-readable form of a command, for status bars and logs."""
-    parsed = parse(command)
-    if parsed is None:
-        return f"unknown command {command.strip()!r}"
-    letter, value = parsed
-    # One branch per command: the value types differ (int / float / tuple /
-    # bool / None), so they cannot share a single format expression.
-    if letter == CMD_ZERO:
-        return "zero both knees"
-    if letter == CMD_START:
-        return "start streaming"
-    if letter == CMD_PAUSE:
-        return "pause streaming"
-    if letter == CMD_RATE:
-        return f"stream rate {value} Hz"
-    if letter == CMD_FILTER:
-        return f"glitch filter {value} ns" if value else "glitch filter off"
-    if letter == CMD_RATIO:
-        return f"brace ratio {value:g}x"
-    if letter == CMD_DIRECTION:
-        left, right = value  # type: ignore[misc]
-        return f"direction left {left:+d}, right {right:+d}"
-    if letter == CMD_CLAMP:
-        return f"angle clamping {'on' if value else 'off'}"
-    return letter
+    line = command.encode("utf-8")
+    out = ctypes.create_string_buffer(4 * len(line) + 64)  # an escape takes up to 4 bytes
+    _describe(line, out, len(out))
+    return out.value.decode("utf-8")

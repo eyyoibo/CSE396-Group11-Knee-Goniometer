@@ -9,17 +9,50 @@ Frame Specification:
     RightCount(4B) + LeftAngle(4B) + RightAngle(4B) + CRC16(2B)
     = 28 Bytes Total
 
+The work is done by libkg (core/src/protocol.c); this module only converts
+between Python and C types (see shared/libkg.py).
+
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
-import math
-import struct
+import ctypes
 from dataclasses import dataclass
 from typing import List, Optional
+
+try:
+    from shared import libkg
+except ModuleNotFoundError:  # run from inside shared/
+    import libkg  # type: ignore[no-redef]
 
 PACKET_HEADER = bytes([0xAA, 0x55])
 PACKET_SIZE = 28
 STRUCT_FORMAT = "<2sIIiiffH"
+
+
+class _Packet(ctypes.Structure):
+    """kg_packet_t"""
+    _fields_ = [("seq", ctypes.c_uint32), ("timestamp_ms", ctypes.c_uint32),
+                ("left_count", ctypes.c_int32), ("right_count", ctypes.c_int32),
+                ("left_angle", ctypes.c_float), ("right_angle", ctypes.c_float)]
+
+
+class _Decoder(ctypes.Structure):
+    """kg_stream_decoder_t"""
+    _fields_ = [("packets", ctypes.c_uint64), ("crc_errors", ctypes.c_uint64),
+                ("bytes_discarded", ctypes.c_uint64), ("length", ctypes.c_size_t),
+                ("buffer", ctypes.c_uint8 * PACKET_SIZE)]
+
+
+_crc16 = libkg.function("compute_crc16", ctypes.c_uint16, ctypes.c_char_p, ctypes.c_size_t)
+_decode = libkg.function("kg_packet_decode", ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t,
+                         ctypes.POINTER(_Packet))
+_is_plausible = libkg.function("kg_packet_is_plausible", ctypes.c_bool, ctypes.POINTER(_Packet))
+_find_header = libkg.function("kg_packet_find_header", ctypes.c_ssize_t, ctypes.c_char_p,
+                              ctypes.c_size_t)
+_reset = libkg.function("kg_stream_decoder_reset", None, ctypes.POINTER(_Decoder))
+_feed = libkg.function("kg_stream_decoder_feed", ctypes.c_size_t, ctypes.POINTER(_Decoder),
+                       ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(_Packet),
+                       ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
 
 # Angles beyond one full revolution cannot come from a knee; anything larger
 # indicates a corrupted frame that slipped past the CRC or a firmware bug.
@@ -37,6 +70,11 @@ class TelemetryPacket:
     right_angle: float
 
 
+def _to_python(raw: _Packet) -> TelemetryPacket:
+    return TelemetryPacket(raw.seq, raw.timestamp_ms, raw.left_count, raw.right_count,
+                           raw.left_angle, raw.right_angle)
+
+
 class PacketParser:
     """
     Parser and CRC-16 validator for binary hardware telemetry packets.
@@ -52,29 +90,14 @@ class PacketParser:
         Returns:
             TelemetryPacket instance if valid, None if malformed or CRC invalid.
         """
-        if len(raw_data) != PACKET_SIZE:
-            return None
+        raw = self._decode_raw(raw_data)
+        return None if raw is None else _to_python(raw)
 
-        if raw_data[:2] != PACKET_HEADER:
-            return None
-
-        try:
-            header, seq, ts, lc, rc, la, ra, crc = struct.unpack(STRUCT_FORMAT, raw_data)
-        except struct.error:
-            return None
-
-        calculated_crc = self.compute_crc16(raw_data[:26])
-        if calculated_crc != crc:
-            return None
-
-        return TelemetryPacket(
-            sequence_number=seq,
-            timestamp_ms=ts,
-            left_count=lc,
-            right_count=rc,
-            left_angle=la,
-            right_angle=ra,
-        )
+    @staticmethod
+    def _decode_raw(raw_data: bytes) -> Optional[_Packet]:
+        raw = _Packet()
+        status = _decode(bytes(raw_data), len(raw_data), ctypes.byref(raw))
+        return raw if status == libkg.KG_OK else None
 
     def find_packet_start(self, buffer: bytes) -> int:
         """
@@ -83,21 +106,13 @@ class PacketParser:
         Returns:
             Start index of header if found, -1 otherwise.
         """
-        return buffer.find(PACKET_HEADER)
+        return _find_header(bytes(buffer), len(buffer))
 
     def compute_crc16(self, data: bytes) -> int:
         """
         Computes standard CRC-16/CCITT checksum over input bytes.
         """
-        crc = 0xFFFF
-        for byte in data:
-            crc ^= (byte << 8)
-            for _ in range(8):
-                if crc & 0x8000:
-                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF
-                else:
-                    crc = (crc << 1) & 0xFFFF
-        return crc
+        return _crc16(bytes(data), len(data))
 
     def validate_packet(self, raw_data: bytes) -> bool:
         """
@@ -109,13 +124,8 @@ class PacketParser:
         valid data. Only non-finite values or angles beyond one full encoder
         revolution (physically impossible for a knee) are rejected.
         """
-        pkt = self.parse(raw_data)
-        if pkt is None:
-            return False
-        return all(
-            math.isfinite(angle) and abs(angle) <= ANGLE_SANITY_LIMIT_DEG
-            for angle in (pkt.left_angle, pkt.right_angle)
-        )
+        raw = self._decode_raw(raw_data)
+        return raw is not None and _is_plausible(ctypes.byref(raw))
 
 
 class PacketStreamDecoder:
@@ -135,44 +145,33 @@ class PacketStreamDecoder:
     """
 
     def __init__(self, parser: Optional[PacketParser] = None) -> None:
-        self._parser = parser or PacketParser()
-        self._buffer = bytearray()
-        self.packets = 0
-        self.crc_errors = 0
-        self.bytes_discarded = 0
+        """``parser`` is unused: libkg does the parsing. Kept for existing callers."""
+        self._decoder = _Decoder()
+        self.reset()
+
+    @property
+    def packets(self) -> int:
+        return self._decoder.packets
+
+    @property
+    def crc_errors(self) -> int:
+        return self._decoder.crc_errors
+
+    @property
+    def bytes_discarded(self) -> int:
+        return self._decoder.bytes_discarded
 
     def reset(self) -> None:
         """Clears the buffer and all counters."""
-        self._buffer.clear()
-        self.packets = self.crc_errors = self.bytes_discarded = 0
+        _reset(ctypes.byref(self._decoder))
 
     def feed(self, data: bytes) -> List[TelemetryPacket]:
         """
         Adds received bytes and returns every complete, valid packet found.
         """
-        buf = self._buffer
-        buf.extend(data)
-        out: List[TelemetryPacket] = []
-        while True:
-            idx = buf.find(PACKET_HEADER)
-            if idx < 0:
-                # Keep a trailing 0xAA: it may be the first half of a header.
-                keep = 1 if buf[-1:] == PACKET_HEADER[:1] else 0
-                self.bytes_discarded += len(buf) - keep
-                del buf[:len(buf) - keep]
-                break
-            if idx > 0:
-                self.bytes_discarded += idx
-                del buf[:idx]
-            if len(buf) < PACKET_SIZE:
-                break
-            pkt = self._parser.parse(bytes(buf[:PACKET_SIZE]))
-            if pkt is None:
-                self.crc_errors += 1
-                self.bytes_discarded += 1
-                del buf[:1]
-                continue
-            del buf[:PACKET_SIZE]
-            self.packets += 1
-            out.append(pkt)
-        return out
+        capacity = len(data) // PACKET_SIZE + 1  # enough to use all of data in one call
+        out = (_Packet * capacity)()
+        consumed = ctypes.c_size_t()
+        count = _feed(ctypes.byref(self._decoder), bytes(data), len(data), out, capacity,
+                      ctypes.byref(consumed))
+        return [_to_python(out[i]) for i in range(count)]

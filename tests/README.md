@@ -9,6 +9,10 @@ tests/
 ├── module1_hardware_encoder/      # C, compiled with gcc on the host
 ├── module2_interface_rmse/        # pytest
 ├── module3_mediapipe_simulation/  # pytest
+├── core/                          # C, libkg (core/)
+├── module3_vision/                # C++, camera contract and fake camera
+├── golden/                        # reference outputs of the Python code, generate.py
+├── support/                       # kg_test.h: CHECK macros, golden file reader
 ├── shared/                        # pytest (cross-module packet layer)
 └── scripts/                       # pytest (analysis CLI tools)
 ```
@@ -35,6 +39,11 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `module3_mediapipe_simulation/test_pose_pipeline.py` | Module 3 | Normalized-to-pixel conversion, landmark extraction, camera-facing leg selection with hysteresis, visibility screening, causal online filters, `analyze_landmarks()` with fake landmarks, `landmarks_as_tuples()`, world landmarks kept by `PoseDetector` |
 | `module3_mediapipe_simulation/test_simulation_renderer.py` | Module 3 | Skeleton overlay, angle arc and HUD drawing on a synthetic frame |
 | `module3_mediapipe_simulation/test_side_panel.py` | Module 3 | Leg gauge geometry and bending side, panel state (Min / Max / ROM, 10 s history, valid ratio), panel drawing, display smoothing (median + low-pass), video + panel window and keys with OpenCV's window functions faked |
+| `core/test_protocol.c` | libkg | Packet decoding and encoding, stream framing, against `golden/packets.txt` and `golden/stream.txt` |
+| `core/test_commands.c` | libkg | Device command builders, parser and descriptions, against `golden/commands.txt`; limits equal to `config.h`; comma locales |
+| `core/test_one_euro.c` | libkg | One Euro filter against both Python versions (`golden/one_euro.txt`), NaN, no time step |
+| `module3_vision/test_fake_pose_stream.cpp` | Module 3 | The fake camera follows the contract in `kg_vision/pose_stream.hpp` |
+| `shared/test_golden_bridge.py` | Shared | The Python modules, including those that call libkg, reproduce the golden data exactly |
 | `shared/test_packet_parser.py` | Shared | 28-byte packet parsing, CRC verification, header search, malformed input rejection |
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
 | `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |
@@ -55,6 +64,14 @@ run\test_module1.bat      run\test_module3.bat      run\test_all.bat
 run\test_module2.bat      run\test_module4.bat
 ```
 
+The Python modules that were already moved to C load libkg, so build it first
+(`run\build_native.bat`, which also runs the C and C++ tests):
+
+```bash
+cmake --preset ucrt64 && cmake --build --preset ucrt64 && ctest --preset ucrt64   # Windows
+cmake --preset linux && cmake --build --preset linux && ctest --preset linux      # Linux
+```
+
 Directly, from the repository root:
 
 ```bash
@@ -64,10 +81,10 @@ pytest tests/ -k bland_altman                  # one topic
 pytest tests/ --cov=shared --cov=module2_interface_rmse --cov=module3_mediapipe_simulation
 
 # Module 1 (firmware) on the host compiler
-gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
+gcc -std=c11 -Wall -Wextra -I core/include -I module1_hardware_encoder/include \
     -o build/test_packet_core \
     tests/module1_hardware_encoder/test_packet_core.c \
-    module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+    core/src/packet_core.c -lm && ./build/test_packet_core
 
 # Module 4 (mobile)
 cd module4_mobile_app && npm test

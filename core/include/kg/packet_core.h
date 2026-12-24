@@ -1,7 +1,8 @@
 /**
  * @file packet_core.h
  * @brief Knee Goniometer - Packet/Angle Math (CRC-16, angle conversion,
- * packet framing), kept separate from main.c for readability.
+ * packet framing). The only copy in the repository: the ESP32 firmware
+ * (module1_hardware_encoder/src/CMakeLists.txt) and libkg both compile it.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
@@ -10,8 +11,9 @@
 #define PACKET_CORE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
-#include "telemetry_packet.h"
+#include "kg/telemetry_packet.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,7 +23,7 @@ extern "C" {
  * @brief CRC-16/CCITT-FALSE checksum (poly 0x1021, init 0xFFFF, no
  * reflection, no final XOR). Used over telemetry packet bytes 0-25.
  */
-uint16_t compute_crc16(const uint8_t *data, uint16_t length);
+uint16_t compute_crc16(const uint8_t *data, size_t length);
 
 /**
  * @brief Converts a raw quadrature count (relative to a zero offset)

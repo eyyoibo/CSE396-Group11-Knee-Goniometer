@@ -24,14 +24,18 @@ fixed body frame, ready to drive the 3D character:
 * **Encoder knees.** Optionally the knee angles come from the encoders (the exact
   measurement) and the camera only gives the direction of the legs.
 
-Pure Python (no Qt, no OpenCV), unit-tested with synthetic landmarks.
+No Qt, no OpenCV; unit-tested with synthetic landmarks. The One Euro filter is
+libkg's (core/src/one_euro.c, see shared/libkg.py).
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import ctypes
 import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
+
+from shared import libkg
 
 Vec3 = Tuple[float, float, float]
 Landmark = Tuple[float, float, float, float]  # x, y, z, visibility
@@ -126,10 +130,27 @@ def to_scene(p: Sequence[float]) -> Vec3:
 
 
 # ---- smoothing --------------------------------------------------------------------------
+class _OneEuro(ctypes.Structure):
+    """kg_one_euro_t"""
+    _fields_ = [("min_cutoff_hz", ctypes.c_double), ("beta", ctypes.c_double),
+                ("d_cutoff_hz", ctypes.c_double), ("no_step", ctypes.c_int),
+                ("primed", ctypes.c_bool), ("x", ctypes.c_double), ("dx", ctypes.c_double),
+                ("t", ctypes.c_double)]
+
+
+_KG_ONE_EURO_RESTART = 1  # a sample without a time step restarts the filter
+_low_pass_alpha = libkg.function("kg_low_pass_alpha", ctypes.c_double, ctypes.c_double,
+                                 ctypes.c_double)
+_one_euro_init = libkg.function("kg_one_euro_init", ctypes.c_int, ctypes.POINTER(_OneEuro),
+                                ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_int)
+_one_euro_reset = libkg.function("kg_one_euro_reset", None, ctypes.POINTER(_OneEuro))
+_one_euro_update = libkg.function("kg_one_euro_update_dt", ctypes.c_double,
+                                  ctypes.POINTER(_OneEuro), ctypes.c_double, ctypes.c_double)
+
+
 def smoothing_alpha(cutoff_hz: float, dt: float) -> float:
     """Weight of the newest sample of a first-order low-pass with the given cutoff."""
-    tau = 1.0 / (2.0 * math.pi * cutoff_hz)
-    return 1.0 / (1.0 + tau / dt)
+    return _low_pass_alpha(cutoff_hz, dt)
 
 
 class OneEuroFilter:
@@ -137,22 +158,17 @@ class OneEuroFilter:
 
     def __init__(self, min_cutoff: float = ONE_EURO_MIN_CUTOFF_HZ, beta: float = ONE_EURO_BETA,
                  d_cutoff: float = ONE_EURO_D_CUTOFF_HZ) -> None:
-        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
-        self._x: Optional[float] = None
-        self._dx = 0.0
+        self._filter = _OneEuro()
+        if _one_euro_init(self._filter, min_cutoff, beta, d_cutoff,
+                          _KG_ONE_EURO_RESTART) != libkg.KG_OK:
+            raise ValueError("cutoffs must be > 0 and beta >= 0")
 
     def reset(self) -> None:
-        self._x, self._dx = None, 0.0
+        _one_euro_reset(self._filter)
 
     def update(self, x: float, dt: float) -> float:
-        if self._x is None or dt <= 0.0:
-            self._x, self._dx = x, 0.0
-            return x
-        raw_dx = (x - self._x) / dt
-        self._dx += smoothing_alpha(self.d_cutoff, dt) * (raw_dx - self._dx)
-        cutoff = self.min_cutoff + self.beta * abs(self._dx)
-        self._x += smoothing_alpha(cutoff, dt) * (x - self._x)
-        return self._x
+        """Filters one sample; NaN is passed through and leaves the state alone."""
+        return _one_euro_update(self._filter, x, dt)
 
 
 def ease_towards(current: Vec3, target: Vec3, dt: float, tau: float) -> Vec3:
@@ -287,7 +303,9 @@ class BodyMotion:
         for i in range(LANDMARK_COUNT):
             if person:
                 ok = self._gates[i].update(float(landmarks[i][3]))  # type: ignore[index]
-                seen[i] = ok and self._inside(landmarks[i])  # type: ignore[index]
+                # a joint without a finite position is treated like a hidden one
+                seen[i] = (ok and self._inside(landmarks[i])  # type: ignore[index]
+                           and all(math.isfinite(c) for c in source[i][:3]))  # type: ignore[index]
             else:
                 self._gates[i].seen = False
             if seen[i]:

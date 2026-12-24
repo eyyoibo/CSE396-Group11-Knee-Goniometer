@@ -55,7 +55,7 @@ built-in ESP32 simulator and the tests all speak one protocol.
 
 ## 2. Packet Layout
 
-Single source of truth: `module1_hardware_encoder/include/telemetry_packet.h`.
+Single source of truth: `core/include/kg/telemetry_packet.h`.
 All multi-byte fields are little-endian.
 
 | Offset | Field | Type |
