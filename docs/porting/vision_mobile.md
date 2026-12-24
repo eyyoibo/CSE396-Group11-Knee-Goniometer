@@ -8,9 +8,10 @@ are finished.
 ## Stages
 
 - [x] 1. MediaPipe C API trial (outside the repository)
-- [ ] 2. Skeleton taken over (done), MediaPipe loader and download script (open)
+- [x] 2. Skeleton taken over, MediaPipe loader and download script
 - [x] 3. Camera part of libkg
-- [ ] 4. Module 3 in C++ with OpenCV
+- [x] 4. Module 3 in C++ with OpenCV (open: speed on a quiet computer, real cameras; see
+  "Not verified")
 - [x] 5. Analysis tools
 - [ ] 6. Module 4 calculations through JNI
 - [ ] 7. Hand-over
@@ -26,6 +27,22 @@ are finished.
 | `camera_controls.py` | `core/src/camera_policy.c` | `camera_policy.txt` |
 | `scripts/analyze_static_holds.py` | `tools/analyze_static_holds.c`, `tools/common/static_holds.c`, `holds_plot.c`, `png_canvas.c` | output compared as text |
 | `scripts/analyze_camera_run.py` | `tools/analyze_camera_run.c`, `tools/common/camera_run.c`, `json_reader.c`; the video part in `module3_vision/src/video_quality.cpp` | output compared as text |
+
+| `pose_detector.py`: MediaPipe | `module3_vision/src/pose_landmarker.c`, `runtime_files.c` | landmarks compared with Python |
+| `live_pipeline.py`: `analyze_landmarks`, `scale_analysis` | `module3_vision/src/leg_analysis.c` | `leg_analysis.txt` |
+| ... `DisplaySmoother`, `FpsMeter`, `RateMeter` | `display_smoother.c` | `display.txt` |
+| ... command line | `pipeline_options.c` | - |
+| ... CSV rows, run info | `run_log.c` | `run_log.txt`, `run_info_*.json` |
+| ... `run`, `_process_frames`, `RecordedTimestamps` | `live_loop.cpp`, `live_pipeline.cpp`, `win32_window.c` | CSV compared with Python |
+| ... `_Display`, `_draw`; `simulation_renderer.py` | `frame_view.cpp`, `overlay.cpp` | pixels compared with Python |
+| `side_panel.py`: values and geometry | `panel_state.c` | `panel.txt` |
+| ... drawing | `side_panel.cpp` | pixels compared with Python |
+| `camera_capture.py` | `camera_capture.cpp`, `frame_quality.cpp` | - |
+| `video_recorder.py` | `video_recorder.cpp` | - |
+| `pose_stream.py` | `camera_pose_stream.cpp`, `pose_tracker.cpp` | samples and pixels compared with Python |
+
+`pose_tracker.cpp` holds the steps from the picture to the smoothed angles, which
+`live_pipeline.py` and `pose_stream.py` each have a copy of.
 
 `camera_policy.txt` holds every call the Python code made on a simulated webcam (get,
 set, read and clock, 19 cases). The C test replays it: the C code has to make the same
@@ -45,6 +62,21 @@ Module 3 Python modules with calls to libkg. The test files are unchanged:
 It is a plugin and not a change of the Python modules, so these stay a pure reference
 and the live program keeps running without a compiled library.
 
+### Building and running the camera program
+
+    pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,opencv}
+    cmake -P module3_vision/download_deps.cmake
+    run\build_native.bat
+    live_pipeline --camera 0 --csv run.csv
+
+`download_deps.cmake` fetches the MediaPipe library, the pose model and, on Windows, the
+source of the Media Foundation plugin into `module3_vision/runtime/` (not in Git). Every
+file has a fixed version and a SHA-256; a file with another content is deleted.
+Without OpenCV, `kg_vision` and `live_pipeline` are left out and everything else is built.
+
+`kg_vision` is the library for the desktop application: `make_pose_stream()` and
+`list_cameras()`. The programs need `C:\msys64\ucrt64\bin` on the `PATH`.
+
 ### Running the tools
 
     analyze_static_holds measurement.csv
@@ -56,8 +88,6 @@ needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell 
 
 ## Tests
 
-Module 3 tests that need OpenCV, a camera or the pose model are ported in stage 4.
-
 | Python test | C / C++ test |
 |---|---|
 | `test_angle_calculator.py`: `test_own_coefficients_*` | `core/test_filters.c`: `test_design_limits`, `test_golden` (coefficients) |
@@ -66,23 +96,39 @@ Module 3 tests that need OpenCV, a camera or the pose model are ported in stage 
 | ... `test_straight_leg_*`, `test_right_angle_*`, `test_known_angle_*`, `test_degenerate_*` | `core/test_angles.c`: `test_known_angles` |
 | ... `test_interpolation_*` | `core/test_angles.c`: `test_interpolation_rules`, `test_golden` |
 | ... `TestRateTracking`, filter | `core/test_filters.c`: `test_rate_tracking`, `test_golden` (online) |
-| ... `TestRateTracking`, `test_display_*` | stage 4, with the display smoother |
+| ... `TestRateTracking`, `test_display_*` | `module3_vision/test_display_smoother.c`: `test_golden` |
 | `test_landmark_filter.py`: `TestOneEuroFilter` | `core/test_one_euro.c` (desktop branch) |
 | ... `TestLandmarkSmoother` | `core/test_landmark_filter.c` |
 | ... `TestVisibilityGate` | `core/test_visibility.c`: `test_gate_does_not_flicker`, `test_gate_groups_and_reset` |
 | ... `TestSteadyReadout` | `core/test_filters.c`: `test_steady_readout` |
-| ... `TestPipelineUse`, `TestAdaptiveAngleFilter`, `test_panel_prints_whole_degrees` | stage 4 |
+| ... `TestPipelineUse` | `test_leg_analysis.c`: `test_golden`, `test_returning_person_needs_the_threshold_again` |
+| ... `TestAdaptiveAngleFilter` | `test_display_smoother.c`: `test_movement_is_followed`, `test_gap_restarts_the_angle_filter`, `test_golden` |
+| ... `test_panel_prints_whole_degrees` | `test_drawing.cpp`: `test_whole_degrees_do_not_flicker` |
 | `test_camera_controls.py`: all driver simulations | `core/test_camera_policy.c`: `test_golden` |
 | ... `test_parse_setting` | `test_setting_parse` |
-| ... `test_as_dict_for_the_run_info`, `test_capture_rejects_unknown_backend` | stage 4 |
+| ... `test_as_dict_for_the_run_info` | `test_run_log.c`: `test_run_info` |
+| ... `test_capture_rejects_unknown_backend` | `test_camera_capture.cpp`: `test_bad_options` |
 | `test_pose_pipeline.py`: `TestPixelConversion`, `TestAnkleAngle` (angle) | `core/test_angles.c`: `test_to_pixels_scales_each_axis`, `test_ankle_sign` |
 | ... `TestPoseDetectorHelpers`: landmark indices, leg selection | `core/test_visibility.c`: `test_landmark_indices`, `test_side_switch_needs_margin_and_consecutive_frames`, `test_golden` |
 | ... `TestOnlineFilter`, `TestMedianFilter` | `core/test_filters.c` |
-| ... the rest (landmark analysis, FPS, world landmarks, backends, missing model) | stage 4 |
-| `test_camera_capture.py`, `test_run_measurement.py`, `test_side_panel.py`, `test_simulation_renderer.py` | stage 4 |
+| ... `TestAnalyzeLandmarks`, `test_analyze_landmarks_reports_ankle`, `test_hidden_foot_*` | `test_leg_analysis.c` |
+| ... `test_fps_meter` | `test_display_smoother.c`: `test_rate_meter` |
+| ... `test_missing_model_gives_clear_error` | `test_pose_landmarker.c`; `test_live_loop.cpp`: `test_errors_of_open` |
+| ... landmark tuples, world landmarks | `test_live_loop.cpp`: `test_stream_sample_and_preview`, `test_nobody_in_the_picture` |
+| ... `test_missing_depth_and_visibility_become_zero` | none: the C structs always have these fields |
+| ... `TestCaptureBackends`, `TestProbeBrightness` | `test_camera_capture.cpp` |
+| `test_camera_capture.py` | `test_camera_capture.cpp` |
+| `test_pose_stream_failure.py` | `test_live_loop.cpp`: `test_unplugged_camera_is_reported`, `test_short_dropout_is_survived`, `test_end_of_a_video_is_not_an_error` |
+| `test_run_measurement.py`: CSV row, run info, options, CSV times | `test_run_log.c` |
+| ... frame loop, Ctrl+C, hint, replay, recorder | `test_live_loop.cpp` |
+| ... `test_frame_quality_sees_blur_and_brightness` | `test_camera_capture.cpp`: `test_quality_sees_blur_and_brightness` |
+| `test_side_panel.py`: geometry, `TestPanelState` | `test_panel_state.c` |
+| ... `TestDisplaySmoother` | `test_display_smoother.c` |
+| ... `TestRenderPanel`, plot line, `TestLiveWindow` | `test_drawing.cpp` |
+| `test_simulation_renderer.py` | `test_drawing.cpp`: `test_arc` |
 | `scripts/test_analyze_static_holds.py` | `module3_vision/test_static_holds.c` |
 | `scripts/test_analyze_camera_run.py` | `module3_vision/test_camera_run.c` |
-| ... `test_quality_from_recorded_video` | not ported yet; the output was compared with Python on two made-up videos and three recorded runs and is the same |
+| ... `test_quality_from_recorded_video` | `module3_vision/test_live_loop.cpp`: `test_recorder`; the output was also compared with Python on two made-up videos and three recorded runs and is the same |
 
 ## Differences from the Python code
 
@@ -93,11 +139,15 @@ Module 3 tests that need OpenCV, a camera or the pose model are ported in stage 
 | Missing CSV file | traceback, exit code 1 | one-line message, exit code 1 | readable |
 | `--plot` picture | matplotlib | own small PNG writer, same content | no plot library for one picture |
 | Image quality of an old run without the CSV columns | from the video | the same, if built with OpenCV; otherwise reported as missing | the tools themselves need only libc |
+| `versions` in the run info | python, opencv, mediapipe, platform | program, opencv, mediapipe, platform | there is no Python |
+| Live window on Windows | OpenCV's | own small Win32 window, opens at the size of the picture | MSYS2's OpenCV has a Qt window whose event loop took 15 ms per frame |
+| Camera driver that does not return when the stream is closed | the program goes on after 2 s and uses the camera from two threads | goes on after 2 s; the camera is released when the driver returns | no access from two threads |
+| `PoseStream` with a wrong setting | `ValueError` | `std::runtime_error` | what `pose_stream.hpp` promises |
 
 No bug was found in the Python code ported so far. While comparing `pose_stream.py` with
 the camera contract one was found and fixed in Python: after a camera was unplugged,
 `PoseStream.read()` returned None at once, forever. It now raises an error, as
-`pose_stream.hpp` asks for (`test_pose_stream_failure.py`; the C++ test comes in stage 4).
+`pose_stream.hpp` asks for.
 
 ## Technical decisions
 
@@ -115,8 +165,8 @@ seven functions it uses. Trial with a C program against the Python API, same mod
 
 **Media Foundation.** The MSYS2 package of OpenCV is built without the Media
 Foundation backend, which the Python version tries first on Windows; DirectShow alone
-would change the behaviour. OpenCV can load the backend as a plugin, so Module 3 is to
-build `opencv_videoio_msmf` from OpenCV's own source of the same version.
+would change the behaviour. OpenCV can load the backend as a plugin, so Module 3 builds
+`opencv_videoio_msmf` from OpenCV's own source of the same version.
 Trial with OpenCV 5.1.0 and MSYS2 UCRT64:
 
 - it compiles from the unchanged source with a small force-included header (MinGW's
@@ -126,6 +176,17 @@ Trial with OpenCV 5.1.0 and MSYS2 UCRT64:
 - camera 0 of the team laptop hangs while opening with Media Foundation, in the plugin
   exactly as in Python (see the Module 3 README); with DirectShow both give 15 FPS in the
   same light. The time limit and the change to DirectShow are therefore needed in C++ too
+
+## Comparison of stage 4 with Python
+
+Same computer, OpenCV 5.1.0 and MediaPipe 0.10.35 in both:
+
+| What | Result |
+|---|---|
+| `live_pipeline` on `squat_cam1_01.mp4` with its recorded times, 1177 frames | every CSV column except the timings is identical text; run info identical except `versions` |
+| Window picture (overlay, hint, side panel), 3 sizes x 120 made-up frames | no pixel differs |
+| `PoseStream` on 3 x 60 frames of two recordings, once rotated by 90 degrees | landmarks and raw angles bit-identical, smoothed angles within 6e-14 degrees; preview identical outside the box with the frame rate |
+| Live camera 0 (`--rotate 180 --no-display`, 12 s) | Media Foundation hangs, DirectShow opens it after the time limit, 15 FPS, the program ends normally. The lens was dark, so exposure and white balance were not locked |
 
 ## Third-party code
 
@@ -141,10 +202,26 @@ Nothing is copied into the repository.
 
 - Media Foundation plugin with a camera that Media Foundation can open (the A4Tech side
   camera was not connected).
-- The camera control decisions ran only on simulated drivers in C. They have to be
-  repeated on the real cameras once Module 3 exists in C++.
-- Speed of the C pose detection against Python: not measured reliably yet.
+- The camera control decisions ran in C only on simulated drivers and on a dark picture of
+  camera 0. They have to be repeated on the real cameras.
+- Speed. In the first full run the C++ program was faster (median 33.2 against 28.1 FPS,
+  1177 frames, no window), and the drawing steps measured one by one take 4.7 against
+  5.7 ms per frame. Later runs were not usable: the pose detection of both versions
+  varied between 28 and more than 100 ms because the computer was busy, and in short
+  runs C++ was the slower one (about 47 against 30 ms, the first 6 s after its start).
+  To be repeated on a quiet computer.
 - Linux: the C and C++ code was built and tested on Debian 13 (gcc 14.2, also with the
   address and undefined-behaviour sanitizers), by hand and without OpenCV. The CMake
-  presets and the OpenCV part have not run on Linux yet.
+  presets run in CI, without OpenCV. The OpenCV part has not been built on Linux, nor with
+  OpenCV 4.6, the version of Ubuntu 24.04.
 - The unplugged camera was tested with a simulated driver only.
+
+### To test by hand
+
+1. `live_pipeline --camera 0 --rotate 180 --csv a.csv`, lens uncovered: the angle follows
+   the knee and stays still when the leg does; the terminal says "exposure locked".
+2. The same with the A4Tech camera: the terminal says "via MSMF", 25 to 30 FPS.
+3. Pull the camera's plug during a run: the program ends within a few seconds and the CSV
+   is complete.
+4. `--record a.mp4`, then `--video a.mp4 --timestamps a.csv`: no warning at the end.
+5. Close all other programs and compare the `fps` column with the Python version.
