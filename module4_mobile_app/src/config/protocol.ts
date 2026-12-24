@@ -2,7 +2,7 @@
  * @file protocol.ts
  * @brief ESP32 telemetry protocol constants.
  *
- * Source of truth: module1_hardware_encoder/include/telemetry_packet.h
+ * Source of truth: core/include/kg/telemetry_packet.h
  * Every value that must stay in sync with the firmware lives in this file.
  * Values marked "OPEN DECISION" are awaiting a team decision; if the
  * decision changes, only this file needs to be updated.
