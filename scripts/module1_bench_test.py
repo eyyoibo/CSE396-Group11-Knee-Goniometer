@@ -77,7 +77,10 @@ def parse_line(text: str, t: float = 0.0) -> Optional[Sample]:
     if not m:
         return None
     lc, la, rc, ra, dropped = m.groups()
-    return Sample(t, int(lc), int(rc), float(la), float(ra), int(dropped))
+    try:
+        return Sample(t, int(lc), int(rc), float(la), float(ra), int(dropped))
+    except ValueError:  # a damaged line, e.g. "0.0.2": must not end the reader thread
+        return None
 
 
 # ---------------------------------------------------------------------------
