@@ -19,6 +19,7 @@
 #include "kg_test.h"
 #include "live_loop.hpp"
 #include "tool_util.h"
+#include "video_quality.h"
 
 using namespace kg_vision;
 using namespace kg_test;
@@ -200,6 +201,13 @@ void test_recorder(const std::filesystem::path &folder)
         }
     }
     CHECK(n == 12);
+
+    /* analyze_camera_run measures old recordings this way. */
+    double sharpness[8] = { 0.0 }, brightness[8] = { 0.0 };
+    CHECK(video_quality(path.c_str(), sharpness, brightness, 8) == 12);
+    CHECK_NEAR(brightness[3], 30.0, 6.0);
+    CHECK(brightness[7] > brightness[3] && sharpness[7] < 1.0);
+    CHECK(video_quality("does_not_exist.avi", sharpness, brightness, 8) == 0);
 
     VideoRecorder wrong((folder / "wrong.avi").u8string(), { 64, 48 }, 30.0);
     wrong.start();
