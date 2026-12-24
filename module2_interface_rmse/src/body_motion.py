@@ -145,6 +145,9 @@ class OneEuroFilter:
         self._x, self._dx = None, 0.0
 
     def update(self, x: float, dt: float) -> float:
+        """Filters one sample; NaN is passed through and leaves the state alone."""
+        if not math.isfinite(x):
+            return x
         if self._x is None or dt <= 0.0:
             self._x, self._dx = x, 0.0
             return x
@@ -287,7 +290,9 @@ class BodyMotion:
         for i in range(LANDMARK_COUNT):
             if person:
                 ok = self._gates[i].update(float(landmarks[i][3]))  # type: ignore[index]
-                seen[i] = ok and self._inside(landmarks[i])  # type: ignore[index]
+                # a joint without a finite position is treated like a hidden one
+                seen[i] = (ok and self._inside(landmarks[i])  # type: ignore[index]
+                           and all(math.isfinite(c) for c in source[i][:3]))  # type: ignore[index]
             else:
                 self._gates[i].seen = False
             if seen[i]:
