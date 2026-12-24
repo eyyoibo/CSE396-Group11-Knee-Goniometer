@@ -1,4 +1,4 @@
-# Module 3 tests. TODO(vision): add the tests of the real pipeline here.
+# Module 3 tests.
 kg_add_test(test_fake_pose_stream
     SOURCES test_fake_pose_stream.cpp
     LIBRARIES kg_vision_fake)
@@ -8,6 +8,13 @@ foreach(name pose_landmarker leg_analysis display_smoother panel_state run_log)
     kg_add_test(test_${name} SOURCES test_${name}.c LIBRARIES kg_vision_core)
     target_include_directories(test_${name} PRIVATE ${CMAKE_SOURCE_DIR}/tests/core)
 endforeach()
+
+# The part with OpenCV, with fake cameras and a fake pose detection.
+if(TARGET kg_vision)
+    foreach(name camera_capture drawing live_loop)
+        kg_add_test(test_${name} SOURCES test_${name}.cpp LIBRARIES kg_vision)
+    endforeach()
+endif()
 
 # Camera analysis tools (tools/analyze_static_holds.c, tools/analyze_camera_run.c).
 set(KG_TOOLS_COMMON ${CMAKE_SOURCE_DIR}/tools/common)
