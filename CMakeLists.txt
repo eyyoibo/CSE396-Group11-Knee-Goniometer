@@ -31,5 +31,6 @@ enable_testing()
 
 add_subdirectory(core)
 add_subdirectory(tools)
+add_subdirectory(module3_vision)
 add_subdirectory(module2_desktop)
 add_subdirectory(tests)

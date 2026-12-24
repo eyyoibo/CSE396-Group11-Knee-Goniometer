@@ -11,3 +11,5 @@ foreach(source IN LISTS KG_CORE_TESTS)
     get_filename_component(name ${source} NAME_WE)
     kg_add_test(${name} SOURCES ${source} LIBRARIES kg)
 endforeach()
+
+add_subdirectory(module3_vision)
