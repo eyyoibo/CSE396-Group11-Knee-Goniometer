@@ -21,6 +21,15 @@ Python packages plus `pytest` / `flake8`, and downloads the MediaPipe pose
 model. Every other script prefers that `.venv`, falling back to the system
 Python only if it is absent.
 
+```bat
+run\build_native.bat
+```
+
+Builds the C / C++ part with CMake and runs its tests. Needed once, and again
+after a pull that changes `core/`: the Python modules that were already moved to
+C load `build\ucrt64\bin\libkg.dll`. Needs MSYS2 in `C:\msys64`; in its UCRT64
+shell: `pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}`.
+
 ## Running a module
 
 | Script | Module | What starts |
@@ -66,6 +75,7 @@ see [`../tests/README.md`](../tests/README.md) for the suite layout.
 
 | Symptom | Cause and fix |
 |---|---|
+| `LibkgError: libkg.dll not found` or `it is out of date` | Run `run\build_native.bat`. |
 | `[ERROR] No Python found` | Install Python 3.12+ with "Add python.exe to PATH", then `run\setup.bat`. |
 | The app exits straight away with a missing-package error | The `.venv` is incomplete: run `run\setup.bat` again. |
 | `MediaPipe ... no matching distribution` during setup | MediaPipe has no wheel for that Python version. Delete `.venv` and re-run `setup.bat` from a Python 3.12 install. Modules 1, 2 and 4 are unaffected. |
