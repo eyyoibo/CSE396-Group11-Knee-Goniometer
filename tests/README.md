@@ -50,6 +50,13 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `core/test_body_motion.c` | libkg | Skeleton of the 3D character: hysteresis, hold and rest, root and ground, hinge knee, broken coordinates |
 | `core/test_figure.c` | libkg | Leg geometry, poses, orbit camera, leg dragging |
 | `core/test_retarget.c` | libkg | Camera landmarks to figure pose, smoothing, legs outside the frame |
+| `core/test_synthetic.c` | libkg | Synthetic squats: waveform, counts, packets, noise, seed |
+| `tools/test_bench_grade.c` | Tools | Bench test: console lines, CSV rows, PASS / WARN / FAIL limits |
+| `tools/test_bench_test.c` | Tools | The whole bench test with a simulated board, over USB and Bluetooth, good and faulty |
+| `tools/test_serial_monitor.c` | Tools | The serial monitor with a simulated board: output, `--send`, lost connection |
+| `tools/test_synthetic_generator.c` | Tools | The generator over TCP: rate, sequence, second client, wrong options |
+| `tools/test_serial_port.c` | Tools | Choosing a port, errors; on Linux real traffic through a pseudo-terminal |
+| `tools/test_options.c` | Tools | Command line options follow the rules of `argparse` |
 | `core/test_one_euro.c` | libkg | One Euro filter against both Python versions (`golden/one_euro.txt`), NaN, no time step |
 | `module3_vision/test_fake_pose_stream.cpp` | Module 3 | The fake camera follows the contract in `kg_vision/pose_stream.hpp` |
 | `shared/test_golden_bridge.py` | Shared | The Python modules, including those that call libkg, reproduce the golden data (integers and text exactly, results of `sin()`, `exp()` and the like to 1e-9) |
