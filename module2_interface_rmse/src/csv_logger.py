@@ -8,9 +8,15 @@ Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertal
 """
 
 import csv
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any
+
+
+def file_label(text: str) -> str:
+    """``text`` with "-" for the characters Windows does not allow in a file name."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", text)
 
 
 class CSVLogger:
@@ -56,7 +62,8 @@ class CSVLogger:
 
         The name follows the issue_10 convention
         ``session_YYYYMMDD_HHMMSS_<subject_id>_<task_name>.csv``, so a
-        session is identifiable from the file name alone. ``newline=""`` is
+        session is identifiable from the file name alone. Characters a file
+        name cannot have become "-" (``file_label``). ``newline=""`` is
         required by the csv module on Windows, otherwise every row would be
         followed by a blank line.
 
@@ -68,7 +75,7 @@ class CSVLogger:
             Path of the file that was opened.
         """
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"session_{timestamp_str}_{subject_id}_{task_name}.csv"
+        filename = f"session_{timestamp_str}_{file_label(subject_id)}_{file_label(task_name)}.csv"
         file_path = self.output_dir / filename
 
         self._file = open(file_path, mode="w", newline="", encoding="utf-8")
