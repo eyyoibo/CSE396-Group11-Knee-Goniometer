@@ -1,10 +1,11 @@
 """
 Figure 3D — pure geometry behind the 3D stick figure
 
-Everything here is plain Python (no Qt), so it can be unit-tested without a
-display. It is kept for the ``Pose`` model and ``encoder_pose`` used by ``pose_retarget.py``
-(fake landmarks of the simulated camera); the 3D character itself is drawn by the web page
-in ``assets/sim3d`` (see figure_web_view.py).
+No Qt, so it can be unit-tested without a display. The maths is done by libkg
+(core/src/figure.c, see shared/libkg.py). The lists of bones and balls are plain Python:
+nothing draws them any more, the 3D character is drawn by the web page in
+``assets/sim3d`` (see figure_web_view.py). The module is kept for the ``Pose`` model and
+``encoder_pose`` used by ``pose_retarget.py`` (fake landmarks of the simulated camera).
 
 World axes (1 unit is roughly one thigh length):
 * x points forward, the way the figure faces;
@@ -22,9 +23,14 @@ keeps working from any viewing angle.
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import ctypes
 import math
 from dataclasses import dataclass, replace
 from typing import Dict, List, NamedTuple, Optional, Tuple
+
+from shared import libkg
+
+from .kg_types import SIDES, CVec3
 
 Point = Tuple[float, float]
 Vec3 = Tuple[float, float, float]
@@ -46,15 +52,77 @@ DEFAULT_YAW_DEG = 35.0  # three-quarter view, so the depth is visible at once
 DEFAULT_PITCH_DEG = 12.0  # looking slightly down on the figure
 MIN_PITCH_DEG, MAX_PITCH_DEG = -10.0, 75.0  # stay above the floor grid
 MIN_ZOOM, MAX_ZOOM = 0.4, 3.0
-PERSPECTIVE_DISTANCE = 7.0  # camera distance in body units: larger = flatter
+
+
+# ---- libkg --------------------------------------------------------------------
+class _Point(ctypes.Structure):
+    """kg_point_t"""
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    def as_tuple(self) -> Point:
+        return (self.x, self.y)
+
+
+class _LegPoints(ctypes.Structure):
+    """kg_leg_points_t"""
+    _fields_ = [(name, _Point) for name in ("hip", "knee", "ankle", "toe")]
+
+
+class _LegLengths(ctypes.Structure):
+    """kg_leg_lengths_t"""
+    _fields_ = [(name, ctypes.c_double) for name in ("thigh", "shank", "foot")]
+
+
+_SINGLE = ("up", "lateral", "nose")  # the fields of Pose with one direction ...
+_PAIRED = ("thigh", "shank", "foot", "upper_arm", "forearm")  # ... and with one per side
+
+
+class CPose(ctypes.Structure):
+    """kg_pose_t"""
+    _fields_ = [(name, CVec3) for name in _SINGLE] + [(name, CVec3 * 2) for name in _PAIRED]
+
+
+_JOINT_NAMES = ("shoulder", "elbow", "hand", "hip", "knee", "ankle", "toe")
+
+
+class _Joints(ctypes.Structure):
+    """kg_joints_t"""
+    _fields_ = ([(name, CVec3) for name in ("top", "head", "nose")]
+                + [(name, CVec3 * 2) for name in _JOINT_NAMES])
+
+
+class _OrbitCamera(ctypes.Structure):
+    """kg_orbit_camera_t"""
+    _fields_ = [("yaw_deg", ctypes.c_double), ("pitch_deg", ctypes.c_double),
+                ("zoom", ctypes.c_double), ("scale", ctypes.c_double), ("center", _Point),
+                ("pivot", CVec3)]
+
+
+class _Projected(ctypes.Structure):
+    """kg_projected_t"""
+    _fields_ = [("screen", _Point), ("depth", ctypes.c_double), ("scale", ctypes.c_double)]
+
+
+_P = ctypes.POINTER
+_double = ctypes.c_double
+_leg_points = libkg.function("kg_leg_points", _LegPoints, _Point, _LegLengths, _double, _double,
+                             ctypes.c_bool)
+_distance = libkg.function("kg_distance_to_segment", _double, _Point, _Point, _Point)
+_encoder_pose = libkg.function("kg_encoder_pose", CPose, _P(_double), _P(_double), ctypes.c_bool)
+_pose_joints = libkg.function("kg_pose_joints", _Joints, _P(CPose))
+_pose_flexion = libkg.function("kg_pose_knee_flexion_deg", _double, _P(CPose), ctypes.c_int)
+_pose_ground = libkg.function("kg_pose_ground_offset", _double, _P(CPose))
+_camera_reset = libkg.function("kg_orbit_camera_reset_view", None, _P(_OrbitCamera))
+_camera_drag = libkg.function("kg_orbit_camera_drag", None, _P(_OrbitCamera), _double, _double,
+                              _double)
+_camera_zoom = libkg.function("kg_orbit_camera_zoom", None, _P(_OrbitCamera), _double)
+_camera_rotate = libkg.function("kg_orbit_camera_rotate", CVec3, _P(_OrbitCamera), CVec3)
+_camera_project = libkg.function("kg_orbit_camera_project", _Projected, _P(_OrbitCamera), CVec3)
+_knee_from_screen = libkg.function("kg_knee_angle_from_screen", _double, _P(_OrbitCamera),
+                                   _double, _Point, ctypes.c_bool)
 
 
 # ---- 2D leg maths (side view) -----------------------------------------------
-def _rotate(v: Point, deg: float) -> Point:
-    a = math.radians(deg)
-    return (v[0] * math.cos(a) - v[1] * math.sin(a), v[0] * math.sin(a) + v[1] * math.cos(a))
-
-
 def leg_points(hip: Point, thigh: float, shank: float, foot: float, knee_deg: float,
                ankle_deg: float = 0.0, sitting: bool = False) -> Dict[str, Point]:
     """
@@ -67,26 +135,13 @@ def leg_points(hip: Point, thigh: float, shank: float, foot: float, knee_deg: fl
         ankle_deg: + dorsiflexion / - plantarflexion. NaN = neutral.
         sitting: thigh horizontal (forward) instead of vertical.
     """
-    knee_deg = knee_deg if math.isfinite(knee_deg) else 0.0
-    ankle_deg = ankle_deg if math.isfinite(ankle_deg) else 0.0
-    d_thigh = (1.0, 0.0) if sitting else (0.0, 1.0)
-    knee = (hip[0] + thigh * d_thigh[0], hip[1] + thigh * d_thigh[1])
-    d_shank = _rotate(d_thigh, knee_deg)
-    ankle = (knee[0] + shank * d_shank[0], knee[1] + shank * d_shank[1])
-    d_foot = _rotate(d_shank, -90.0 - ankle_deg)
-    toe = (ankle[0] + foot * d_foot[0], ankle[1] + foot * d_foot[1])
-    return {"hip": hip, "knee": knee, "ankle": ankle, "toe": toe}
+    leg = _leg_points(_Point(*hip), _LegLengths(thigh, shank, foot), knee_deg, ankle_deg, sitting)
+    return {name: getattr(leg, name).as_tuple() for name in ("hip", "knee", "ankle", "toe")}
 
 
 def distance_to_segment(p: Point, a: Point, b: Point) -> float:
     """Shortest distance from point ``p`` to the segment ``a``-``b``."""
-    abx, aby = b[0] - a[0], b[1] - a[1]
-    length_sq = abx * abx + aby * aby
-    if length_sq == 0.0:
-        return math.hypot(p[0] - a[0], p[1] - a[1])
-    t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / length_sq
-    t = min(1.0, max(0.0, t))
-    return math.hypot(p[0] - (a[0] + t * abx), p[1] - (a[1] + t * aby))
+    return _distance(_Point(*p), _Point(*a), _Point(*b))
 
 
 # ---- orbit camera -------------------------------------------------------------
@@ -108,42 +163,43 @@ class Camera3D:
     """
 
     def __init__(self) -> None:
-        self.yaw_deg = DEFAULT_YAW_DEG
-        self.pitch_deg = DEFAULT_PITCH_DEG
-        self.zoom = 1.0
+        self.yaw_deg = self.pitch_deg = self.zoom = 0.0
         self.scale = 100.0
         self.center: Point = (0.0, 0.0)
         self.pivot: Vec3 = (0.0, 0.0, 0.0)
+        self.reset_view()
+
+    def raw(self) -> _OrbitCamera:
+        """The camera as libkg's structure."""
+        return _OrbitCamera(self.yaw_deg, self.pitch_deg, self.zoom, self.scale,
+                            _Point(*self.center), CVec3(*self.pivot))
+
+    def _take_view(self, raw: _OrbitCamera) -> None:
+        self.yaw_deg, self.pitch_deg, self.zoom = raw.yaw_deg, raw.pitch_deg, raw.zoom
 
     def reset_view(self) -> None:
-        self.yaw_deg = DEFAULT_YAW_DEG
-        self.pitch_deg = DEFAULT_PITCH_DEG
-        self.zoom = 1.0
+        raw = self.raw()
+        _camera_reset(raw)
+        self._take_view(raw)
 
     def orbit(self, dx_px: float, dy_px: float, deg_per_px: float = 0.5) -> None:
         """Drag right = turn the figure to the right, drag down = look from higher up."""
-        self.yaw_deg = (self.yaw_deg + dx_px * deg_per_px + 180.0) % 360.0 - 180.0
-        self.pitch_deg = min(MAX_PITCH_DEG, max(MIN_PITCH_DEG,
-                                                self.pitch_deg + dy_px * deg_per_px))
+        raw = self.raw()
+        _camera_drag(raw, dx_px, dy_px, deg_per_px)
+        self._take_view(raw)
 
     def zoom_by(self, factor: float) -> None:
-        self.zoom = min(MAX_ZOOM, max(MIN_ZOOM, self.zoom * factor))
+        raw = self.raw()
+        _camera_zoom(raw, factor)
+        self._take_view(raw)
 
     def rotate(self, v: Vec3) -> Vec3:
         """World vector -> camera axes (yaw around the vertical axis, then pitch)."""
-        x, y, z = v
-        yaw, pitch = math.radians(self.yaw_deg), math.radians(self.pitch_deg)
-        x, z = x * math.cos(yaw) + z * math.sin(yaw), -x * math.sin(yaw) + z * math.cos(yaw)
-        y, z = (y * math.cos(pitch) + z * math.sin(pitch),
-                -y * math.sin(pitch) + z * math.cos(pitch))
-        return (x, y, z)
+        return _camera_rotate(self.raw(), CVec3(*v)).as_tuple()
 
     def project(self, p: Vec3) -> Projected:
-        x, y, z = self.rotate((p[0] - self.pivot[0], p[1] - self.pivot[1], p[2] - self.pivot[2]))
-        depth = -z  # the viewer is on the +z side, so smaller z is farther away
-        factor = PERSPECTIVE_DISTANCE / max(0.2, PERSPECTIVE_DISTANCE + depth)
-        pixels = self.scale * self.zoom * factor
-        return Projected(self.center[0] + x * pixels, self.center[1] + y * pixels, depth, factor)
+        out = _camera_project(self.raw(), CVec3(*p))
+        return Projected(out.screen.x, out.screen.y, out.depth, out.scale)
 
 
 # ---- the figure as drawable parts ----------------------------------------------
@@ -195,10 +251,6 @@ def vadd(a: Vec3, b: Vec3) -> Vec3:
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
-def vsub(a: Vec3, b: Vec3) -> Vec3:
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
 def vscale(a: Vec3, k: float) -> Vec3:
     return (a[0] * k, a[1] * k, a[2] * k)
 
@@ -207,21 +259,7 @@ def vdot(a: Vec3, b: Vec3) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def vunit(a: Vec3, fallback: Vec3 = (0.0, 1.0, 0.0)) -> Vec3:
-    """``a`` scaled to length 1; ``fallback`` if it is (almost) zero or not finite."""
-    n = math.sqrt(vdot(a, a))
-    if not math.isfinite(n) or n < 1e-9:
-        return fallback
-    return (a[0] / n, a[1] / n, a[2] / n)
-
-
 # ---- a pose: directions only, so any source can drive the same figure -----------------
-UPPER_ARM, FOREARM = 0.46, 0.38  # segment lengths in body units
-REST_UPPER_ARM = vunit((0.05, 0.46, 0.0))
-REST_FOREARM = vunit((0.16, 0.34, 0.0))
-REST_NOSE = vunit((HEAD_RADIUS - 0.01, 0.03, 0.0))
-
-
 @dataclass(frozen=True)
 class Pose:
     """
@@ -242,21 +280,30 @@ class Pose:
     forearm: Dict[str, Vec3]  # elbow -> hand
     nose: Vec3  # head centre -> nose
 
+    def raw(self) -> CPose:
+        """The pose as libkg's structure."""
+        out = CPose()
+        for name in _SINGLE:
+            setattr(out, name, CVec3(*getattr(self, name)))
+        for name in _PAIRED:
+            for side, index in SIDES.items():
+                getattr(out, name)[index] = CVec3(*getattr(self, name)[side])
+        return out
+
+    @staticmethod
+    def from_raw(raw: CPose) -> "Pose":
+        single = {name: getattr(raw, name).as_tuple() for name in _SINGLE}
+        paired = {name: {side: getattr(raw, name)[index].as_tuple()
+                         for side, index in SIDES.items()} for name in _PAIRED}
+        return Pose(**single, **paired)
+
 
 def encoder_pose(enc_left: float, enc_right: float, sitting: bool = False,
                  cam_side: str = "", cam_ankle: float = math.nan) -> Pose:
     """The upright figure whose knees are bent by the two encoder angles."""
-    thigh, shank, foot = {}, {}, {}
-    for role, knee in (("left", enc_left), ("right", enc_right)):
-        ankle = cam_ankle if role == cam_side else 0.0
-        pts = leg_points_3d(0.0, knee, ankle, sitting)
-        thigh[role] = vunit(vsub(pts["knee"], pts["hip"]))
-        shank[role] = vunit(vsub(pts["ankle"], pts["knee"]))
-        foot[role] = vunit(vsub(pts["toe"], pts["ankle"]))
-    both = {"left": REST_UPPER_ARM, "right": REST_UPPER_ARM}
-    return Pose(up=(0.0, -1.0, 0.0), lateral=(0.0, 0.0, 1.0), thigh=thigh, shank=shank,
-                foot=foot, upper_arm=both, forearm={"left": REST_FOREARM, "right": REST_FOREARM},
-                nose=REST_NOSE)
+    knees = (_double * 2)(enc_left, enc_right)
+    ankles = (_double * 2)(*(cam_ankle if side == cam_side else 0.0 for side in SIDES))
+    return Pose.from_raw(_encoder_pose(knees, ankles, sitting))
 
 
 def pose_joints(pose: Pose) -> Dict[str, Vec3]:
@@ -266,31 +313,17 @@ def pose_joints(pose: Pose) -> Dict[str, Vec3]:
     Keys: ``top`` (middle of the shoulders), ``head``, ``nose`` and, for each side,
     ``<side>_shoulder`` / ``_elbow`` / ``_hand`` / ``_hip`` / ``_knee`` / ``_ankle`` / ``_toe``.
     """
-    top = vscale(pose.up, TORSO)
-    head = vadd(top, vscale(pose.up, HEAD_RISE))
-    joints: Dict[str, Vec3] = {
-        "top": top, "head": head,
-        "nose": vadd(head, vscale(pose.nose, HEAD_RADIUS - 0.005)),
-    }
-    for role, sign in (("right", -1.0), ("left", 1.0)):
-        shoulder = vadd(top, vscale(pose.lateral, sign * SHOULDER_HALF_WIDTH))
-        elbow = vadd(shoulder, vscale(pose.upper_arm[role], UPPER_ARM))
-        hip = vscale(pose.lateral, sign * HIP_HALF_WIDTH)
-        knee = vadd(hip, vscale(pose.thigh[role], THIGH))
-        ankle = vadd(knee, vscale(pose.shank[role], SHANK))
-        joints.update({
-            f"{role}_shoulder": shoulder, f"{role}_elbow": elbow,
-            f"{role}_hand": vadd(elbow, vscale(pose.forearm[role], FOREARM)),
-            f"{role}_hip": hip, f"{role}_knee": knee, f"{role}_ankle": ankle,
-            f"{role}_toe": vadd(ankle, vscale(pose.foot[role], FOOT)),
-        })
+    raw = _pose_joints(pose.raw())
+    joints = {name: getattr(raw, name).as_tuple() for name in ("top", "head", "nose")}
+    for side, index in SIDES.items():
+        for name in _JOINT_NAMES:
+            joints[f"{side}_{name}"] = getattr(raw, name)[index].as_tuple()
     return joints
 
 
 def knee_flexion_deg(pose: Pose, role: str) -> float:
     """Knee flexion of one leg of a pose: the angle between thigh and shank directions."""
-    c = max(-1.0, min(1.0, vdot(pose.thigh[role], pose.shank[role])))
-    return math.degrees(math.acos(c))
+    return _pose_flexion(pose.raw(), SIDES[role])
 
 
 def pose_parts(pose: Pose) -> Tuple[List[Bone], List[Ball]]:
@@ -322,13 +355,6 @@ def pose_parts(pose: Pose) -> Tuple[List[Bone], List[Ball]]:
     return bones, balls
 
 
-def _foot_bottom(pose: Pose) -> float:
-    """World y (downwards) of the lowest point of the two feet: ankle or toe."""
-    j = pose_joints(pose)
-    return max(j[f"{role}_{point}"][1] for role in ("left", "right")
-               for point in ("ankle", "toe"))
-
-
 def ground_offset(pose: Pose) -> float:
     """
     How far (downwards, in body units) a pose must move so its lowest foot
@@ -340,7 +366,7 @@ def ground_offset(pose: Pose) -> float:
     hang in the air. The shift is zero for a straight, upright figure and also when
     one leg is lifted, as the other foot is then the one on the floor.
     """
-    return _foot_bottom(encoder_pose(0.0, 0.0)) - _foot_bottom(pose)
+    return _pose_ground(pose.raw())
 
 
 def grounded_pose_parts(pose: Pose) -> Tuple[List[Bone], List[Ball]]:
@@ -429,12 +455,4 @@ def knee_angle_from_screen(camera: Camera3D, z: float, target: Point,
     gives a straight knee and one high above it gives the maximum bend. Works from
     every viewing angle (seen edge-on the angle is simply coarser).
     """
-    def error(angle: float) -> float:
-        x, y = leg_points((0.0, 0.0), THIGH, SHANK, FOOT, angle, 0.0, sitting)["ankle"]
-        p = camera.project((x, y, z))
-        return math.hypot(p.x - target[0], p.y - target[1])
-
-    best = min((float(a) for a in range(int(MAX_DRAG_KNEE_DEG) + 1)), key=error)
-    lo, hi = max(0.0, best - 1.0), min(MAX_DRAG_KNEE_DEG, best + 1.0)
-    fine = [lo + i * 0.05 for i in range(int(round((hi - lo) / 0.05)) + 1)]
-    return min(fine, key=error)
+    return _knee_from_screen(camera.raw(), z, _Point(*target), sitting)
