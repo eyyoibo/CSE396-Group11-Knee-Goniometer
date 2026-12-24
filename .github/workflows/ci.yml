@@ -20,10 +20,10 @@ jobs:
         run: |
           mkdir -p build
           gcc -std=c11 -Wall -Wextra -Werror \
-            -I module1_hardware_encoder/include \
+            -I core/include -I module1_hardware_encoder/include \
             -o build/test_packet_core \
             tests/module1_hardware_encoder/test_packet_core.c \
-            module1_hardware_encoder/src/packet_core.c -lm
+            core/src/packet_core.c -lm
           ./build/test_packet_core
 
   python-lint-test:

@@ -71,7 +71,7 @@ see [`../tests/README.md`](../tests/README.md) for the suite layout.
 | `MediaPipe ... no matching distribution` during setup | MediaPipe has no wheel for that Python version. Delete `.venv` and re-run `setup.bat` from a Python 3.12 install. Modules 1, 2 and 4 are unaffected. |
 | Module 3 exits with code 2 | The pose model is missing: `.venv\Scripts\python scripts\download_pose_model.py`. |
 | "Could not open camera" / no camera listed | Another application holds it (Zoom, Teams, Camera). Close it, then press **Rescan** in Module 2. |
-| `[ERROR] No C compiler found` | Install MSYS2 and `pacman -S mingw-w64-x86_64-gcc`, or add any gcc to PATH. |
+| `[ERROR] No C compiler found` | Install MSYS2 and `pacman -S mingw-w64-ucrt-x86_64-gcc`, or add any recent gcc to PATH. |
 | `module1_monitor.bat` finds no port | The ESP32 must be connected over USB, not only powered. `run\module1_monitor.bat --list` lists the ports. |
 
 ## Linux / macOS
@@ -83,7 +83,7 @@ repository root:
 python -m module2_interface_rmse.src.main_window                   # Module 2
 python -m module3_mediapipe_simulation.src.live_pipeline --camera 0  # Module 3
 pytest tests/module2_interface_rmse -v                            # Module 2 tests
-gcc -I module1_hardware_encoder/include -o /tmp/t \
+gcc -I core/include -I module1_hardware_encoder/include -o /tmp/t \
     tests/module1_hardware_encoder/test_packet_core.c \
-    module1_hardware_encoder/src/packet_core.c -lm && /tmp/t      # Module 1 tests
+    core/src/packet_core.c -lm && /tmp/t      # Module 1 tests
 ```

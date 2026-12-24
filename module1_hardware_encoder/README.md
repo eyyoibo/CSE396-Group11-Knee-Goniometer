@@ -80,7 +80,7 @@ The raw `left_count` / `right_count` fields are never clamped.
   whichever state it was already in. A `'Z'` sent mid-stream therefore re-zeroes
   without interrupting telemetry.
 
-> `device_state_t` in [`include/telemetry_packet.h`](include/telemetry_packet.h)
+> `device_state_t` in [`telemetry_packet.h`](../core/include/kg/telemetry_packet.h)
 > also declares `STATE_CALIBRATING`, reserved for a future multi-sample
 > averaging calibration routine. The current firmware never enters it.
 
@@ -98,7 +98,7 @@ The raw `left_count` / `right_count` fields are never clamped.
 | `crc16` | uint16 | 2 B | CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`) over bytes 0-25 |
 
 All multi-byte fields are little-endian. The layout is defined once in
-[`include/telemetry_packet.h`](include/telemetry_packet.h) and mirrored by
+[`core/include/kg/telemetry_packet.h`](../core/include/kg/telemetry_packet.h) and mirrored by
 `shared/packet_parser.py` (`<2sIIiiffH`) and `module4_mobile_app/src/config/protocol.ts`.
 
 ### Control Protocol
@@ -125,8 +125,8 @@ Settings are sent as newline-terminated lines; their limits match
 | File | Responsibility |
 |---|---|
 | `include/config.h` | **All** GPIO pin numbers, PCNT limits, Bluetooth names, self-test switch. The only file to edit if the physical wiring changes. |
-| `include/telemetry_packet.h` | Packet struct, command/state enums, resolution and angle-limit constants. Data layout only, no functions. |
-| `include/packet_core.h` / `src/packet_core.c` | CRC-16, counts-to-angle conversion, 28-byte packet framing. |
+| `../core/include/kg/telemetry_packet.h` | Packet struct, command/state enums, resolution and angle-limit constants. Data layout only, no functions. |
+| `../core/include/kg/packet_core.h` / `../core/src/packet_core.c` | CRC-16, counts-to-angle conversion, 28-byte packet framing. The only copy: the firmware and the host library libkg both compile it. |
 | `src/main.c` | PCNT quadrature setup and driver-managed overflow accumulation, Bluetooth SPP server, `Z`/`S`/`P` and `R`/`F`/`G`/`D`/`C` handling, 50 Hz-default telemetry task, serial debug task. |
 | `src/CMakeLists.txt` | ESP-IDF component registration (source list + include dirs). |
 | `sdkconfig.defaults` | Kconfig options that actually enable Bluetooth Classic + SPP. |
@@ -142,7 +142,7 @@ pio device monitor --baud 115200
 
 ## Unit Tests (no board required)
 
-`src/packet_core.c` holds the CRC-16, pulse-to-angle and packet-framing maths
+`core/src/packet_core.c` holds the CRC-16, pulse-to-angle and packet-framing maths
 and includes no ESP-IDF header, so it compiles and is tested on the host:
 
 ```bat
@@ -150,10 +150,10 @@ run\test_module1.bat
 ```
 
 ```bash
-gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
+gcc -std=c11 -Wall -Wextra -I core/include -I module1_hardware_encoder/include \
     -o build/test_packet_core \
     tests/module1_hardware_encoder/test_packet_core.c \
-    module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+    core/src/packet_core.c -lm && ./build/test_packet_core
 ```
 
 The suite checks the CRC reference vector `0x29B1`, the issue_04 bench angles

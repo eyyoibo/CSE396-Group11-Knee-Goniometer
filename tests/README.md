@@ -64,10 +64,10 @@ pytest tests/ -k bland_altman                  # one topic
 pytest tests/ --cov=shared --cov=module2_interface_rmse --cov=module3_mediapipe_simulation
 
 # Module 1 (firmware) on the host compiler
-gcc -std=c11 -Wall -Wextra -I module1_hardware_encoder/include \
+gcc -std=c11 -Wall -Wextra -I core/include -I module1_hardware_encoder/include \
     -o build/test_packet_core \
     tests/module1_hardware_encoder/test_packet_core.c \
-    module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+    core/src/packet_core.c -lm && ./build/test_packet_core
 
 # Module 4 (mobile)
 cd module4_mobile_app && npm test

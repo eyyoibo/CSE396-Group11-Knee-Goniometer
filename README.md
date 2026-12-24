@@ -106,8 +106,8 @@ CSE396-Group11-Knee-Goniometer/
 │   ├── README.md              # Hardware specs, 4x PCNT decoding, controls and settings protocol
 │   ├── platformio.ini         # PlatformIO ESP-IDF build configuration
 │   ├── sdkconfig.defaults     # ESP-IDF Kconfig defaults (Bluetooth Classic + SPP)
-│   ├── include/               # config.h (pin map), telemetry_packet.h, packet_core.h
-│   ├── src/                   # main.c (PCNT/SPP/FreeRTOS), packet_core.c, CMakeLists.txt
+│   ├── include/               # config.h (pin map); the packet code is in core/
+│   ├── src/                   # main.c (PCNT/SPP/FreeRTOS), CMakeLists.txt
 │   └── docs/
 │       ├── WIRING.md          # AM26LV32 pinout & ESP32 GPIO assignments
 │       └── BREADBOARD_ASSEMBLY.md # Step-by-step breadboard build order

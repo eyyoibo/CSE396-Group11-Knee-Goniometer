@@ -8,9 +8,9 @@
  * the pytest suites the Python modules have:
  *
  *     run\\test_module1.bat            (Windows, builds and runs this file)
- *     gcc -I module1_hardware_encoder/include -o build/test_packet_core \\
+ *     gcc -I core/include -I module1_hardware_encoder/include -o build/test_packet_core \\
  *         tests/module1_hardware_encoder/test_packet_core.c \\
- *         module1_hardware_encoder/src/packet_core.c -lm && ./build/test_packet_core
+ *         core/src/packet_core.c -lm && ./build/test_packet_core
  *
  * The suite has no external dependency: CHECK() records a failure, prints the
  * offending line and the program exits non-zero if anything failed, which is
@@ -24,8 +24,8 @@
 #include <string.h>
 
 #include "config.h"
-#include "packet_core.h"
-#include "telemetry_packet.h"
+#include "kg/packet_core.h"
+#include "kg/telemetry_packet.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
