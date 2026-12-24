@@ -70,7 +70,7 @@ from .analysis_engine import AnalysisEngine
 from .bluetooth_receiver import SIMULATOR_PORT, BluetoothReceiver
 from .camera_worker import CameraScanner, CameraWorker
 from .comparison import CameraPairer, EncoderHistory, LiveComparison
-from .csv_logger import CSVLogger
+from .csv_logger import CSVLogger, file_label
 from .figure3d import encoder_pose
 from .link_stats import LinkStats
 from .body_motion import synthetic_world_landmarks
@@ -808,7 +808,8 @@ class MainWindow(QMainWindow):
         subject = self.subject_edit.text().strip() or "SUBJ"
         task = self.task_edit.text().strip() or "TASK"
         stamp = time.strftime("%Y%m%d_%H%M%S")
-        path = Path("recordings") / f"bland_altman_{stamp}_{subject}_{task}.png"
+        path = Path("recordings") / (
+            f"bland_altman_{stamp}_{file_label(subject)}_{file_label(task)}.png")
         try:
             written = AnalysisEngine().export_bland_altman_plot(
                 enc, cam, path, title=f"Bland–Altman — {subject} / {task} (n = {len(enc)})")

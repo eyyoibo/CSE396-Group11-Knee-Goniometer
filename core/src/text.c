@@ -135,9 +135,9 @@ bool kg_parse_double(kg_span_t text, double *out)
     return true;
 }
 
-size_t kg_format_g(double value, int precision, char *out, size_t capacity)
+/** Undoes the locale's decimal point in what snprintf() wrote; see kg_format_g(). */
+static size_t with_point(int length, char *out, size_t capacity)
 {
-    int length = snprintf(out, capacity, "%.*g", precision, value);
     char *point;
 
     if (length <= 0 || (size_t)length >= capacity) {
@@ -148,4 +148,14 @@ size_t kg_format_g(double value, int precision, char *out, size_t capacity)
         *point = '.';
     }
     return (size_t)length;
+}
+
+size_t kg_format_g(double value, int precision, char *out, size_t capacity)
+{
+    return with_point(snprintf(out, capacity, "%.*g", precision, value), out, capacity);
+}
+
+size_t kg_format_f(double value, int decimals, char *out, size_t capacity)
+{
+    return with_point(snprintf(out, capacity, "%.*f", decimals, value), out, capacity);
 }

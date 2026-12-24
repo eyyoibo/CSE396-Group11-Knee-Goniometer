@@ -3,15 +3,42 @@ Statistical Discrepancy Engine — RMSE, MAE & Bland-Altman Analytics
 
 Computes sliding-window and cumulative statistical discrepancy metrics
 between rotary encoder angular telemetry and optical pose estimation series,
-and exports the publication-quality Bland-Altman figure (issue_09).
+and exports the publication-quality Bland-Altman figure (issue_09). The
+statistics are computed by libkg (core/src/agreement.c, see shared/libkg.py).
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
 """
 
+import ctypes
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, Optional, Sequence, Union
 
 import numpy as np
+
+from shared import libkg
+
+
+class Agreement(ctypes.Structure):
+    """kg_agreement_t: every value is NaN when ``n`` is 0."""
+    _fields_ = [("n", ctypes.c_size_t)] + [(name, ctypes.c_double) for name in (
+        "mae", "rmse", "bias", "sd", "upper_loa", "lower_loa", "peak_flexion",
+        "peak_discrepancy", "peak_abs_discrepancy")]
+
+
+_agreement = libkg.function("kg_agreement", None, ctypes.c_void_p, ctypes.c_void_p,
+                            ctypes.c_size_t, ctypes.POINTER(Agreement))
+
+
+def agreement(encoder: Union[np.ndarray, Sequence[float]],
+              camera: Union[np.ndarray, Sequence[float]]) -> Agreement:
+    """All statistics of the pairs in which both angles are finite."""
+    enc = np.ascontiguousarray(encoder, dtype=float)
+    cam = np.ascontiguousarray(camera, dtype=float)
+    if enc.size != cam.size:
+        raise ValueError(f"{enc.size} encoder and {cam.size} camera angles are not pairs")
+    result = Agreement()
+    _agreement(enc.ctypes.data, cam.ctypes.data, enc.size, result)
+    return result
 
 
 class AnalysisEngine:
@@ -32,15 +59,9 @@ class AnalysisEngine:
         Calculates Root Mean Square Error (RMSE) across the trailing window:
             RMSE = sqrt( (1/n) * sum((theta_cam_i - theta_enc_i)^2) )
         """
-        if len(encoder_values) == 0 or len(camera_values) == 0:
-            return 0.0
-        encoder_window = encoder_values[-self.window_size:]
-        camera_window = camera_values[-self.window_size:]
-        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
-        if not np.any(valid_mask):
-            return 0.0
-        diff = camera_window[valid_mask] - encoder_window[valid_mask]
-        return float(np.sqrt(np.mean(diff ** 2)))
+        result = agreement(encoder_values[-self.window_size:],
+                           camera_values[-self.window_size:])
+        return result.rmse if result.n else 0.0
 
     def compute_sliding_mae(self, encoder_values: np.ndarray,
                             camera_values: np.ndarray) -> float:
@@ -48,15 +69,9 @@ class AnalysisEngine:
         Calculates Mean Absolute Error (MAE) across the trailing window:
             MAE = (1/n) * sum(|theta_cam_i - theta_enc_i|)
         """
-        if len(encoder_values) == 0 or len(camera_values) == 0:
-            return 0.0
-        encoder_window = encoder_values[-self.window_size:]
-        camera_window = camera_values[-self.window_size:]
-        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
-        if not np.any(valid_mask):
-            return 0.0
-        diff = np.abs(camera_window[valid_mask] - encoder_window[valid_mask])
-        return float(np.mean(diff))
+        result = agreement(encoder_values[-self.window_size:],
+                           camera_values[-self.window_size:])
+        return result.mae if result.n else 0.0
 
     def compute_bland_altman(self, encoder_series: np.ndarray,
                              camera_series: np.ndarray) -> Dict[str, float]:
@@ -67,23 +82,9 @@ class AnalysisEngine:
         - Upper 95% limit of agreement (d_bar + 1.96 * SD)
         - Lower 95% limit of agreement (d_bar - 1.96 * SD)
         """
-        valid_mask = ~np.isnan(camera_series) & ~np.isnan(encoder_series)
-        enc_valid = encoder_series[valid_mask]
-        cam_valid = camera_series[valid_mask]
-
-        if len(enc_valid) == 0:
-            return {"bias": 0.0, "sd": 0.0, "upper_loa": 0.0, "lower_loa": 0.0}
-
-        differences = cam_valid - enc_valid
-        bias = float(np.mean(differences))
-        sd = float(np.std(differences, ddof=1)) if len(differences) > 1 else 0.0
-
-        return {
-            "bias": bias,
-            "sd": sd,
-            "upper_loa": bias + 1.96 * sd,
-            "lower_loa": bias - 1.96 * sd
-        }
+        result = agreement(encoder_series, camera_series)
+        return {name: getattr(result, name) if result.n else 0.0
+                for name in ("bias", "sd", "upper_loa", "lower_loa")}
 
     def compute_peak_discrepancy(self, encoder_series: np.ndarray,
                                  camera_series: np.ndarray) -> Dict[str, float]:
@@ -105,24 +106,12 @@ class AnalysisEngine:
             angle), ``discrepancy`` (signed camera - encoder there) and
             ``abs_discrepancy``. All NaN when no valid pair exists.
         """
-        nan = float("nan")
-        encoder_series = np.asarray(encoder_series, dtype=float)
-        camera_series = np.asarray(camera_series, dtype=float)
-        if encoder_series.size == 0 or encoder_series.size != camera_series.size:
-            return {"peak_flexion": nan, "discrepancy": nan, "abs_discrepancy": nan}
-
-        valid = np.isfinite(encoder_series) & np.isfinite(camera_series)
-        if not np.any(valid):
-            return {"peak_flexion": nan, "discrepancy": nan, "abs_discrepancy": nan}
-
-        enc_valid = encoder_series[valid]
-        cam_valid = camera_series[valid]
-        index = int(np.argmax(enc_valid))
-        difference = float(cam_valid[index] - enc_valid[index])
+        same_length = len(encoder_series) == len(camera_series)
+        result = agreement(encoder_series, camera_series) if same_length else agreement([], [])
         return {
-            "peak_flexion": float(enc_valid[index]),
-            "discrepancy": difference,
-            "abs_discrepancy": abs(difference),
+            "peak_flexion": result.peak_flexion,
+            "discrepancy": result.peak_discrepancy,
+            "abs_discrepancy": result.peak_abs_discrepancy,
         }
 
     def export_bland_altman_plot(self, encoder_series: np.ndarray,
