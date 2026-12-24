@@ -43,8 +43,8 @@
 
 /* Local project headers */
 #include "config.h"
-#include "telemetry_packet.h"
-#include "packet_core.h" /* CRC-16 / angle conversion / packet framing math */
+#include "kg/telemetry_packet.h"
+#include "kg/packet_core.h" /* CRC-16 / angle conversion / packet framing math */
 
 static const char *TAG = "GONIOMETER_FW";
 

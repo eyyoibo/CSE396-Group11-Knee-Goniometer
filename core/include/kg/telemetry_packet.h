@@ -105,7 +105,11 @@ typedef struct __attribute__((packed)) {
     uint16_t crc16;          /**< CRC-16/CCITT checksum over bytes 0-25         */
 } telemetry_packet_t;
 
+#ifdef __cplusplus
+static_assert(sizeof(telemetry_packet_t) == PACKET_SIZE, "telemetry_packet_t must be exactly 28 bytes");
+#else
 _Static_assert(sizeof(telemetry_packet_t) == PACKET_SIZE, "telemetry_packet_t must be exactly 28 bytes");
+#endif
 
 /* This header only defines data layout (struct/enum/#define). The actual
  * logic functions (CRC-16, angle conversion, packet builder) live in
