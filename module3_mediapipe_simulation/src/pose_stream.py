@@ -184,6 +184,9 @@ class PoseStream:
             centred between the hips (y down, z towards the camera) as 33
             (x, y, z, visibility) tuples, or None.
             preview: annotated RGB uint8 image, ``preview_width`` wide.
+
+        Raises:
+            RuntimeError: the camera stopped delivering frames for good.
         """
         import cv2
 
@@ -191,6 +194,9 @@ class PoseStream:
             return None
         ok, frame, ts = self._camera.read_frame()
         if not ok or frame is None:
+            if self._camera.failed:
+                raise RuntimeError(f"camera {self.source} no longer delivers frames "
+                                   "(unplugged or used by another program).")
             return None
         if self._t0 is None:
             self._t0 = ts

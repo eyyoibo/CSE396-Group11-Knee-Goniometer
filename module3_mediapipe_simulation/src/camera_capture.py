@@ -436,6 +436,11 @@ class CameraCapture:
         return True, frame, ts
 
     @property
+    def failed(self) -> bool:
+        """True once the background reader gave up on the camera (unplugged or claimed)."""
+        return self._reader_failed
+
+    @property
     def frame_count(self) -> int:
         """Number of frames successfully read since start()."""
         return self._frame_count
