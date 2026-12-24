@@ -53,7 +53,7 @@ kg_status_t kg_leg_tracker_init(kg_leg_tracker_t *tracker, double visibility_thr
  * to draw come from @p smoothed. Choice of the leg and validity use the raw
  * visibilities.
  *
- * @param landmarks KG_POSE_LANDMARKS entries, or NULL if nobody was found: a
+ * @param landmarks KG_LANDMARK_COUNT entries, or NULL if nobody was found: a
  *                  returning person must reach the threshold again.
  * @param smoothed  The landmarks after kg_landmark_smoother_update(), or NULL.
  * @param side      The leg to measure, KG_SIDE_NONE = the one facing the camera.

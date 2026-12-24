@@ -37,8 +37,8 @@ typedef struct {
 typedef struct {
     bool found;     /**< A person is in the picture                    */
     bool has_world; /**< world is filled; never true without found     */
-    kg_landmark_t image[KG_POSE_LANDMARKS]; /**< Fractions of the picture size */
-    kg_landmark_t world[KG_POSE_LANDMARKS]; /**< Metres from the hip centre    */
+    kg_landmark_t image[KG_LANDMARK_COUNT]; /**< Fractions of the picture size */
+    kg_landmark_t world[KG_LANDMARK_COUNT]; /**< Metres from the hip centre    */
 } kg_pose_t;
 
 typedef enum {

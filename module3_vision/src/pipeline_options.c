@@ -129,7 +129,7 @@ static bool parse_integer(const char *text, int *out)
 static bool parse_side(const char *text, kg_side_t *out)
 {
     const char *const names[] = { "auto", "left", "right" };
-    const kg_side_t sides[] = { KG_SIDE_NONE, KG_SIDE_LEFT, KG_SIDE_RIGHT };
+    const kg_side_t sides[] = { KG_SIDE_NONE, KG_LEFT, KG_RIGHT };
     for (int i = 0; i < 3; i++) {
         if (strcmp(text, names[i]) == 0) {
             *out = sides[i];

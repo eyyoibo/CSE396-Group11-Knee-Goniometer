@@ -57,7 +57,7 @@ struct Panel {
     kg_panel_state_t state;
     Panel() { kg_panel_init(&state, KG_PANEL_HISTORY_S); }
     ~Panel() { kg_panel_free(&state); }
-    void add(double t, double angle, kg_side_t side = KG_SIDE_RIGHT)
+    void add(double t, double angle, kg_side_t side = KG_RIGHT)
     {
         kg_panel_input_t in{};
         in.t = t;
@@ -103,7 +103,7 @@ void test_plot_line_breaks_at_a_leg_change()
     const double angles[] = { 30.0, 30.0, 120.0, 120.0 };
     for (int i = 0; i < 4; i++) {
         same_leg.add(i / 10.0, angles[i]);
-        switched.add(i / 10.0, angles[i], i < 2 ? KG_SIDE_RIGHT : KG_SIDE_LEFT);
+        switched.add(i / 10.0, angles[i], i < 2 ? KG_RIGHT : KG_LEFT);
     }
     CHECK(line_pixels(switched.state) > 0);
     CHECK(line_pixels(switched.state) < line_pixels(same_leg.state));
@@ -114,7 +114,7 @@ void test_plot_line_breaks_at_a_leg_change()
 kg_leg_analysis_t bent_leg()
 {
     kg_leg_analysis_t leg{};
-    leg.side = KG_SIDE_RIGHT;
+    leg.side = KG_RIGHT;
     leg.visibility = 0.9;
     leg.angle_deg = 45.0;
     leg.valid = true;

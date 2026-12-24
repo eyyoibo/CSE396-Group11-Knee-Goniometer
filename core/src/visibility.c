@@ -9,12 +9,12 @@
 
 kg_status_t kg_leg_landmark_indices(kg_side_t side, kg_leg_indices_t *out)
 {
-    static const kg_leg_indices_t left = { 23, 25, 27, 31 };
-    static const kg_leg_indices_t right = { 24, 26, 28, 32 };
+    static const kg_leg_indices_t left = { KG_L_HIP, KG_L_KNEE, KG_L_ANKLE, KG_L_FOOT_INDEX };
+    static const kg_leg_indices_t right = { KG_R_HIP, KG_R_KNEE, KG_R_ANKLE, KG_R_FOOT_INDEX };
 
-    if (side == KG_SIDE_LEFT) {
+    if (side == KG_LEFT) {
         *out = left;
-    } else if (side == KG_SIDE_RIGHT) {
+    } else if (side == KG_RIGHT) {
         *out = right;
     } else {
         return KG_ERR_ARGUMENT;
@@ -92,12 +92,11 @@ static double mean_leg_visibility(const kg_landmark_t *lm, kg_side_t side)
 }
 
 kg_side_t kg_side_selector_update(kg_side_selector_t *s,
-                                const kg_landmark_t landmarks[KG_POSE_LANDMARKS])
+                                const kg_landmark_t landmarks[KG_LANDMARK_COUNT])
 {
-    const double score[2] = { mean_leg_visibility(landmarks, KG_SIDE_LEFT),
-                              mean_leg_visibility(landmarks, KG_SIDE_RIGHT) };
-    const kg_side_t best = score[KG_SIDE_LEFT] >= score[KG_SIDE_RIGHT] ? KG_SIDE_LEFT
-                                                                     : KG_SIDE_RIGHT;
+    const double score[2] = { mean_leg_visibility(landmarks, KG_LEFT),
+                              mean_leg_visibility(landmarks, KG_RIGHT) };
+    const kg_side_t best = score[KG_LEFT] >= score[KG_RIGHT] ? KG_LEFT : KG_RIGHT;
     if (s->current == KG_SIDE_NONE) {
         s->current = best;
     } else if (best != s->current && score[best] - score[s->current] >= s->margin) {

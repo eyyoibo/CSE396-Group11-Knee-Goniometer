@@ -16,29 +16,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kg/body.h"
 #include "kg/status.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/** Landmarks per pose in the MediaPipe (BlazePose) model. */
-#define KG_POSE_LANDMARKS 33
-
-/** One landmark; x and y normalized to the image, or metres for world landmarks. */
-typedef struct {
-    double x;
-    double y;
-    double z;
-    double visibility;
-} kg_landmark_t;
-
-/** The subject's anatomical side. */
-typedef enum {
-    KG_SIDE_NONE = -1,
-    KG_SIDE_LEFT = 0,
-    KG_SIDE_RIGHT = 1
-} kg_side_t;
 
 /** Landmark indices of one leg. */
 typedef struct {
@@ -111,7 +94,7 @@ typedef struct {
 /** @param frames Values below 1 count as 1. */
 void kg_side_selector_init(kg_side_selector_t *s, double margin, int frames);
 kg_side_t kg_side_selector_update(kg_side_selector_t *s,
-                                const kg_landmark_t landmarks[KG_POSE_LANDMARKS]);
+                                const kg_landmark_t landmarks[KG_LANDMARK_COUNT]);
 
 #ifdef __cplusplus
 }

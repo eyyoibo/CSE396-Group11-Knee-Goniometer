@@ -138,8 +138,8 @@ void draw_plot(cv::Mat &img, const kg_panel_state_t &state)
 cv::Mat render_panel(const kg_panel_state_t &state, int height)
 {
     cv::Mat img(kBaseHeight, kBaseWidth, CV_8UC3, kBackground);
-    const char *side = state.side == KG_SIDE_LEFT    ? "Left leg"
-                       : state.side == KG_SIDE_RIGHT ? "Right leg"
+    const char *side = state.side == KG_LEFT    ? "Left leg"
+                       : state.side == KG_RIGHT ? "Right leg"
                                                      : "No leg";
     char text[128];
 

@@ -32,7 +32,7 @@ extern "C" {
 
 /** Filters on x, y and z of every landmark of one pose. */
 typedef struct {
-    kg_one_euro_t axis[KG_POSE_LANDMARKS][3];
+    kg_one_euro_t axis[KG_LANDMARK_COUNT][3];
     double reset_gap_s;
     size_t count;  /**< Landmarks of the last frame */
     double last_t; /**< Time of the last frame, s   */
@@ -53,7 +53,7 @@ void kg_landmark_smoother_reset(kg_landmark_smoother_t *s);
  * reset_gap_s, or with another number of landmarks, the filters restart.
  * Visibility is a confidence and not a position: it is copied.
  *
- * @param n   Number of landmarks, at most KG_POSE_LANDMARKS.
+ * @param n   Number of landmarks, at most KG_LANDMARK_COUNT.
  * @param out Receives @p n landmarks; may be @p in.
  * @return KG_ERR_SIZE if @p n is too large.
  */

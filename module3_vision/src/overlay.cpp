@@ -102,7 +102,7 @@ void draw_overlay(cv::Mat &frame, const kg_leg_analysis_t *leg, double knee, dou
         if (leg->valid) {
             draw_angle_arc(frame, p[KG_LEG_HIP], p[KG_LEG_KNEE], p[KG_LEG_ANKLE], knee);
         }
-        cv::putText(frame, leg->side == KG_SIDE_LEFT ? "Side: left" : "Side: right", { 20, 40 },
+        cv::putText(frame, leg->side == KG_LEFT ? "Side: left" : "Side: right", { 20, 40 },
                     kFont, 0.8, kText, 2);
     }
     draw_info_panel(frame, std::isfinite(knee) ? knee : 0.0, leg != nullptr ? leg->visibility : 0.0,

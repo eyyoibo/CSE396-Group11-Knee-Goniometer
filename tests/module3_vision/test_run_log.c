@@ -53,7 +53,7 @@ static void test_golden(void)
             for (int i = 0; i < 7; i++) {
                 v[i] = golden_number(&g);
             }
-            leg.side = golden_int(&g) ? KG_SIDE_LEFT : KG_SIDE_RIGHT;
+            leg.side = golden_int(&g) ? KG_LEFT : KG_RIGHT;
             leg.valid = golden_int(&g) != 0;
             leg.ankle_valid = golden_int(&g) != 0;
             leg.visibility = v[0] / 160;

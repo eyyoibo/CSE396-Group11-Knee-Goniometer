@@ -23,8 +23,8 @@ namespace {
 
 kg_side_t side_of(SideMode mode)
 {
-    return mode == SideMode::Left    ? KG_SIDE_LEFT
-           : mode == SideMode::Right ? KG_SIDE_RIGHT
+    return mode == SideMode::Left    ? KG_LEFT
+           : mode == SideMode::Right ? KG_RIGHT
                                      : KG_SIDE_NONE;
 }
 
@@ -58,9 +58,9 @@ kg_camera_settings_t controls_of(const ControlSettings &c)
     return s;
 }
 
-Landmarks landmarks_of(const kg_landmark_t (&in)[KG_POSE_LANDMARKS])
+Landmarks landmarks_of(const kg_landmark_t (&in)[KG_LANDMARK_COUNT])
 {
-    static_assert(kLandmarkCount == KG_POSE_LANDMARKS);
+    static_assert(kLandmarkCount == KG_LANDMARK_COUNT);
     Landmarks out;
     std::transform(std::begin(in), std::end(in), out.begin(), [](const kg_landmark_t &p) {
         return Landmark{ p.x, p.y, p.z, p.visibility };
@@ -200,7 +200,7 @@ private:
         s.frame_aspect = static_cast<double>(frame.cols) / frame.rows;
         if (tracked.leg.has_value()) {
             const kg_leg_analysis_t &leg = *tracked.leg;
-            s.side = leg.side == KG_SIDE_LEFT ? Side::Left : Side::Right;
+            s.side = leg.side == KG_LEFT ? Side::Left : Side::Right;
             s.knee = leg.angle_deg;
             s.ankle = leg.ankle_deg;
             s.valid = leg.valid;

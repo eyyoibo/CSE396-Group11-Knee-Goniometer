@@ -171,12 +171,12 @@ kg_pose_status_t kg_pose_landmarker_create(const kg_pose_options_t *options,
 
 /* Copies the first person; false if there is none. */
 static bool copy_landmarks(const mp_landmarks_t *people, uint32_t count,
-                           kg_landmark_t out[KG_POSE_LANDMARKS])
+                           kg_landmark_t out[KG_LANDMARK_COUNT])
 {
-    if (count == 0 || people[0].landmarks_count != KG_POSE_LANDMARKS) {
+    if (count == 0 || people[0].landmarks_count != KG_LANDMARK_COUNT) {
         return false;
     }
-    for (int i = 0; i < KG_POSE_LANDMARKS; i++) {
+    for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
         const mp_landmark_t *in = &people[0].landmarks[i];
         out[i].x = in->x;
         out[i].y = in->y;

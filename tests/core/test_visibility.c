@@ -7,15 +7,36 @@
  */
 
 #include "golden_tokens.h"
+
+/* Every header of libkg: two that define the same name do not compile here. */
+#include "kg/agreement.h"
+#include "kg/angles.h"
+#include "kg/body.h"
+#include "kg/body_motion.h"
+#include "kg/camera_policy.h"
+#include "kg/commands.h"
+#include "kg/comparison.h"
+#include "kg/figure.h"
+#include "kg/filters.h"
+#include "kg/landmark_filter.h"
+#include "kg/link_stats.h"
+#include "kg/one_euro.h"
+#include "kg/packet_core.h"
+#include "kg/protocol.h"
+#include "kg/retarget.h"
+#include "kg/session_csv.h"
+#include "kg/status.h"
+#include "kg/telemetry_packet.h"
+#include "kg/vec3.h"
 #include "kg/visibility.h"
 
-static void set_legs(kg_landmark_t lm[KG_POSE_LANDMARKS], const double left[3],
+static void set_legs(kg_landmark_t lm[KG_LANDMARK_COUNT], const double left[3],
                      const double right[3])
 {
     kg_leg_indices_t l, r;
-    memset(lm, 0, KG_POSE_LANDMARKS * sizeof *lm);
-    CHECK(kg_leg_landmark_indices(KG_SIDE_LEFT, &l) == KG_OK);
-    CHECK(kg_leg_landmark_indices(KG_SIDE_RIGHT, &r) == KG_OK);
+    memset(lm, 0, KG_LANDMARK_COUNT * sizeof *lm);
+    CHECK(kg_leg_landmark_indices(KG_LEFT, &l) == KG_OK);
+    CHECK(kg_leg_landmark_indices(KG_RIGHT, &r) == KG_OK);
     lm[l.hip].visibility = left[0];
     lm[l.knee].visibility = left[1];
     lm[l.ankle].visibility = left[2];
@@ -27,7 +48,7 @@ static void set_legs(kg_landmark_t lm[KG_POSE_LANDMARKS], const double left[3],
 static kg_side_t select_mean(kg_side_selector_t *s, double left, double right)
 {
     const double l[] = { left, left, left }, r[] = { right, right, right };
-    kg_landmark_t lm[KG_POSE_LANDMARKS];
+    kg_landmark_t lm[KG_LANDMARK_COUNT];
     set_legs(lm, l, r);
     return kg_side_selector_update(s, lm);
 }
@@ -35,9 +56,9 @@ static kg_side_t select_mean(kg_side_selector_t *s, double left, double right)
 static void test_landmark_indices(void)
 {
     kg_leg_indices_t leg;
-    CHECK(kg_leg_landmark_indices(KG_SIDE_RIGHT, &leg) == KG_OK);
+    CHECK(kg_leg_landmark_indices(KG_RIGHT, &leg) == KG_OK);
     CHECK(leg.hip == 24 && leg.knee == 26 && leg.ankle == 28 && leg.foot_index == 32);
-    CHECK(kg_leg_landmark_indices(KG_SIDE_LEFT, &leg) == KG_OK);
+    CHECK(kg_leg_landmark_indices(KG_LEFT, &leg) == KG_OK);
     CHECK(leg.hip == 23 && leg.knee == 25 && leg.ankle == 27 && leg.foot_index == 31);
     CHECK(kg_leg_landmark_indices(KG_SIDE_NONE, &leg) == KG_ERR_ARGUMENT);
 }
@@ -46,18 +67,18 @@ static void test_side_switch_needs_margin_and_consecutive_frames(void)
 {
     kg_side_selector_t s;
     kg_side_selector_init(&s, 0.1, 1);
-    CHECK(select_mean(&s, 0.9, 0.3) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.80, 0.85) == KG_SIDE_LEFT); /* within the margin */
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_RIGHT);
+    CHECK(select_mean(&s, 0.9, 0.3) == KG_LEFT);
+    CHECK(select_mean(&s, 0.80, 0.85) == KG_LEFT); /* within the margin */
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_RIGHT);
 
     kg_side_selector_init(&s, 0.1, 3);
-    CHECK(select_mean(&s, 0.9, 0.3) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.9, 0.3) == KG_SIDE_LEFT); /* the count starts again */
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_LEFT);
-    CHECK(select_mean(&s, 0.3, 0.9) == KG_SIDE_RIGHT);
+    CHECK(select_mean(&s, 0.9, 0.3) == KG_LEFT);
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_LEFT);
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_LEFT);
+    CHECK(select_mean(&s, 0.9, 0.3) == KG_LEFT); /* the count starts again */
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_LEFT);
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_LEFT);
+    CHECK(select_mean(&s, 0.3, 0.9) == KG_RIGHT);
 }
 
 static void test_gate_does_not_flicker(void)
@@ -128,7 +149,7 @@ static void golden_side(golden *g)
     const int frames = golden_int(g), n = golden_int(g);
     kg_side_selector_init(&s, margin, frames);
     for (int i = 0; i < n; i++) {
-        kg_landmark_t lm[KG_POSE_LANDMARKS];
+        kg_landmark_t lm[KG_LANDMARK_COUNT];
         double *v = golden_array(g, 6);
         set_legs(lm, v, v + 3);
         CHECK((int)kg_side_selector_update(&s, lm) == golden_int(g));

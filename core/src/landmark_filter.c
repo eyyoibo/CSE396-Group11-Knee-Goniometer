@@ -10,7 +10,7 @@
 kg_status_t kg_landmark_smoother_init(kg_landmark_smoother_t *s, double min_cutoff_hz,
                                       double beta, double d_cutoff_hz, double reset_gap_s)
 {
-    for (size_t i = 0; i < KG_POSE_LANDMARKS; i++) {
+    for (size_t i = 0; i < KG_LANDMARK_COUNT; i++) {
         for (int k = 0; k < 3; k++) {
             const kg_status_t status = kg_one_euro_init(&s->axis[i][k], min_cutoff_hz, beta,
                                                         d_cutoff_hz, KG_ONE_EURO_HOLD);
@@ -26,7 +26,7 @@ kg_status_t kg_landmark_smoother_init(kg_landmark_smoother_t *s, double min_cuto
 
 static void reset_filters(kg_landmark_smoother_t *s)
 {
-    for (size_t i = 0; i < KG_POSE_LANDMARKS; i++) {
+    for (size_t i = 0; i < KG_LANDMARK_COUNT; i++) {
         for (int k = 0; k < 3; k++) {
             kg_one_euro_reset(&s->axis[i][k]);
         }
@@ -44,7 +44,7 @@ void kg_landmark_smoother_reset(kg_landmark_smoother_t *s)
 kg_status_t kg_landmark_smoother_update(kg_landmark_smoother_t *s, const kg_landmark_t *in,
                                         size_t n, double t, kg_landmark_t *out)
 {
-    if (n > KG_POSE_LANDMARKS) {
+    if (n > KG_LANDMARK_COUNT) {
         return KG_ERR_SIZE;
     }
     if (n != s->count || (s->started && t - s->last_t > s->reset_gap_s)) {

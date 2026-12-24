@@ -121,11 +121,11 @@ TrackedLeg PoseTracker::measure(int width, int height, double t)
 {
     TrackedLeg result;
     kg_leg_analysis_t leg;
-    std::array<kg_landmark_t, KG_POSE_LANDMARKS> smoothed;
+    std::array<kg_landmark_t, KG_LANDMARK_COUNT> smoothed;
     const bool smooth = pose_.found && settings_.landmark_smoothing;
 
     if (smooth) {
-        require(kg_landmark_smoother_update(&landmark_smoother_, pose_.image, KG_POSE_LANDMARKS,
+        require(kg_landmark_smoother_update(&landmark_smoother_, pose_.image, KG_LANDMARK_COUNT,
                                             t, smoothed.data()),
                 "The landmark filter failed.");
     }

@@ -75,19 +75,19 @@ static void test_leg_change_starts_a_new_range(void)
 
     kg_panel_init(&panel, 10.0);
     CHECK(kg_panel_valid_ratio(&panel) == 0.0 && isnan(kg_panel_rom(&panel)));
-    in = frame(0.0, 20.0, KG_SIDE_RIGHT);
+    in = frame(0.0, 20.0, KG_RIGHT);
     kg_panel_update(&panel, &in);
-    in = frame(0.1, 90.0, KG_SIDE_RIGHT);
+    in = frame(0.1, 90.0, KG_RIGHT);
     kg_panel_update(&panel, &in);
     in = frame(0.2, NAN, KG_SIDE_NONE); /* nobody in the picture: not a change */
     kg_panel_update(&panel, &in);
-    in = frame(0.3, 60.0, KG_SIDE_RIGHT);
+    in = frame(0.3, 60.0, KG_RIGHT);
     kg_panel_update(&panel, &in);
     CHECK(panel.min_angle == 20.0 && panel.max_angle == 90.0);
-    in = frame(0.4, 50.0, KG_SIDE_LEFT);
+    in = frame(0.4, 50.0, KG_LEFT);
     kg_panel_update(&panel, &in);
     CHECK(panel.min_angle == 50.0 && panel.max_angle == 50.0);
-    CHECK(panel.history[2].leg == KG_SIDE_RIGHT && panel.history[4].leg == KG_SIDE_LEFT);
+    CHECK(panel.history[2].leg == KG_RIGHT && panel.history[4].leg == KG_LEFT);
     kg_panel_free(&panel);
 }
 
@@ -98,7 +98,7 @@ static void test_history_does_not_grow(void)
 
     kg_panel_init(&panel, 10.0);
     for (int i = 0; i < 200000; i++) {
-        const kg_panel_input_t in = frame(i / 60.0, i, KG_SIDE_LEFT);
+        const kg_panel_input_t in = frame(i / 60.0, i, KG_LEFT);
         kg_panel_update(&panel, &in);
     }
     CHECK(panel.count == 601 && panel.capacity <= 2048);

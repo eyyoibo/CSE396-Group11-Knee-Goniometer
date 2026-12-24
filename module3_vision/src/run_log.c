@@ -57,7 +57,7 @@ void kg_csv_row(FILE *f, double t, long frame, const kg_leg_analysis_t *leg, dou
     const char *side = "";
 
     if (leg != NULL) {
-        side = leg->side == KG_SIDE_LEFT ? "left" : "right";
+        side = leg->side == KG_LEFT ? "left" : "right";
     }
     (void)fprintf(f, "%.4f,%ld,%s", t, frame, side);
     cell(f, leg != NULL ? leg->visibility : NAN, 3);

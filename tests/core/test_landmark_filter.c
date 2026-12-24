@@ -18,11 +18,11 @@ static void init_default(kg_landmark_smoother_t *s)
 /** Smooths a pose whose landmarks are all at (x, 0.5, 0.1); returns landmark 25. */
 static kg_landmark_t smooth(kg_landmark_smoother_t *s, double x, double t)
 {
-    kg_landmark_t pose[KG_POSE_LANDMARKS];
-    for (int i = 0; i < KG_POSE_LANDMARKS; i++) {
+    kg_landmark_t pose[KG_LANDMARK_COUNT];
+    for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
         pose[i] = (kg_landmark_t){ x, 0.5, 0.1, 0.7 };
     }
-    CHECK(kg_landmark_smoother_update(s, pose, KG_POSE_LANDMARKS, t, pose) == KG_OK);
+    CHECK(kg_landmark_smoother_update(s, pose, KG_LANDMARK_COUNT, t, pose) == KG_OK);
     return pose[25];
 }
 
@@ -74,11 +74,11 @@ static void test_restarts(void)
 static void test_bad_arguments(void)
 {
     kg_landmark_smoother_t s;
-    kg_landmark_t many[KG_POSE_LANDMARKS + 1] = { { 0, 0, 0, 0 } };
+    kg_landmark_t many[KG_LANDMARK_COUNT + 1] = { { 0, 0, 0, 0 } };
     CHECK(kg_landmark_smoother_init(&s, 0.0, 2.0, 1.0, 0.5) == KG_ERR_RANGE);
     CHECK(kg_landmark_smoother_init(&s, 1.0, -1.0, 1.0, 0.5) == KG_ERR_RANGE);
     init_default(&s);
-    CHECK(kg_landmark_smoother_update(&s, many, KG_POSE_LANDMARKS + 1, 0.0, many) ==
+    CHECK(kg_landmark_smoother_update(&s, many, KG_LANDMARK_COUNT + 1, 0.0, many) ==
           KG_ERR_SIZE);
 }
 
@@ -95,7 +95,7 @@ static void test_golden(void)
         for (int frames = golden_int(&g); frames > 0; frames--) {
             const double t = golden_number(&g);
             const size_t n = (size_t)golden_int(&g);
-            kg_landmark_t pose[KG_POSE_LANDMARKS];
+            kg_landmark_t pose[KG_LANDMARK_COUNT];
             if (n == 0) {
                 continue; /* nobody in the picture */
             }
