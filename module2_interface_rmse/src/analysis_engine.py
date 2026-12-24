@@ -36,7 +36,7 @@ class AnalysisEngine:
             return 0.0
         encoder_window = encoder_values[-self.window_size:]
         camera_window = camera_values[-self.window_size:]
-        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
+        valid_mask = np.isfinite(encoder_window) & np.isfinite(camera_window)
         if not np.any(valid_mask):
             return 0.0
         diff = camera_window[valid_mask] - encoder_window[valid_mask]
@@ -52,7 +52,7 @@ class AnalysisEngine:
             return 0.0
         encoder_window = encoder_values[-self.window_size:]
         camera_window = camera_values[-self.window_size:]
-        valid_mask = ~np.isnan(encoder_window) & ~np.isnan(camera_window)
+        valid_mask = np.isfinite(encoder_window) & np.isfinite(camera_window)
         if not np.any(valid_mask):
             return 0.0
         diff = np.abs(camera_window[valid_mask] - encoder_window[valid_mask])
@@ -67,7 +67,7 @@ class AnalysisEngine:
         - Upper 95% limit of agreement (d_bar + 1.96 * SD)
         - Lower 95% limit of agreement (d_bar - 1.96 * SD)
         """
-        valid_mask = ~np.isnan(camera_series) & ~np.isnan(encoder_series)
+        valid_mask = np.isfinite(camera_series) & np.isfinite(encoder_series)
         enc_valid = encoder_series[valid_mask]
         cam_valid = camera_series[valid_mask]
 
