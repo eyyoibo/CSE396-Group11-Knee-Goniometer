@@ -22,7 +22,8 @@ generate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate)
 
 
-EXACT = ("packets.txt", "stream.txt", "commands.txt", "one_euro.txt", "session_csv.txt")
+EXACT = ("packets.txt", "stream.txt", "commands.txt", "one_euro.txt", "session_csv.txt",
+         "bench.txt")
 TOLERANCE = 1e-9
 
 

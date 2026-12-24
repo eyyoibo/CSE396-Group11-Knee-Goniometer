@@ -41,7 +41,7 @@ REPO_ROOT = GOLDEN_DIR.parents[1]
 def load_reference(target: str) -> None:
     """Unpacks the reference Python sources into ``target`` and imports from there."""
     archive = subprocess.run(
-        ["git", "archive", REFERENCE_COMMIT, "shared", "module2_interface_rmse/src",
+        ["git", "archive", REFERENCE_COMMIT, "shared", "scripts", "module2_interface_rmse/src",
          "module3_mediapipe_simulation/src"],
         cwd=REPO_ROOT, check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -625,6 +625,101 @@ def retarget() -> List[str]:
     return lines
 
 
+# ---- console tools ------------------------------------------------------------------------
+def synthetic() -> List[str]:
+    """
+    ``config motion_hz min max offset`` (no noise), then ``at elapsed_s angle timestamp_ms
+    left_count right_count left_angle right_angle``, the packet of that moment.
+    ``counts angle count`` converts one angle.
+    """
+    module = importlib.import_module("shared.synthetic_data_generator")
+    rng = random.Random(11)
+    lines = []
+    for freq, low, high, offset in ((0.5, 0.0, 120.0, 2.0), (0.8, 10.0, 90.0, 0.0),
+                                    (0.0, 30.0, 30.0, -40.0), (1.3, -60.0, 260.0, 5.0)):
+        generator = module.SyntheticDataGenerator(module.GeneratorConfig(
+            motion_freq=freq, min_angle=low, max_angle=high, left_right_offset=offset,
+            noise_std=0.0))
+        generator._start_time = 0.0
+        lines.append(f"config {freq!r} {low!r} {high!r} {offset!r}")
+        times = [0.0, 0.5, 1.0, 4294967.3] + [round(rng.uniform(0, 100), 4) for _ in range(40)]
+        for elapsed in times:
+            clock, module.time.monotonic = module.time.monotonic, lambda: elapsed
+            try:
+                frame = generator._next_packet()
+            finally:
+                module.time.monotonic = clock
+            _, _, stamp, left, right, left_deg, right_deg, _ = struct.unpack("<2sIIiiffH", frame)
+            lines.append(f"at {elapsed!r} {num(generator.generate_angle(elapsed))} {stamp} {left} "
+                         f"{right} {num(left_deg)} {num(right_deg)}")
+    for angle in (0.0, 0.009, 0.027, 0.045, -0.009, -0.03, 90.0, 180.0, 359.99, 1e9, -1e9):
+        lines.append(f"counts {angle!r} {generator.angle_to_counts(angle)}")
+    return lines
+
+
+def bench() -> List[str]:
+    """
+    ``line text row``: a console line and its CSV row at t = 12.3456 (both as hex, "-" = no
+    reading). ``grade rule result detail arguments...``: the detail as hex.
+    """
+    module = importlib.import_module("scripts.module1_bench_test")
+    rng = random.Random(12)
+    base = ("\x1b[0;32mI (12345) GONIO: LEFT  count=  1234 angle=  22.21 deg | "
+            "RIGHT count=   -56 angle=  -1.01 deg | dropped=3\x1b[0m")
+    plain = "LEFT count={} angle={} deg | RIGHT count={} angle={} deg | dropped={}"
+    texts = [base, "", "LEFT", "I (10) GONIO: Waiting for a Bluetooth host", "LEFT " + base,
+             plain.format(0, "0.00", 0, "-0.00", 0), plain.format(-2147483648, 5, 7, "100.0", 12),
+             plain.format("007", ".5", 2147483647, "-7.", "9 and more"),
+             plain.format("--5", 1, 1, 1, 1), plain.format(1, "-", 1, 1, 1),
+             plain.format(1, 1, 1, 1, " 1"), plain.format(1, 1, 1, 1, "-1"),
+             plain.format("", 1, 1, 1, 1), plain.format(1, "0.1234567", 1, "123456.78", 1),
+             "LEFT\tcount=\t1\tangle=1.5deg|RIGHT\tcount=1\tangle=1.5deg|dropped=1\r",
+             "LEFTcount=1 angle=1 deg | RIGHT count=1 angle=1 deg | dropped=1",
+             "LEFT count=1angle=1 deg | RIGHT count=1 angle=1 deg | dropped=1",
+             "LEFT count=1 angle=1 deg | RIGHTcount=1 angle=1 deg | dropped=1",
+             "LEFT count=1 angle=1 deg RIGHT count=1 angle=1 deg | dropped=1",
+             "LE\x1b[1mFT count=1 angle=1 d\x1b[0;31meg | RIGHT count=1 angle=1 deg | dropped=1",
+             "LE\x1b[1xFT count=1 angle=1 deg | RIGHT count=1 angle=1 deg | dropped=1"]
+    for _ in range(150):  # one lost, doubled or changed character
+        k = rng.randrange(len(base))
+        texts.append(base[:k] + rng.choice(["", base[k] * 2, rng.choice(" -.0|x")]) + base[k + 1:])
+    lines = []
+    for text in texts:
+        try:
+            s = module.parse_line(text)
+        except ValueError:  # "1.2.3" ended the reader thread; fixed later, now no reading
+            s = None
+        row = "" if s is None else ",".join(str(v) for v in (
+            f"{12.3456:.3f}", s.left, s.right, s.left_deg, s.right_deg, s.dropped))
+        lines.append(f"line {hexed(text.encode())} {hexed(row.encode())}")
+
+    def grade(rule: str, result: Tuple[str, str], *arguments: Any) -> None:
+        lines.append(f"grade {rule} {result[0]} {hexed(result[1].encode())} "
+                     + " ".join(str(a) for a in arguments))
+
+    for values in ([], [5, 5], [100, 101, 100, 102], [0, 3, 0], [100, 105, 110], [0, 11, 0],
+                   [-50, 0, 50], [-2147483648, 0, 2147483647]):
+        grade("still", module.grade_still(values), *values)
+    for move in ((5000, -9000), (-5000, 9000), (5000, 4000), (-5000, -4000), (100, -9000),
+                 (499, -500), (500, -500), (500, -499), (0, 0)):
+        grade("direction", module.grade_direction(*move), *move)
+    for delta in (20000, 20050, -19900, 20200, 20201, 19500, 19000, 18999, -21000, -21001, 12000,
+                  11999, 10000, -10000, 8001, 8000, 6000, 5999, 0, 40000):
+        grade("turn", module.grade_full_turn(delta), delta)
+    for delta in (0, -8, 10, -11, 30, 50, -51, 200):
+        grade("return", module.grade_return(delta), delta)
+    for spread in (0, 2, 3, 10, 11, 999):
+        grade("quiet", module.grade_quiet(spread, "right encoder"), spread)
+    for rate, expected in ((49.0, 50.0), (5.1, 5.0), (20.0, 50.0), (35.0, 50.0), (65.0, 50.0),
+                           (65.4, 50.0), (0.0, 5.0), (11 / 3, 5.0), (10 / 3, 5.0)):
+        grade("link", module.grade_link(rate, expected, "packets/s"), rate, expected)
+    for received, lost, crc in ((995, 5, 0), (900, 100, 2), (970, 30, 2), (0, 0, 0), (99, 1, 1),
+                                (95, 5, 0), (9999, 0, 0), (1, 4294967295, 0)):
+        for rule, result, detail in module.grade_loss(received, lost, crc):
+            grade(rule.split()[0], (result, detail), received, lost, crc)
+    return lines
+
+
 FILES: Dict[str, Callable[[], List[str]]] = {
     "packets.txt": packets,
     "stream.txt": stream,
@@ -637,6 +732,8 @@ FILES: Dict[str, Callable[[], List[str]]] = {
     "body_motion.txt": body_motion,
     "figure.txt": figure,
     "retarget.txt": retarget,
+    "synthetic.txt": synthetic,
+    "bench.txt": bench,
 }
 
 
