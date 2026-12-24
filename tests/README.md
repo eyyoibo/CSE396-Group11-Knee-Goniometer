@@ -64,6 +64,8 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
 | `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |
 | `shared/test_device_commands.py` | Shared | Host-to-firmware command codec: builders, range limits, `parse()` round-trip, malformed lines |
+| `scripts/test_module1_bench_test.py` | Scripts | Bench test: console lines and grades |
+| `scripts/test_module1_bench_test_damaged_line.py` | Scripts | A damaged console line is no reading and does not stop the bench test |
 | `scripts/test_analyze_static_holds.py` | Scripts | Static-hold detection and per-hold error statistics |
 
 No suite needs an ESP32, a camera, a phone or the MediaPipe model file:
