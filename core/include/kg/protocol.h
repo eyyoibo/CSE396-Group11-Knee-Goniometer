@@ -80,8 +80,9 @@ void kg_stream_decoder_reset(kg_stream_decoder_t *decoder);
 /**
  * @brief Feeds received bytes and collects the packets they complete.
  *
- * Stops early when @p out is full; call again with the rest of the input.
- * length / PACKET_SIZE + 1 entries always hold everything.
+ * Stops at a byte that may complete a packet when @p out is full; call again
+ * with the rest of the input. With length / PACKET_SIZE + 1 entries the whole
+ * input is always used.
  *
  * @param consumed Number of input bytes used.
  * @return Number of packets written to @p out.

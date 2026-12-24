@@ -127,9 +127,12 @@ size_t kg_stream_decoder_feed(kg_stream_decoder_t *decoder, const uint8_t *data,
     size_t count = 0;
     size_t used = 0;
 
-    while (used < length && count < capacity) {
-        if (push_byte(decoder, data[used++], &out[count])) {
-            count++;
+    /* With @p out full, bytes that cannot complete a packet are still taken. */
+    while (used < length && (count < capacity || decoder->length < PACKET_SIZE - 1)) {
+        kg_packet_t packet;
+
+        if (push_byte(decoder, data[used++], &packet)) {
+            out[count++] = packet;
         }
     }
     *consumed = used;

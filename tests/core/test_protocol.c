@@ -65,15 +65,20 @@ static void test_golden_packets(void)
     }
 }
 
-/** Feeds one chunk through an output array of @p capacity packets. */
+/** Feeds one chunk through @p capacity packets at a time, 0 = the documented size. */
 static void check_golden_feed(kg_golden_t *g, kg_stream_decoder_t *decoder, size_t capacity)
 {
     uint8_t raw[1024];
     size_t length = kg_golden_bytes(g->field[1], raw, sizeof(raw));
     size_t position = 0;
+    bool single_call = false;
     kg_packet_t out[OUT_MAX];
     char seqs[512] = "";
 
+    if (capacity == 0) {
+        capacity = length / PACKET_SIZE + 1;
+        single_call = true;
+    }
     while (position < length) {
         size_t used = 0;
         size_t count = kg_stream_decoder_feed(decoder, raw + position, length - position, out,
@@ -87,6 +92,7 @@ static void check_golden_feed(kg_golden_t *g, kg_stream_decoder_t *decoder, size
             return;
         }
         position += used;
+        CHECK(!single_call || position == length);
     }
     CHECK(decoder->packets == strtoull(g->field[2], NULL, 10));
     CHECK(decoder->crc_errors == strtoull(g->field[3], NULL, 10));
@@ -196,10 +202,11 @@ static void test_full_output_stops_the_feed(void)
     kg_packet_encode(&packet, raw + PACKET_SIZE);
     kg_stream_decoder_reset(&decoder);
     CHECK(kg_stream_decoder_feed(&decoder, raw, sizeof(raw), out, 1, &used) == 1);
-    CHECK(used == PACKET_SIZE && out[0].seq == 1);
+    CHECK(used == 2 * PACKET_SIZE - 1 && out[0].seq == 1);
     CHECK(kg_stream_decoder_feed(&decoder, raw + used, sizeof(raw) - used, out, 1, &used) == 1);
-    CHECK(used == PACKET_SIZE && out[0].seq == 2);
-    CHECK(kg_stream_decoder_feed(&decoder, raw, sizeof(raw), out, 0, &used) == 0 && used == 0);
+    CHECK(used == 1 && out[0].seq == 2);
+    CHECK(kg_stream_decoder_feed(&decoder, raw, sizeof(raw), out, 0, &used) == 0);
+    CHECK(used == PACKET_SIZE - 1); /* the next byte completes a packet */
 }
 
 int main(void)
@@ -207,6 +214,7 @@ int main(void)
     test_golden_packets();
     test_golden_stream(OUT_MAX);
     test_golden_stream(1);
+    test_golden_stream(0);
     test_each_defect_has_its_own_status();
     test_plausible_angles();
     test_find_header();
