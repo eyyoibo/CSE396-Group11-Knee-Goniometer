@@ -8,7 +8,7 @@ are finished.
 ## Stages
 
 - [x] 1. MediaPipe C API trial (outside the repository)
-- [ ] 2. Skeleton taken over, MediaPipe loader and download script
+- [ ] 2. Skeleton taken over (done), MediaPipe loader and download script (open)
 - [x] 3. Camera part of libkg
 - [ ] 4. Module 3 in C++ with OpenCV
 - [x] 5. Analysis tools
@@ -44,6 +44,15 @@ Module 3 Python modules with calls to libkg. The test files are unchanged:
 
 It is a plugin and not a change of the Python modules, so these stay a pure reference
 and the live program keeps running without a compiled library.
+
+### Running the tools
+
+    analyze_static_holds measurement.csv
+    analyze_camera_run run.csv
+
+The programs are in `build/<preset>/bin`. If CMake finds OpenCV, `analyze_camera_run`
+needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell or put
+`C:\msys64\ucrt64\bin` on the `PATH`.
 
 ## Tests
 
@@ -85,7 +94,10 @@ Module 3 tests that need OpenCV, a camera or the pose model are ported in stage 
 | `--plot` picture | matplotlib | own small PNG writer, same content | no plot library for one picture |
 | Image quality of an old run without the CSV columns | from the video | the same, if built with OpenCV; otherwise reported as missing | the tools themselves need only libc |
 
-No bug was found in the ported Python code.
+No bug was found in the Python code ported so far. While comparing `pose_stream.py` with
+the camera contract one was found and fixed in Python: after a camera was unplugged,
+`PoseStream.read()` returned None at once, forever. It now raises an error, as
+`pose_stream.hpp` asks for (`test_pose_stream_failure.py`; the C++ test comes in stage 4).
 
 ## Technical decisions
 
@@ -132,4 +144,7 @@ Nothing is copied into the repository.
 - The camera control decisions ran only on simulated drivers in C. They have to be
   repeated on the real cameras once Module 3 exists in C++.
 - Speed of the C pose detection against Python: not measured reliably yet.
-- Linux: not built yet.
+- Linux: the C and C++ code was built and tested on Debian 13 (gcc 14.2, also with the
+  address and undefined-behaviour sanitizers), by hand and without OpenCV. The CMake
+  presets and the OpenCV part have not run on Linux yet.
+- The unplugged camera was tested with a simulated driver only.
