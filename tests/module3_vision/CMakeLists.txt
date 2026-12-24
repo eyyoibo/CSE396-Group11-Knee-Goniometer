@@ -3,6 +3,11 @@ kg_add_test(test_fake_pose_stream
     SOURCES test_fake_pose_stream.cpp
     LIBRARIES kg_vision_fake)
 
+# The part of the pipeline that needs no OpenCV.
+kg_add_test(test_pose_landmarker
+    SOURCES test_pose_landmarker.c
+    LIBRARIES kg_vision_core)
+
 # Camera analysis tools (tools/analyze_static_holds.c, tools/analyze_camera_run.c).
 set(KG_TOOLS_COMMON ${CMAKE_SOURCE_DIR}/tools/common)
 kg_add_test(test_static_holds
