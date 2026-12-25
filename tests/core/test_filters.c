@@ -1,7 +1,6 @@
 /**
  * @file test_filters.c
- * @brief Tests of kg/filters.h: filter behaviour and the golden data of the
- * Python reference.
+ * @brief Tests of kg/filters.h: filter behaviour and the golden data.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
@@ -68,26 +67,6 @@ static void test_rate_tracking(void)
     CHECK(f.effective_cutoff_hz == 6.0); /* the requested cutoff is back */
 }
 
-static void test_zero_phase_in_place_and_short_runs(void)
-{
-    double x[40], separate[40];
-    for (int i = 0; i < 40; i++) {
-        x[i] = i == 30 ? (double)NAN : sin(i * 0.3) + (i % 3) * 0.2;
-    }
-    CHECK(kg_butterworth_zero_phase(x, 40, 6.0, 30.0, separate) == KG_OK);
-    CHECK(isnan(separate[30]));
-    CHECK(kg_butterworth_zero_phase(x, 40, 6.0, 30.0, x) == KG_OK);
-    for (int i = 0; i < 40; i++) {
-        CHECK(kg_near(x[i], separate[i], 0.0));
-    }
-    double five[] = { 0, 1, 2, 3, 4 };
-    CHECK(kg_butterworth_zero_phase(five, 5, 6.0, 30.0, five) == KG_OK);
-    for (int i = 0; i < 5; i++) {
-        CHECK(five[i] == i);
-    }
-    CHECK(kg_butterworth_zero_phase(five, 5, 15.0, 30.0, five) == KG_ERR_RANGE);
-}
-
 static void test_median(void)
 {
     kg_median_t f;
@@ -142,19 +121,6 @@ static void golden_online(golden *g, int line)
     }
 }
 
-static void golden_zero_phase(golden *g, int line)
-{
-    const double cutoff = golden_number(g), fs = golden_number(g);
-    const size_t n = (size_t)golden_int(g);
-    double *x = golden_array(g, n), *expected = golden_array(g, n);
-    CHECK(kg_butterworth_zero_phase(x, n, cutoff, fs, x) == KG_OK);
-    for (size_t i = 0; i < n; i++) {
-        check_near(x[i], expected[i], TOLERANCE, "zero phase", line);
-    }
-    free(x);
-    free(expected);
-}
-
 static void test_golden(void)
 {
     golden g = golden_open("filters.txt");
@@ -169,8 +135,6 @@ static void test_golden(void)
                 check_near(got[i], v[3 + i], 1e-12, "coefficient", line);
             }
             free(v);
-        } else if (golden_is(&g, "zero_phase")) {
-            golden_zero_phase(&g, line);
         } else if (golden_is(&g, "online")) {
             golden_online(&g, line);
         } else if (golden_is(&g, "median")) {
@@ -203,7 +167,6 @@ int main(void)
     test_constant_input_is_unchanged();
     test_nan_passes_and_resets_after_the_gap();
     test_rate_tracking();
-    test_zero_phase_in_place_and_short_runs();
     test_median();
     test_steady_readout();
     test_golden();

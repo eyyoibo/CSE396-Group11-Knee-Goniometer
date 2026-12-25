@@ -1,7 +1,7 @@
 /**
  * @file test_visibility.c
  * @brief Tests of kg/visibility.h: leg selection, visibility hysteresis and
- * the golden data of the Python reference.
+ * the golden data.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
@@ -12,18 +12,15 @@
 #include "kg/agreement.h"
 #include "kg/angles.h"
 #include "kg/body.h"
-#include "kg/body_motion.h"
 #include "kg/camera_policy.h"
 #include "kg/commands.h"
 #include "kg/comparison.h"
-#include "kg/figure.h"
 #include "kg/filters.h"
 #include "kg/landmark_filter.h"
 #include "kg/link_stats.h"
 #include "kg/one_euro.h"
 #include "kg/packet_core.h"
 #include "kg/protocol.h"
-#include "kg/retarget.h"
 #include "kg/session_csv.h"
 #include "kg/status.h"
 #include "kg/telemetry_packet.h"
@@ -103,7 +100,7 @@ static void test_gate_groups_and_reset(void)
     CHECK(kg_visibility_gate_update(&g, 0, &high, 1));
     CHECK(!kg_visibility_gate_update(&g, 1, &between, 1));
     CHECK(kg_visibility_gate_update(&g, 0, &between, 1)); /* still above exit */
-    kg_visibility_gate_reset_group(&g, 0);
+    CHECK(!kg_visibility_gate_update(&g, 0, NULL, 0)); /* nothing seen */
     CHECK(!kg_visibility_gate_update(&g, 0, &between, 1));
     CHECK(!kg_visibility_gate_update(&g, 2, NULL, 0));
     CHECK(kg_visibility_gate_update(&g, 31, &high, 1));
@@ -135,7 +132,8 @@ static void golden_gate(golden *g)
             CHECK(kg_visibility_gate_update(&gate, group, scores, (size_t)count) == expected);
             free(scores);
         } else if (group >= 0) {
-            kg_visibility_gate_reset_group(&gate, group);
+            /* The Python class could forget one group; seeing nothing does the same. */
+            CHECK(!kg_visibility_gate_update(&gate, group, NULL, 0));
         } else {
             kg_visibility_gate_reset(&gate);
         }

@@ -1,36 +1,9 @@
 @echo off
-rem =====================================================================
-rem  _common.bat - shared setup for every launcher in this folder.
-rem
-rem  Not meant to be run on its own: the other scripts call it with
-rem      call "%~dp0_common.bat"
-rem  and it leaves two variables behind:
-rem      ROOT  absolute path of the repository root
-rem      PY    absolute path of the Python interpreter to use (may be empty)
-rem
-rem  Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin,
-rem                Cansu Bulut, Mertalp Ovali
-rem =====================================================================
-
-rem Repository root is the folder above this one; resolve it to a full path.
+rem Shared by the other scripts: the repository root (ROOT), the folder of the
+rem built programs (BIN), and MSYS2 on PATH, which has the DLLs they need.
 pushd "%~dp0.." >nul
 set "ROOT=%CD%"
 popd >nul
-
-set "PY="
-
-rem 1. The project virtual environment created by run\setup.bat. Preferred,
-rem    so a system Python without the project packages is never used by
-rem    accident.
-if exist "%ROOT%\.venv\Scripts\python.exe" set "PY=%ROOT%\.venv\Scripts\python.exe"
-if defined PY goto :done
-
-rem 2. The Windows Python launcher's default interpreter.
-for /f "delims=" %%I in ('py -3 -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%I"
-if defined PY goto :done
-
-rem 3. Whatever "python" happens to mean on PATH.
-for /f "delims=" %%I in ('python -c "import sys;print(sys.executable)" 2^>nul') do set "PY=%%I"
-
-:done
+set "BIN=%ROOT%\build\ucrt64\bin"
+if exist "C:\msys64\ucrt64\bin" set "PATH=C:\msys64\ucrt64\bin;%PATH%"
 exit /b 0

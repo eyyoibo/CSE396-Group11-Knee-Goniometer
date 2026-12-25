@@ -1,8 +1,6 @@
 /**
  * @file test_protocol.c
- * @brief kg/protocol.h against the Python reference and by hand.
- *
- * Ports tests/shared/test_packet_parser.py and test_packet_stream_decoder.py.
+ * @brief kg/protocol.h against the golden data and by hand.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
@@ -42,7 +40,6 @@ static void check_golden_packet(kg_golden_t *g)
     CHECK(packet.right_count == (int32_t)strtoll(g->field[5], NULL, 10));
     CHECK_NEAR(packet.left_angle, strtod(g->field[6], NULL), 0.0);
     CHECK_NEAR(packet.right_angle, strtod(g->field[7], NULL), 0.0);
-    CHECK(kg_packet_is_plausible(&packet) == (g->field[8][0] == '1'));
     CHECK(kg_packet_encode(&packet, again) == KG_OK);
     CHECK(memcmp(again, raw, PACKET_SIZE) == 0);
 }
@@ -138,26 +135,6 @@ static void test_each_defect_has_its_own_status(void)
     CHECK(kg_packet_encode(NULL, raw) == KG_ERR_ARGUMENT);
 }
 
-static void test_plausible_angles(void)
-{
-    static const struct {
-        float left;
-        bool plausible;
-    } cases[] = { { 0.0f, true },    { 90.0f, true },  { 180.0f, true },   { -2.5f, true },
-                  { 360.0f, true },  { 400.0f, false }, { -400.0f, false }, { NAN, false },
-                  { INFINITY, false } };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        kg_packet_t packet = sample_packet(1);
-        packet.left_angle = cases[i].left;
-        CHECK(kg_packet_is_plausible(&packet) == cases[i].plausible);
-        packet.left_angle = 0.0f;
-        packet.right_angle = cases[i].left;
-        CHECK(kg_packet_is_plausible(&packet) == cases[i].plausible);
-    }
-    CHECK(!kg_packet_is_plausible(NULL));
-}
-
 static void test_find_header(void)
 {
     const uint8_t noise_then_header[] = { 0x00, 0x01, 0x02, 0xAA, 0x55, 0x00 };
@@ -216,7 +193,6 @@ int main(void)
     test_golden_stream(1);
     test_golden_stream(0);
     test_each_defect_has_its_own_status();
-    test_plausible_angles();
     test_find_header();
     test_reset_clears_buffer_and_counters();
     test_full_output_stops_the_feed();

@@ -1,17 +1,18 @@
 # Porting Log: Core, Tools, Module 1 and Module 2
 
-Progress of the move from Python to C and C++ for the parts owned by the desktop
-branch (`refactor/c-cpp-desktop`). The camera and mobile parts are in
-`vision_mobile.md`. The Python code of `bec4aea` is the reference; it stays in the
-repository until both branches are finished.
+How the packet layer, the console tools, Module 1 and Module 2 were moved from Python to C
+and C++. The camera and mobile parts are in `vision_mobile.md`. The Python code of `bec4aea`
+was the reference; it was removed at the end (last state: `94dfbca`). Tables that name a Python
+file or test describe that state. Stages 1 to 3 were made on `refactor/c-cpp-desktop`, 4 to 6 on
+`refactor/c-cpp-vision`.
 
 ## Stages
 
 - [x] 1. Skeleton, `protocol`, `commands`, `one_euro`, camera contract, CI
 - [x] 2. The rest of the desktop part of libkg
 - [x] 3. Console tools
-- [ ] 4. Module 2 interface (Qt 6 Widgets)
-- [ ] 5. 3D view (OpenGL)
+- [x] 4. Module 2 interface (Qt 6 Widgets)
+- [x] 5. 3D view (OpenGL)
 - [ ] 6. Closing
 
 ## Modules
@@ -22,15 +23,11 @@ repository until both branches are finished.
 | `shared/device_commands.py` | `core/src/commands.c` | yes | `commands.txt` |
 | `body_motion.py`: `OneEuroFilter` | `core/src/one_euro.c` | yes | `one_euro.txt` |
 | `analysis_engine.py`: statistics | `core/src/agreement.c` | yes | `agreement.txt` |
-| `analysis_engine.py`: PNG export | stage 4, drawn with `QPainter` | - | - |
+| `analysis_engine.py`: PNG export | `module2_desktop/src/plot/`, drawn with `QPainter` | - | - |
 | `comparison.py` | `core/src/comparison.c` | yes | `comparison.txt` |
 | `link_stats.py` | `core/src/link_stats.c` | yes | `link_stats.txt` |
 | `csv_logger.py`: file name, rows | `core/src/session_csv.c` | yes | `session_csv.txt` |
-| `csv_logger.py`: writing the file | stage 4, with the recording | - | - |
-| `body_motion.py`: the rest | `core/src/body_motion.c` | yes | `body_motion.txt` |
-| `figure3d.py`: legs, poses, orbit camera, dragging | `core/src/figure.c` | yes | `figure.txt` |
-| `figure3d.py`: lists of bones, balls, floor and shadow | not ported: nothing draws them, the 3D character replaced that figure | no | - |
-| `pose_retarget.py` | `core/src/retarget.c` | yes | `retarget.txt` |
+| `csv_logger.py`: writing the file | `module2_desktop/src/session/recorder.cpp` | - | - |
 | `synthetic_data_generator.py`: squat, counts, packet | `core/src/synthetic.c` | no | `synthetic.txt` |
 | ... command line, serial port, TCP server | `tools/synthetic_generator.c` | no | - |
 | `scripts/module1_bench_test.py`: parsing, grading | `tools/common/bench_grade.c` | no | `bench.txt` |
@@ -45,7 +42,7 @@ repository until both branches are finished.
 |---|---|
 | `shared/test_packet_parser.py`: valid packet, header, CRC, length | `core/test_protocol.c`: `test_golden_packets`, `test_each_defect_has_its_own_status` |
 | ... `test_find_packet_start_in_buffer` | `test_find_header` |
-| ... `test_angle_values_in_range`, `TestAngleSanityBounds` | `test_plausible_angles` |
+| ... `test_angle_values_in_range`, `TestAngleSanityBounds` | none: no program asked for it, so the function was removed |
 | ... `test_compute_crc16_check_value` | `module1_hardware_encoder/test_packet_core.c`: `test_crc16_reference_vector` |
 | `shared/test_packet_stream_decoder.py`: whole, byte by byte, garbage, corrupt, trailing header byte | `core/test_protocol.c`: `test_golden_stream` (first five streams of `stream.txt`) |
 | ... `test_reset_clears_state` | `test_reset_clears_buffer_and_counters` |
@@ -54,23 +51,23 @@ repository until both branches are finished.
 | ... `test_every_builder_output_parses_back` | `test_every_builder_output_parses_back` |
 | `test_body_motion.py`: `TestOneEuroFilter` | `core/test_one_euro.c`: `test_still_input_is_smoothed_and_fast_input_followed`, `test_result_does_not_depend_on_the_frame_rate` |
 | `test_body_motion_nan.py`: filter | `test_not_a_number_leaves_the_state_alone` |
-| `test_body_motion_nan.py`: held joint | `core/test_body_motion.c`: `test_joint_without_a_position_is_held` |
+| `test_body_motion_nan.py`: held joint | `core/test_side_pose.c` |
 | `test_analysis_engine.py`: errors, Bland-Altman, NaN, empty | `core/test_agreement.c`: `test_known_values`, `test_missing_values_are_left_out`, `test_golden_agreement` |
 | ... `TestPeakDiscrepancy`; `test_comparison.py`: `TestSessionPeakDiscrepancy` | `test_peak_follows_the_encoder`, `test_golden_agreement` |
 | ... `test_sliding_window_updates` | `core/test_comparison.c`: `test_window` (the window is by time) |
-| ... `TestBlandAltmanExport` | stage 4 |
+| ... `TestBlandAltmanExport` | `module2_desktop/test_session_export.cpp`, `test_plot_painter.cpp` |
 | `test_analysis_engine_infinity.py` | `test_missing_values_are_left_out` |
 | `test_comparison.py`: `TestEncoderHistory` | `core/test_comparison.c`: `test_golden_comparison` (jitter), `test_interpolation_and_range`, `test_no_interpolation_across_a_gap`, `test_restart_clears_the_history` |
 | ... `TestLiveComparison` | `test_window`; session: `core/test_agreement.c` |
 | ... `TestCameraPairer` | `test_sample_waits_for_the_encoder`, `test_sample_gives_up_after_the_longest_wait`, `test_pairer_refuses_no_leg_and_a_full_queue` |
 | `test_link_stats.py` | `core/test_link_stats.c`: `test_losses_restarts_and_wrap`, `test_rate` |
 | `test_csv_logger.py`: rows, file name, replaced characters | `core/test_session_csv.c`: `test_golden_session_csv`, `test_characters_a_file_name_cannot_have` |
-| ... the written file | stage 4 |
-| `test_body_motion.py`: the other classes | `core/test_body_motion.c`: one test per case, and `test_golden_body_motion` |
-| `test_figure3d.py`: legs, distance, camera, dragging, `ground_offset` | `core/test_figure.c` |
+| ... the written file | `module2_desktop/test_session_recorder.cpp` |
+| `test_body_motion.py`: the other classes | `core/test_side_pose.c`: the new pose, which replaced that code |
+| `test_figure3d.py`: legs, distance, camera, dragging, `ground_offset` | `module2_desktop/test_view3d_rig.c`, `core/test_figure2d.c` |
 | ... `TestFigureParts`, `grounded_pose_parts` | none: that code is not ported |
-| `test_pose_retarget.py` | `core/test_retarget.c`; `test_parts_can_be_built_from_a_camera_pose` has none (not ported) |
-| `test_stick_figure_2d.py`: `leg_points`, `distance_to_segment` | `core/test_figure.c`; `knee_angle_from_point` follows in stage 4 with the 2D figure |
+| `test_pose_retarget.py` | `core/test_side_pose.c` |
+| `test_stick_figure_2d.py`: `leg_points`, `distance_to_segment` | `core/test_figure2d.c` |
 | `shared/test_synthetic_data_generator.py` | `core/test_synthetic.c`: one test per case, and `test_golden_synthetic` |
 | `scripts/test_module1_bench_test.py`: lines, grades | `tools/test_bench_grade.c`: `test_values_of_a_line`, `test_golden_bench` |
 | `scripts/test_module1_bench_test_damaged_line.py` | `tools/test_bench_grade.c`: `test_numbers_that_do_not_fit` |
@@ -110,6 +107,30 @@ Known and left alone: the firmware's own parser accepts trailing text (`R50abc`,
 `C1x`) and refuses lowercase letters; libkg, like the Python code, does the
 opposite. The hosts only send lines that both accept.
 
+## The window (stages 4 and 5)
+
+| Python | C++ |
+|---|---|
+| `main_window.py` | `module2_desktop/src/app/` |
+| `bluetooth_receiver.py`, pyserial, the simulated board | `src/device/device_link`, `byte_link`, `simulated_board.c`; serial port of `tools/common/` |
+| `camera_worker.py` | `src/device/camera_worker` |
+| pyqtgraph, matplotlib | `src/plot/`, drawn with `QPainter` |
+| `csv_logger.py` | `src/session/recorder` |
+| `stick_figure_2d.py` | `core/src/figure2d.c`, `src/figure/` |
+| `figure_web_view.py` (Qt WebEngine, three.js) | `src/view3d/`, OpenGL 3.3; the pose comes from `core/src/side_pose.c` |
+| `body_motion.py`, `pose_retarget.py`, `figure3d.py` | replaced by `core/src/side_pose.c` |
+
+What behaves differently, on purpose:
+
+| What | Python | C++ | Why |
+|---|---|---|---|
+| View of the 3D figure | free orbit | from the side only | The knee angle is read from the side; asked for by the team |
+| Nobody in the picture | the figure followed wrong landmarks | keeps the pose for a moment, then goes to a resting pose; single wrong landmarks and a second person are left out | It made strange movements |
+| 3D character | clothed, from the phone app | grey mannequin, sculpted by the team | Shape and joints are easier to see |
+| `stop()` while the port opens | lost, the port stayed open | the port is closed again | Bug of the old code |
+| Recordings | one folder | a folder per person | Persons were added |
+| Excel, text report, movements with a score, camera guide | none | new | |
+
 ## Console tools
 
 `run\build_native.bat` puts them into `build\ucrt64\bin`. They need neither Python nor
@@ -120,12 +141,6 @@ MSYS2 to run. Options, output and CSV files are those of the Python tools:
 | `python scripts/module1_bench_test.py --port COM7 --side both` | `bench_test --port COM7 --side both` |
 | `python scripts/serial_monitor.py --port COM5 --send S` | `serial_monitor --port COM5 --send S` |
 | `python shared/synthetic_data_generator.py --tcp 127.0.0.1:9000` | `synthetic_generator --tcp 127.0.0.1:9000` |
-
-The launchers in `run/` still start the Python tools; they change with the closing.
-
-`tools/common/console.c` and the `tool_util.c` of the camera analysis tools both make the
-arguments UTF-8 and open files with such names. They were written at the same time on
-two branches; one of the two goes with the closing.
 
 ## For the mobile app
 
@@ -148,14 +163,19 @@ two branches; one of the two goes with the closing.
 
 - Every `std::string` is UTF-8 (paths, messages, camera labels). The interface
   converts with `QString::toUtf8()` / `fromUtf8()`; a path with a letter such as
-  "ğ" belongs in the tests of stage 4.
+  "ğ" is in the tests.
 - `read()` throws `std::runtime_error` when the camera is gone for good; the
   interface shows the message and stops the camera thread.
 
 ## Third-party code
 
-None added so far. Build tools and Qt come from MSYS2 packages; nothing is copied
-into the repository.
+Nothing is copied into the repository. The programs link against packages of MSYS2 or the
+Linux distribution:
+
+| Library | Licence | Used for |
+|---|---|---|
+| Qt 6 (Core, Gui, Widgets, OpenGL) | LGPL 3, linked dynamically | the window |
+| libxlsxwriter 1.2 | BSD 2-clause | Excel files; it contains parts of zlib (zlib licence) and others, named in its licence file |
 
 ## Not verified
 

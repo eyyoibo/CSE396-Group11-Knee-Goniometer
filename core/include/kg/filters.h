@@ -85,19 +85,6 @@ bool kg_butterworth_set_sample_rate(kg_butterworth_t *f, double fs);
 /** Filters one sample; NaN in gives NaN out. */
 double kg_butterworth_update(kg_butterworth_t *f, double value);
 
-/**
- * @brief Zero-phase filtering of a whole recording (forwards, then backwards).
- *
- * Offline only, for the camera / encoder comparison. Each run of valid samples
- * is filtered on its own with 9 point-mirrored padding samples on both ends,
- * as SciPy's filtfilt does. NaN stays NaN, and runs of 6 samples or fewer are
- * copied unchanged. @p out may be @p x.
- *
- * @return KG_ERR_RANGE if cutoff_hz is not in (0, fs / 2).
- */
-kg_status_t kg_butterworth_zero_phase(const double *x, size_t n, double cutoff_hz, double fs,
-                              double *out);
-
 /** Causal running median over the last valid samples; removes single-frame spikes. */
 typedef struct {
     double *history; /**< ring buffer, window values */

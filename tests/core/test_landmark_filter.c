@@ -1,7 +1,6 @@
 /**
  * @file test_landmark_filter.c
- * @brief Tests of kg/landmark_filter.h: smoothing, restarts and the golden data
- * of the Python reference.
+ * @brief Tests of kg/landmark_filter.h: smoothing, restarts and the golden data.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

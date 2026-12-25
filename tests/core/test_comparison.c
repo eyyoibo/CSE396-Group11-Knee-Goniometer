@@ -1,8 +1,7 @@
 /**
  * @file test_comparison.c
- * @brief kg/comparison.h against the Python reference and by hand.
+ * @brief kg/comparison.h against the golden data and by hand.
  *
- * Ports test_comparison.py.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

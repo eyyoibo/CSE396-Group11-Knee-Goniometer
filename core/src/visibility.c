@@ -64,13 +64,6 @@ bool kg_visibility_gate_update(kg_visibility_gate_t *g, int group, const double 
     return false;
 }
 
-void kg_visibility_gate_reset_group(kg_visibility_gate_t *g, int group)
-{
-    if (group >= 0 && group < KG_VISIBILITY_MAX_GROUPS) {
-        g->valid &= ~(UINT32_C(1) << group);
-    }
-}
-
 void kg_visibility_gate_reset(kg_visibility_gate_t *g)
 {
     g->valid = 0;

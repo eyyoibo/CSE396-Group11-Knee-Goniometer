@@ -1,8 +1,7 @@
 /**
  * @file test_commands.c
- * @brief kg/commands.h against the Python reference and by hand.
+ * @brief kg/commands.h against the golden data and by hand.
  *
- * Ports tests/shared/test_device_commands.py.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

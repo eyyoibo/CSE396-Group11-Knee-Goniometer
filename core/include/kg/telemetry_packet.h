@@ -68,7 +68,7 @@ typedef enum {
  *   C<0|1>         clamp the angle to [ANGLE_MIN_DEG, ANGLE_MAX_DEG]  ("C1")
  *
  * The host-side encoder/decoder for exactly these lines lives in
- * shared/device_commands.py; keep the two in step.
+ * kg/commands.h; keep the two in step.
  */
 typedef enum {
     CFG_RATE      = 'R',  /**< Telemetry packet rate (Hz)                     */

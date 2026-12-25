@@ -23,10 +23,6 @@
 extern "C" {
 #endif
 
-/** Angles beyond one revolution cannot come from a knee: a corrupted frame
- *  that slipped past the CRC, or a firmware bug. */
-#define KG_ANGLE_SANITY_LIMIT_DEG 360.0f
-
 /** One decoded packet, naturally aligned (no header, no CRC). */
 typedef struct {
     uint32_t seq;
@@ -46,14 +42,6 @@ kg_status_t kg_packet_decode(const uint8_t *data, size_t length, kg_packet_t *ou
 
 /** @brief Writes @p packet as 28 bytes with header and CRC. */
 kg_status_t kg_packet_encode(const kg_packet_t *packet, uint8_t out[PACKET_SIZE]);
-
-/**
- * @brief True if both angles are finite and within one revolution.
- *
- * The firmware does not clamp angles by default, so small negative angles
- * (hyperextension, zero drift) are valid.
- */
-bool kg_packet_is_plausible(const kg_packet_t *packet);
 
 /** @brief Index of the first 0xAA 0x55 in @p data, or -1. */
 ptrdiff_t kg_packet_find_header(const uint8_t *data, size_t length);

@@ -2,8 +2,8 @@
 
 Progress of the move from Python to C and C++ for the parts owned by the vision
 branch (`refactor/c-cpp-vision`). The desktop part is in `desktop.md`. The Python
-code of `bec4aea` is the reference and stays in the repository until both branches
-are finished.
+code of `bec4aea` was the reference; it was removed when both parts were finished (last
+state: `94dfbca`). Tables that name a Python file or test describe that state.
 
 ## Stages
 
@@ -19,7 +19,7 @@ are finished.
 
 | Python | C / C++ | Reference data (`tests/golden/vision/`) |
 |---|---|---|
-| `angle_calculator.py`: angles, interpolation | `core/src/angles.c` | `angles.txt` |
+| `angle_calculator.py`: angles | `core/src/angles.c` | `angles.txt` |
 | `angle_calculator.py`: Butterworth, median; `landmark_filter.py`: `SteadyReadout` | `core/src/filters.c` | `filters.txt` |
 | `landmark_filter.py`: `VisibilityGate`; `pose_detector.py`: leg selection | `core/src/visibility.c` | `visibility.txt` |
 | `landmark_filter.py`: `LandmarkSmoother` | `core/src/landmark_filter.c` (on `one_euro.c`) | `landmark_filter.txt` |
@@ -47,7 +47,8 @@ are finished.
 set, read and clock, 19 cases). The C test replays it: the C code has to make the same
 calls in the same order.
 
-The golden files are written by `python tests/golden/generate_vision.py`. Their records
+The golden files were written by `tests/golden/generate_vision.py`, which was removed with the
+Python version (commit `94dfbca`). Their records
 are longer than the line reader of `kg_test.h` allows, so the tests read them token by
 token (`tests/core/golden_tokens.h`).
 
@@ -77,13 +78,9 @@ Still TypeScript:
 
 ### Python tests on the C code
 
-`tests/bridge/kg_vision_bridge.py` is a pytest plugin that replaces the insides of the
-Module 3 Python modules with calls to libkg. The test files are unchanged:
-
-    python -m pytest -p tests.bridge.kg_vision_bridge tests/module3_mediapipe_simulation
-
-It is a plugin and not a change of the Python modules, so these stay a pure reference
-and the live program keeps running without a compiled library.
+While both versions existed, a pytest plugin replaced the insides of the Module 3 Python modules
+with calls to libkg, and the unchanged Python tests passed on the C code. The plugin was removed
+together with the Python version; both are in commit `94dfbca`.
 
 ### Building and running the camera program
 
@@ -114,10 +111,10 @@ needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell 
 | Python test | C / C++ test |
 |---|---|
 | `test_angle_calculator.py`: `test_own_coefficients_*` | `core/test_filters.c`: `test_design_limits`, `test_golden` (coefficients) |
-| ... `test_own_zero_phase_filter_matches_scipy_filtfilt`, `test_butterworth_filter_*` | `test_zero_phase_in_place_and_short_runs`, `test_golden` (zero phase) |
+| ... `test_butterworth_filter_*`, `test_own_zero_phase_filter_matches_scipy_filtfilt` | `test_golden` (online); the zero-phase filter was removed later, no program used it |
 | ... `test_butterworth_filter_rejects_unsupported_order` | none: the C function has no order argument |
 | ... `test_straight_leg_*`, `test_right_angle_*`, `test_known_angle_*`, `test_degenerate_*` | `core/test_angles.c`: `test_known_angles` |
-| ... `test_interpolation_*` | `core/test_angles.c`: `test_interpolation_rules`, `test_golden` |
+| ... `test_interpolation_*` | removed later, no program used it; the interpolation in use is tested in `core/test_comparison.c` |
 | ... `TestRateTracking`, filter | `core/test_filters.c`: `test_rate_tracking`, `test_golden` (online) |
 | ... `TestRateTracking`, `test_display_*` | `module3_vision/test_display_smoother.c`: `test_golden` |
 | `test_landmark_filter.py`: `TestOneEuroFilter` | `core/test_one_euro.c` (desktop branch) |

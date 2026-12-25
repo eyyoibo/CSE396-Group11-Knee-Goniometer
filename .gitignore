@@ -1,32 +1,10 @@
 # =====================================================
-# Python
+# Python (Blender script, PlatformIO, local helpers)
 # =====================================================
 __pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-*.egg
-dist/
-build/
-*.whl
-*.so
+*.pyc
 venv/
 .venv/
-env/
-.env
-pip-log.txt
-pip-delete-this-directory.txt
-
-# pytest
-.pytest_cache/
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
-*.cover
-
-# mypy
-.mypy_cache/
 
 # =====================================================
 # ESP-IDF / PlatformIO
@@ -88,6 +66,7 @@ desktop.ini
 *.log
 !data/examples/*.csv
 !data/examples/*.log
+!module1_hardware_encoder/partitions.csv
 
 # =====================================================
 # Gizli Bilgiler
@@ -102,9 +81,9 @@ secrets.json
 # Session recordings written by the Module 2 app
 recordings/
 
-# MediaPipe model files (download with scripts/download_pose_model.py)
+# MediaPipe model files (downloaded by module3_vision/download_deps.cmake)
 module3_mediapipe_simulation/models/
 *.task
 
-# Output of scripts/module1_bench_test.py
+# Output of the bench test
 module1_bench_log.csv

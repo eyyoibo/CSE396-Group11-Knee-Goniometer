@@ -1,9 +1,8 @@
 /**
  * @file test_link_stats.c
- * @brief kg/link_stats.h against the Python reference, by hand, and behind the
+ * @brief kg/link_stats.h against the golden data, by hand, and behind the
  * stream decoder with lost and corrupt packets.
  *
- * Ports test_link_stats.py.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

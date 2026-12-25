@@ -1,8 +1,7 @@
 /**
  * @file test_agreement.c
- * @brief kg/agreement.h against the Python reference and by hand.
+ * @brief kg/agreement.h against the golden data and by hand.
  *
- * Ports test_analysis_engine.py and test_analysis_engine_infinity.py.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

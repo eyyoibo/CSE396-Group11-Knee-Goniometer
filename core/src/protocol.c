@@ -51,17 +51,6 @@ kg_status_t kg_packet_encode(const kg_packet_t *packet, uint8_t out[PACKET_SIZE]
     return KG_OK;
 }
 
-static bool angle_is_plausible(float angle)
-{
-    return isfinite(angle) && fabsf(angle) <= KG_ANGLE_SANITY_LIMIT_DEG;
-}
-
-bool kg_packet_is_plausible(const kg_packet_t *packet)
-{
-    return packet != NULL && angle_is_plausible(packet->left_angle)
-           && angle_is_plausible(packet->right_angle);
-}
-
 ptrdiff_t kg_packet_find_header(const uint8_t *data, size_t length)
 {
     if (data == NULL) {

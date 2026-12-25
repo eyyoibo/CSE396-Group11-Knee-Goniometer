@@ -1,8 +1,7 @@
 /**
  * @file test_session_csv.c
- * @brief kg/session_csv.h against the Python reference and by hand.
+ * @brief kg/session_csv.h against the golden data and by hand.
  *
- * Ports test_csv_logger.py.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */

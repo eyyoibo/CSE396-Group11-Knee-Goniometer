@@ -67,8 +67,6 @@ kg_status_t kg_visibility_gate_init(kg_visibility_gate_t *g, double enter, doubl
 bool kg_visibility_gate_update(kg_visibility_gate_t *g, int group, const double *visibility,
                                size_t n);
 
-/** Forgets one group: its next frame needs @c enter again. */
-void kg_visibility_gate_reset_group(kg_visibility_gate_t *g, int group);
 /** Forgets every group, e.g. when the person left the picture. */
 void kg_visibility_gate_reset(kg_visibility_gate_t *g);
 

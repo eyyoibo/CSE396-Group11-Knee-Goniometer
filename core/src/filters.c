@@ -8,11 +8,8 @@
 #include "kg/filters.h"
 
 #include <math.h>
-#include <string.h>
 
 #define KG_PI 3.14159265358979323846
-#define ZERO_PHASE_PAD 9      /* SciPy's default: 3 x number of coefficients */
-#define ZERO_PHASE_MIN_RUN 7  /* longer than 3 x filter order */
 
 /* ----------------------------------------------------------------
  * Butterworth
@@ -101,66 +98,6 @@ double kg_butterworth_update(kg_butterworth_t *f, double value)
     f->z2 = f->c.b2 * value - f->c.a2 * y;
     f->last = y;
     return y;
-}
-
-/** Forward-backward filtering in place of one run of finite samples. */
-static void zero_phase_run(kg_butterworth_t *f, double *y, size_t n)
-{
-    double head[ZERO_PHASE_PAD], tail[ZERO_PHASE_PAD];
-    const size_t pad = n - 1 < ZERO_PHASE_PAD ? n - 1 : ZERO_PHASE_PAD;
-
-    /* Point-mirrored copies, so the start-up transient falls on the padding. */
-    for (size_t k = 0; k < pad; k++) {
-        head[k] = 2.0 * y[0] - y[pad - k];
-        tail[k] = 2.0 * y[n - 1] - y[n - 2 - k];
-    }
-
-    kg_butterworth_reset(f);
-    for (size_t k = 0; k < pad; k++) {
-        head[k] = kg_butterworth_update(f, head[k]);
-    }
-    for (size_t k = 0; k < n; k++) {
-        y[k] = kg_butterworth_update(f, y[k]);
-    }
-    for (size_t k = 0; k < pad; k++) {
-        tail[k] = kg_butterworth_update(f, tail[k]);
-    }
-
-    kg_butterworth_reset(f);
-    for (size_t k = pad; k-- > 0;) {
-        (void)kg_butterworth_update(f, tail[k]);
-    }
-    for (size_t k = n; k-- > 0;) {
-        y[k] = kg_butterworth_update(f, y[k]);
-    }
-}
-
-kg_status_t kg_butterworth_zero_phase(const double *x, size_t n, double cutoff_hz, double fs,
-                              double *out)
-{
-    kg_butterworth_t f;
-    if (kg_butterworth_init(&f, cutoff_hz, fs, KG_FILTER_RESET_GAP) != KG_OK) {
-        return KG_ERR_RANGE;
-    }
-    if (n > 0 && out != x) {
-        memmove(out, x, n * sizeof *out);
-    }
-    size_t start = 0;
-    while (start < n) {
-        if (!isfinite(out[start])) {
-            start++;
-            continue;
-        }
-        size_t stop = start;
-        while (stop < n && isfinite(out[stop])) {
-            stop++;
-        }
-        if (stop - start >= ZERO_PHASE_MIN_RUN) {
-            zero_phase_run(&f, out + start, stop - start);
-        }
-        start = stop;
-    }
-    return KG_OK;
 }
 
 /* ----------------------------------------------------------------

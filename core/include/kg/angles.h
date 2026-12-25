@@ -1,7 +1,6 @@
 /**
  * @file angles.h
- * @brief Knee and ankle angle from 2D joint points, and interpolation of the
- * camera angle onto encoder timestamps.
+ * @brief Knee and ankle angle from 2D joint points.
  *
  * Pure C11, libc and libm only. Angles are in degrees; "no valid value" is NaN.
  *
@@ -53,24 +52,6 @@ double kg_knee_angle(kg_point2_t hip, kg_point2_t knee, kg_point2_t ankle);
  * @return Degrees in [-90, 90], or NaN for degenerate geometry.
  */
 double kg_ankle_angle(kg_point2_t knee, kg_point2_t ankle, kg_point2_t foot);
-
-/**
- * @brief Linear interpolation of camera angles at encoder timestamps.
- *
- * A query outside the camera recording gives NaN (no extrapolation), a query
- * exactly on a frame gives that frame's angle, and a query next to a NaN frame
- * gives NaN, so frames without a valid pose are never bridged.
- *
- * @param camera_t     Camera timestamps in seconds, strictly increasing.
- * @param camera_angle Camera angles in degrees, same length.
- * @param n            Number of camera frames; with 0 every result is NaN.
- * @param query_t      Encoder timestamps in seconds, in any order.
- * @param out          Receives @p m interpolated angles.
- * @param m            Number of encoder timestamps.
- * @return KG_ERR_ARGUMENT if the camera timestamps are not strictly increasing.
- */
-kg_status_t kg_interpolate_angles(const double *camera_t, const double *camera_angle, size_t n,
-                          const double *query_t, double *out, size_t m);
 
 #ifdef __cplusplus
 }

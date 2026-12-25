@@ -1,4 +1,4 @@
-# Module 3: Simulation & MediaPipe Pose Angle Estimation
+# Module 3: Camera Pipeline
 
 ## Overview
 
@@ -6,14 +6,14 @@ This module implements the markerless optical motion capture pipeline. Utilizing
 
 Additionally, it renders a real-time 2D schematic kinematic skeleton overlay and live HUD on the video stream, and a side panel next to the video with a leg-shaped angle gauge, a 10 s plot and the session range.
 
-**What is a library and what is our code:** MediaPipe only finds the body landmarks in each frame. Everything after that is implemented in this module: pixel conversion, leg selection, the angle formula, the Butterworth filter (coefficients and difference equation), forward-backward filtering, the interpolation onto encoder timestamps and the panel geometry. SciPy and `np.interp` are used only in the tests, as references the own code is checked against.
+**What is a library and what is our code:** MediaPipe only finds the body landmarks in each frame. Everything after that is implemented in this module: pixel conversion, leg selection, the angle formula, the Butterworth filter (coefficients and difference equation), forward-backward filtering, the interpolation onto encoder timestamps and the panel geometry. It is C11 and C++17: OpenCV reads the camera and draws, MediaPipe is called through its C API (`src/mediapipe_tasks.h`), and the mathematics is libkg ([`../core/`](../core/)). Reference values computed with SciPy and NumPy are stored in `tests/golden/`.
 
 ---
 
 ## Computer Vision Pipeline
 
-1. **Frame Capture:** OpenCV `VideoCapture` (live camera or recorded video). Live capture requests MJPG compression and a 1-frame buffer for low latency, then reads back the resolution/FPS the driver actually accepted. Timestamps: `time.perf_counter()` for a camera, the frame position (`CAP_PROP_POS_MSEC`) for a video file.
-2. **Preprocessing:** BGR to RGB conversion, wrapped in an `mp.Image`.
+1. **Frame Capture:** OpenCV `VideoCapture` (live camera or recorded video). Live capture requests MJPG compression and a 1-frame buffer for low latency, then reads back the resolution/FPS the driver actually accepted. Timestamps: `kg_vision::clock_seconds()` for a camera, the frame position (`CAP_PROP_POS_MSEC`) for a video file.
+2. **Preprocessing:** BGR to RGB conversion.
 3. **Landmark Extraction:** MediaPipe **Tasks API** `PoseLandmarker` in `VIDEO` running mode (tracking between frames, monotonic millisecond timestamps). Extracts 2D normalized coordinates for the lower-limb joints:
    - Hip: `LEFT_HIP (23)` or `RIGHT_HIP (24)`
    - Knee: `LEFT_KNEE (25)` or `RIGHT_KNEE (26)`
@@ -44,27 +44,26 @@ $$\theta_{ankle} = \text{compute\_angle}(P_{knee}, P_{ankle}, P_{foot}) - 90^\ci
 where $\beta$ is the interior angle between shank and foot. Positive = dorsiflexion (toes towards the shin), negative = plantarflexion. MediaPipe's ankle and foot-index points are not exactly on the anatomical foot axis, so a neutral stance usually reads a few degrees off zero: compare changes, or subtract the neutral-stance value. The ankle is valid only when knee, ankle and foot index are all above the visibility threshold.
 
 ### 2. Jitter Attenuation (Butterworth Low-Pass Filter, own implementation)
-Human joint kinematics typically operate below 6 Hz. A 2nd-order digital Butterworth low-pass filter is applied, written without SciPy (`angle_calculator.py`).
+Human joint kinematics typically operate below 6 Hz. A 2nd-order digital Butterworth low-pass filter is applied (`core/src/filters.c`).
 
-**Coefficients** (`butterworth_lowpass_coefficients`), from the bilinear transform with frequency pre-warping:
+**Coefficients** (`kg_butterworth_design`), from the bilinear transform with frequency pre-warping:
 $$K = \tan\left(\frac{\pi f_c}{f_s}\right), \qquad n = \frac{1}{1 + \sqrt{2}K + K^2}$$
 $$b_0 = K^2 n, \quad b_1 = 2b_0, \quad b_2 = b_0, \qquad a_1 = 2(K^2 - 1)n, \quad a_2 = (1 - \sqrt{2}K + K^2)n$$
 
-**Difference equation** (`OnlineButterworthFilter`, transposed direct form II, two state values per filter):
+**Difference equation** (transposed direct form II, two state values per filter):
 $$y_k = b_0 x_k + z_1, \qquad z_1 \leftarrow b_1 x_k - a_1 y_k + z_2, \qquad z_2 \leftarrow b_2 x_k - a_2 y_k$$
 The state starts in steady state at the first valid sample ($z_2 = (b_2 - a_2)x_0$, $z_1 = (b_1 - a_1)x_0 + z_2$), so the output does not ramp up from 0. NaN samples pass through as NaN; after 5 NaN frames in a row the state is reset.
 
-- **Offline (final comparison, $f_c = 6$ Hz):** `AngleCalculator.apply_butterworth_filter` runs the filter forwards, then backwards over the reversed output, which cancels the phase delay (zero-phase). Both ends are padded with a point-mirrored copy of the signal (9 samples) so the start-up transient falls on the padding. Each run of valid samples is filtered on its own and NaN frames stay NaN; runs of 6 samples or fewer are left unchanged.
-- **Live display ($f_c = 3$ Hz):** causal, one sample at a time. A 5-frame running median (`OnlineMedianFilter`) first removes single-frame landmark spikes, then the Butterworth filter removes the remaining jitter (about 0.13 s to reach half of a step). This is the same chain Module 2's camera view uses. The CSV always keeps the raw angle as well.
-- The tests check the coefficients against `scipy.signal.butter` ($10^{-12}$) and both filters against `scipy.signal.lfilter` / `filtfilt` ($10^{-9}$).
+- **Live display ($f_c = 3$ Hz):** causal, one sample at a time. A 5-frame running median first removes single-frame landmark spikes, then the Butterworth filter removes the remaining jitter (about 0.13 s to reach half of a step). This is the same chain Module 2's camera view uses. The CSV always keeps the raw angle as well.
+- The tests check the coefficients and the filter against values from SciPy (`butter`, `lfilter`) stored in `tests/golden/`.
 
 ### 3. Temporal Synchronization & Interpolation (own implementation)
 To compare 30 FPS optical angles with 50 Hz encoder telemetry:
 - Hardware uptime timestamps and PC system timestamps are aligned at session start.
-- `AngleCalculator.interpolate_to_encoder_timestamps` linearly interpolates the optical angles onto the encoder timestamps. For $t_i \le t \le t_{i+1}$:
+- `core/src/comparison.c` keeps the last encoder packets and the program compares each camera sample with the encoder angle at the time of the picture. Both programs use it.
+- Between two packets $i$ and $i+1$ the encoder angle is interpolated linearly, never across a gap of more than 60 ms:
 $$\theta(t) = \theta_i + (\theta_{i+1} - \theta_i)\,\frac{t - t_i}{t_{i+1} - t_i}$$
-- The encoder times are visited in sorted order while a second index walks forward through the camera frames, so each list is scanned once.
-- Encoder times outside the camera recording give `NaN` (no extrapolation). If a neighbouring frame is `NaN` (occluded), the result is `NaN`, so missing frames are never bridged. Camera timestamps must be strictly increasing, otherwise a `ValueError` is raised.
+- Encoder times outside the camera recording give `NaN` (no extrapolation). If a neighbouring frame is `NaN` (occluded), the result is `NaN`, so missing frames are never bridged. Camera timestamps must be strictly increasing, otherwise the function returns `KG_ERR_ARGUMENT`.
 
 ---
 
@@ -79,7 +78,7 @@ The rendering engine overlays the following graphics onto the real-time video fe
   - Landmark Visibility Score ($0.0 - 1.0$)
   - Live Processing FPS
 
-### Side Panel (`side_panel.py`)
+### Side Panel (`side_panel.cpp`)
 
 Drawn to the right of the video (`--no-panel` hides it). Only OpenCV drawing primitives are used; the geometry is computed in the module.
 * **Leg-shaped gauge:** a schematic leg whose thigh points up and whose shank turns from straight down by the filtered knee angle (0° = straight, 90° = horizontal). The leg bends to the same side as in the video (sign of the 2D cross product of thigh and shank). Faint lines mark the session Min and Max. Without a valid pose the leg turns grey and "No valid pose" is shown.
@@ -93,26 +92,19 @@ Drawn to the right of the video (`--no-panel` hides it). Only OpenCV drawing pri
 
 ## Running the Live Pipeline
 
-On Windows, the scripts in [`../run/`](../run/) wrap all of this:
-
 ```bat
-run\setup.bat                        :: once: .venv + packages + pose model
-run\module3_camera.bat               :: start the camera application
-run\module3_camera.bat --camera 1    :: extra arguments go to the pipeline
-run\test_module3.bat                 :: this module's own test suite
+run\setup.bat                        :: once: libraries, MediaPipe, pose model, build
+run\module3_camera.bat               :: the camera window
+run\module3_camera.bat --camera 1    :: options go to the program
+run\test_module3.bat                 :: the tests of this module
 ```
 
-Manually, from the repository root:
+The program is `live_pipeline`; `run\module3_camera.bat` starts it, on Linux it is in
+`build/linux/bin/`. `live_pipeline --help` lists every option.
 
 ```bash
-pip install -r module3_mediapipe_simulation/requirements.txt
-python scripts/download_pose_model.py            # once; saves models/pose_landmarker_full.task
-
-# live camera, auto-selected leg, CSV log
-python -m module3_mediapipe_simulation.src.live_pipeline --camera 0 --csv trial01.csv
-
-# recorded video, force the right leg, no window
-python -m module3_mediapipe_simulation.src.live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv
+live_pipeline --camera 0 --csv trial01.csv                                        # live camera
+live_pipeline --video trial01.mp4 --side right --no-display --csv trial01.csv     # recorded video
 ```
 
 Press `q` or `ESC` to stop and `c` to reset the panel's Min / Max. Useful options: `--width/--height/--fps` (default 640x480 @ 30, see Loop speed below), `--duration 30` (stop after 30 s), `--visibility 0.6`, `--cutoff 3.0` and `--median 5` (display smoothing; `--median 1` turns the median off), `--no-panel` (video only), `--model path/to/pose_landmarker_lite.task` (faster) or `_heavy` (more accurate; download with `--variant`), `--backend auto|msmf|dshow` and `--exposure / --white-balance / --focus lock|auto|<value>` (see Camera controls below).
@@ -122,27 +114,22 @@ CSV columns: `timestamp_s, frame, side, visibility, angle_raw_deg, angle_filtere
 With `--csv`, a `<name>.meta.json` file is written next to the CSV: camera index, capture backend, requested and accepted resolution / FPS, model, filter settings, library versions and the `--note` text. `--record run.mp4` also saves the raw camera frames (without the overlay) from a background thread, so the same footage can be run again with `--video` after a fix. The video file stores the camera's nominal FPS although the loop may process fewer frames per second, so replay it with the frame times of its own CSV:
 
 ```bash
-python -m module3_mediapipe_simulation.src.live_pipeline --video recordings/camera_baseline/still_cam1_01.mp4 --timestamps recordings/camera_baseline/still_cam1_01.csv --csv replay.csv
+live_pipeline --video recordings/camera_baseline/still_cam1_01.mp4 --timestamps recordings/camera_baseline/still_cam1_01.csv --csv replay.csv
 ```
 
 Replaying the still baseline this way reproduces its numbers (knee noise 0.78 vs 0.76 deg, drift 7.1 vs 6.9 deg), so a fix can be checked on the same footage. Keep recordings under `recordings/`, which git ignores.
 
-Other applications (e.g. the Module 2 desktop app) use the pipeline through `pose_stream.PoseStream`, which returns one frame's knee/ankle angles, the full pose (`landmarks`: 33 `(x, y, z, visibility)` tuples, plus `frame_aspect`, and `world_landmarks`: the same pose in metres centred between the hips, or `None`) and an annotated preview image per `read()` call, so they do not import OpenCV or MediaPipe themselves.
+Module 2 uses the pipeline through [`include/kg_vision/pose_stream.hpp`](include/kg_vision/pose_stream.hpp): `make_pose_stream()` returns a stream whose `read()` gives one frame with the knee and ankle angles, the 33 landmarks in the picture and in metres, and a preview picture. `list_cameras()` finds the cameras. Users of it need neither OpenCV nor MediaPipe headers; `kg_vision_fake` is a stream without a camera for tests.
 
 ### Which camera index?
 
 OpenCV identifies cameras only by index, and the numbering is not stable
 across machines (a laptop's built-in camera is usually 0, an external USB
-camera 1). `camera_capture.list_cameras()` probes indices 0–5 and returns
+camera 1). `kg_vision::list_cameras()` probes indices 0–5 and returns
 only those that actually deliver a frame, with the resolution and FPS the
 driver reports — an index can report itself as "open" and never produce an
 image, which is what happens with virtual cameras or a device another
-application is holding. Module 2's **Rescan** button is this function; from a
-terminal:
-
-```bash
-python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; print(list_cameras())"
-```
+application is holding. **Search again** in Module 2's camera panel is this function.
 
 On Windows, live capture (`--backend auto`) tries Media Foundation for at most
 5 s and then DirectShow, because Media Foundation hangs while opening some
@@ -153,7 +140,7 @@ cameras (see Camera controls below). Elsewhere the platform default is used.
 Hold the knee still at known angles (e.g. 0, 30, 60, 90 deg, ~5 s each, measured with a goniometer) while recording a CSV, then:
 
 ```bash
-python scripts/analyze_static_holds.py sag_diz_01.csv --ref 0 30 60 90 --plot sag_diz_01.png
+analyze_static_holds sag_diz_01.csv --ref 0 30 60 90 --plot sag_diz_01.png
 ```
 
 The script detects the still periods automatically, averages the middle of each hold and prints per-hold error, MAE, RMSE, bias and max error. If the number of holds found differs from `--ref`, check the plot and adjust `--max-std` / `--min-hold`.
@@ -187,9 +174,6 @@ The outcome is printed (`Camera controls: exposure locked -11, white balance uns
 
 **Which camera is which.** Windows numbers the cameras in the order it finds them, and the numbers change when a camera is plugged in or out: the A4Tech side camera was index 1 in the baseline and became index 2 when the Logitech C270 was connected. List the current numbers before a session:
 
-```bash
-python -c "from module3_mediapipe_simulation.src.camera_capture import list_cameras; [print(l) for _, l in list_cameras()]"
-```
 
 With the three cameras of the team laptop connected (18 Dec 2026):
 
@@ -199,7 +183,7 @@ Camera 1 - 640x480 (DSHOW) - dark image: lens covered?         Logitech C270 HD 
 Camera 2 - 640x480 @ 30 FPS (MSMF)                             A4Tech USB2.0 PC Camera J (side camera of the baseline)
 ```
 
-Module 2's camera list (Scan) shows the same labels. **Backend `auto`** tries Media Foundation for at most 5 s and then DirectShow: Media Foundation hangs while opening the laptop camera and the C270 at any resolution, which used to freeze both the pipeline and Module 2's scan; DirectShow opens them, and the scan now takes about 15 s. A camera whose image is black (mean grey level below 15) is flagged in the list and its exposure and white balance are never locked, since a value measured with the lens covered is wrong once it is uncovered.
+Module 2's camera list shows these labels. **Backend `auto`** tries Media Foundation for at most 5 s and then DirectShow: Media Foundation hangs while opening the laptop camera and the C270 at any resolution, which used to freeze both the pipeline and Module 2's scan; DirectShow opens them, and the scan now takes about 15 s. A camera whose image is black (mean grey level below 15) is flagged in the list and its exposure and white balance are never locked, since a value measured with the lens covered is wrong once it is uncovered.
 
 Measured on the team's cameras (18 Dec 2026, OpenCV 5.1; indices as in the baseline, before the C270 was connected):
 
@@ -214,7 +198,7 @@ Measured on the team's cameras (18 Dec 2026, OpenCV 5.1; indices as in the basel
 
 So neither camera has a focus that can drift: both are fixed-focus, and the sharpness changes of the baseline came from exposure and gain. Whether the exposure can be held depends on the camera and on the light, which is why every lock is verified on the image and printed: camera 1 held it in the brighter lab light, camera 0 never without losing FPS. Where the lock is rejected auto-exposure stays on, and the remaining jitter is handled by the landmark smoothing (#77). The `lock` path is what a camera with working manual controls will use; it is covered by tests with a simulated driver. With a rejected lock the camera takes about 9 - 12 s to open instead of 2 s; pass `--exposure auto --white-balance auto` (or choose Automatic in Module 2) to skip the check on these cameras.
 
-**Light.** Camera 1 keeps 30 FPS in the lab light (mean grey level 100 - 150). Auto-exposure lengthens the exposure in dim light and the frame rate drops with it; if `Processed %` in `analyze_camera_run.py` falls or `capture_ms` rises above about 33 ms, add light rather than changing the exposure.
+**Light.** Camera 1 keeps 30 FPS in the lab light (mean grey level 100 - 150). Auto-exposure lengthens the exposure in dim light and the frame rate drops with it; if `Processed %` in `analyze_camera_run` falls or `capture_ms` rises above about 33 ms, add light rather than changing the exposure.
 
 ### Loop speed (issue #76)
 
@@ -244,12 +228,12 @@ Live, with the defaults (30 s each, nobody in view, so MediaPipe runs its person
 
 - **Resolution.** MediaPipe takes the same time at 1280x720 as at 640x480 (it scales the image down to its own input size), but drawing costs twice as much and camera 0 only delivers 10 FPS at 720p. 640x480 is therefore the default of `live_pipeline` and `PoseStream`.
 - **Camera 0 limits itself.** On this laptop it delivers only 10 - 15 FPS through DirectShow; the loop waits 32 - 60 ms for each frame. Media Foundation, which would be faster, hangs while opening it (as it does for the C270).
-- **The lite model** is not on the team laptops yet. It can be compared with `python scripts/download_pose_model.py --variant lite` and `--model module3_mediapipe_simulation/models/pose_landmarker_lite.task` on the same clip.
-- The knee angle RMSE against the encoder per setting needs a run with the brace; until then the jitter figures of `analyze_camera_run.py` are the accuracy check.
+- **The lite model** is not on the team laptops yet. It can be compared with `cmake -DVARIANT=lite -P module3_vision/download_deps.cmake` and `--model module3_vision/runtime/pose_landmarker_lite.task` on the same clip.
+- The knee angle RMSE against the encoder per setting needs a run with the brace; until then the jitter figures of `analyze_camera_run` are the accuracy check.
 
 ### Landmark smoothing (issue #77)
 
-MediaPipe's landmarks move by a pixel or two between frames even when the leg is still. `landmark_filter.py` smooths every landmark coordinate (x, y, z) with a **One Euro filter** before the angle is computed: an exponential smoother whose cutoff rises with the speed of the point,
+MediaPipe's landmarks move by a pixel or two between frames even when the leg is still. `core/src/landmark_filter.c` smooths every landmark coordinate (x, y, z) with a **One Euro filter** before the angle is computed: an exponential smoother whose cutoff rises with the speed of the point,
 
 ```text
 alpha(fc, dt) = 1 / (1 + 1 / (2 pi fc dt))
@@ -273,7 +257,7 @@ Parameters chosen on the two baseline recordings, replayed with their real frame
 - The jitter of the measured angle halves. The old display filter looked a little calmer only because it was designed for 30 FPS and ran at 21, which lowered its real cutoff to about 2 Hz (#78) and cost 200 ms of lag.
 - Stacking filters adds lag faster than it removes jitter: landmarks + median 5 + 3 Hz reached 0.29 deg but 250 ms. The defaults are therefore `--cutoff 6 --median 1` after the landmark filter; `--landmark-min-cutoff`, `--landmark-beta` and `--no-landmark-smoothing` change it. Module 2's **Smoothing** choices are Off (raw), Light (landmarks), Medium (landmarks + 6 Hz, default) and Strong (landmarks + 3 Hz + median 5).
 - The **standard deviation** of the still run hardly changes (2.22 to 2.12 deg): it is dominated by the 7 deg drift over the minute, a slow change of the landmark positions while the brightness changed (114 - 147), not by jitter. No causal filter can remove it without lagging by seconds; the exposure lock of #75 and the new recordings of #79 address it.
-- `scripts/analyze_camera_run.py --angle raw|smoothed|filtered` measures any of the three columns.
+- `analyze_camera_run --angle raw|smoothed|filtered` measures any of the three columns.
 
 ### Steady angle while the leg is still
 
@@ -301,7 +285,7 @@ The causal Butterworth filter's coefficients depend on the sample rate. It used 
 - the filter continues from its last output (steady state at that value), so the displayed angle does not jump;
 - small FPS changes (within 25 %) leave it alone.
 
-`live_pipeline` and Module 2's `PoseStream` share this `DisplaySmoother`, as the mobile app does (`motionPipeline.ts` `setSmoothing`, `filters.ts` `DisplaySmoother`). On the squat baseline (21 FPS) with the old settings (median 5 + 3 Hz, no landmark smoothing) the lag drops from 200 to 170 ms and the still jitter rises from 0.33 to 0.40 deg: the filter now does what its 3 Hz say. With the new defaults (landmarks + 6 Hz) the difference is within 10 ms, because 6 Hz at 21 FPS was still fast.
+`live_pipeline` and Module 2 share this smoother (`src/display_smoother.c`), as the mobile app does (`motionPipeline.ts` `setSmoothing`, `filters.ts` `DisplaySmoother`). On the squat baseline (21 FPS) with the old settings (median 5 + 3 Hz, no landmark smoothing) the lag drops from 200 to 170 ms and the still jitter rises from 0.33 to 0.40 deg: the filter now does what its 3 Hz say. With the new defaults (landmarks + 6 Hz) the difference is within 10 ms, because 6 Hz at 21 FPS was still fast.
 
 ### Before / after (issue #79)
 
@@ -335,11 +319,11 @@ The filters follow the measured rate, so the smoothing behaves the same at 15 an
 **Still to record.** The issue asks for the two baseline runs repeated with the new settings; they need someone in front of the camera. Same spot, light and protocol as below; the A4Tech camera is now index 2 (check with `list_cameras`), and every default (640x480, exposure lock, landmark smoothing, threaded capture) is already the new setting:
 
 ```bash
-python -m module3_mediapipe_simulation.src.live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/still_a4tech_02.csv --record recordings/camera_baseline/still_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
-python -m module3_mediapipe_simulation.src.live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/squat_a4tech_02.csv --record recordings/camera_baseline/squat_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
+live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/still_a4tech_02.csv --record recordings/camera_baseline/still_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
+live_pipeline --camera 2 --duration 70 --csv recordings/camera_baseline/squat_a4tech_02.csv --record recordings/camera_baseline/squat_a4tech_02.mp4 --note "after #75-#78, room, light, 2.8 m"
 
-python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown
-python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown --angle filtered
+analyze_camera_run recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown
+analyze_camera_run recordings/camera_baseline/still_cam1_01.csv recordings/camera_baseline/still_a4tech_02.csv --from 5 --to 59 --markdown --angle filtered
 ```
 
 The RMSE against the encoder comes from a Module 2 session with the brace and the camera running together (Encoder vs camera box, "Metrics on" raw and filtered).
@@ -357,14 +341,14 @@ Measure first, then fix: every change for jitter, frame rate and focus (#75 - #7
 5. Stop with `q`. CSV, `.meta.json` and video share one name in `recordings/camera_baseline/`.
 
 ```bash
-python -m module3_mediapipe_simulation.src.live_pipeline --camera 1 --csv recordings/camera_baseline/still_cam1_01.csv --record recordings/camera_baseline/still_cam1_01.mp4 --note "room, light, 2.8 m"
-python -m module3_mediapipe_simulation.src.live_pipeline --camera 1 --csv recordings/camera_baseline/squat_cam1_01.csv --record recordings/camera_baseline/squat_cam1_01.mp4 --note "room, light, 2.8 m"
+live_pipeline --camera 1 --csv recordings/camera_baseline/still_cam1_01.csv --record recordings/camera_baseline/still_cam1_01.mp4 --note "room, light, 2.8 m"
+live_pipeline --camera 1 --csv recordings/camera_baseline/squat_cam1_01.csv --record recordings/camera_baseline/squat_cam1_01.mp4 --note "room, light, 2.8 m"
 
-python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv --from 5 --to 59
-python scripts/analyze_camera_run.py recordings/camera_baseline/still_cam1_01.csv --from 5 --to 59 --markdown
+analyze_camera_run recordings/camera_baseline/still_cam1_01.csv --from 5 --to 59
+analyze_camera_run recordings/camera_baseline/still_cam1_01.csv --from 5 --to 59 --markdown
 ```
 
-What `analyze_camera_run.py` reports:
+What `analyze_camera_run` reports:
 
 - **FPS** (mean, slowest and fastest second) and **Processed %**: the share of the camera's frames the loop processed. A loop slower than the camera skips frames evenly, which no single gap shows.
 - **Inference / Display ms**: where the loop spends its time.
@@ -391,36 +375,19 @@ What the baseline shows:
 
 > MediaPipe 0.10.30+ no longer includes the legacy `mp.solutions.pose` API; this module uses the Tasks API, which needs the downloaded `.task` model file (git-ignored).
 
-## Dependencies & Installation
+## Dependencies
 
-```bash
-pip install -r requirements.txt
-```
-
-| Package | Minimum Version | Description |
+| Library | Version | Used for |
 |---|---|---|
-| `mediapipe` | $\ge 0.10.14, < 0.11$ | Pose Landmarker (BlazePose) via the Tasks API |
-| `opencv-python` | $\ge 4.8.0$ | Video capture and real-time graphics rendering |
-| `numpy` | $\ge 1.24.0$ | Arrays and vector arithmetic |
-| `scipy` | $\ge 1.11.0$ | Tests only: reference for checking the own filter and interpolation |
+| MediaPipe (C library from the official 0.10.35 package) | fixed | pose landmarks; loaded when the program starts |
+| Pose model `pose_landmarker_full.task` | fixed | |
+| OpenCV | 4.6 or newer | camera, video files, drawing |
 
----
+`run\setup.bat` installs OpenCV and downloads the rest into `runtime/` (not in the repository;
+`download_deps.cmake` checks every file's SHA-256). Licences:
+[`../docs/porting/vision_mobile.md`](../docs/porting/vision_mobile.md).
 
-## TODO Checklist
+## Open
 
-- [x] Implement vector angle calculation in `angle_calculator.py` (NaN on degenerate input)
-- [x] Implement Butterworth filter in `angle_calculator.py` (own coefficients, difference equation and forward-backward filtering; NaN-safe)
-- [x] Implement linear interpolation in `angle_calculator.py` (own two-pointer implementation)
-- [x] Side panel with leg-shaped gauge, 10 s plot and session Min / Max / ROM in `side_panel.py`
-- [x] Display smoothing: One Euro landmark filter + 6 Hz Butterworth that follows the measured FPS, as in Module 2's camera view (#77, #78)
-- [x] Implement 2D schematic skeleton and HUD overlay in `simulation_renderer.py`
-- [x] Causal online Butterworth filter for live display
-- [x] OpenCV capture (camera or video file, MJPG, 1-frame buffer) in `camera_capture.py`
-- [x] MediaPipe Pose Landmarker wrapper, pixel conversion and camera-facing leg selection in `pose_detector.py`
-- [x] Live pipeline with overlay, FPS and CSV log in `live_pipeline.py`
-- [x] Per-frame timing and visibility in the CSV, run info file, `--record`, `scripts/analyze_camera_run.py` (#74)
-- [x] Record the baseline still and squat runs and fill in the baseline table (#74)
-- [x] First run with a real camera and the downloaded model; confirm >= 25 FPS (about 28 FPS measured with the side panel)
-- [ ] Validate angular accuracy against known reference angle templates (needs a real camera)
-- [x] Ankle angle from knee - ankle - foot index (`AngleCalculator.compute_ankle_angle`)
-- [ ] Validate the ankle angle against a goniometer / inclinometer (needs bench validation)
+- Accuracy against the encoder with the brace on, for every setting in the tables above.
+- Calibration of the cameras: the angle is measured in the picture plane of one camera.

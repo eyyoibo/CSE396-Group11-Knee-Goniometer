@@ -1,9 +1,7 @@
 /**
  * @file test_one_euro.c
- * @brief kg/one_euro.h against both Python filters it replaces, and by hand.
+ * @brief kg/one_euro.h against the golden data of the two filters it replaces, and by hand.
  *
- * Ports the TestOneEuroFilter classes of test_landmark_filter.py (Module 3)
- * and test_body_motion.py (Module 2).
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
