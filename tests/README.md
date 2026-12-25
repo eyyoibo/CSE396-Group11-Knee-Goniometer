@@ -50,6 +50,13 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `core/test_body_motion.c` | libkg | Skeleton of the 3D character: hysteresis, hold and rest, root and ground, hinge knee, broken coordinates |
 | `core/test_figure.c` | libkg | Leg geometry, poses, orbit camera, leg dragging |
 | `core/test_retarget.c` | libkg | Camera landmarks to figure pose, smoothing, legs outside the frame |
+| `core/test_synthetic.c` | libkg | Synthetic squats: waveform, counts, packets, noise, seed |
+| `tools/test_bench_grade.c` | Tools | Bench test: console lines, CSV rows, PASS / WARN / FAIL limits |
+| `tools/test_bench_test.c` | Tools | The whole bench test with a simulated board, over USB and Bluetooth, good and faulty |
+| `tools/test_serial_monitor.c` | Tools | The serial monitor with a simulated board: output, `--send`, lost connection |
+| `tools/test_synthetic_generator.c` | Tools | The generator over TCP: rate, sequence, second client, wrong options |
+| `tools/test_serial_port.c` | Tools | Choosing a port, errors; on Linux real traffic through a pseudo-terminal |
+| `tools/test_options.c` | Tools | Command line options follow the rules of `argparse` |
 | `core/test_one_euro.c` | libkg | One Euro filter against both Python versions (`golden/one_euro.txt`), NaN, no time step |
 | `module3_vision/test_fake_pose_stream.cpp` | Module 3 | The fake camera follows the contract in `kg_vision/pose_stream.hpp` |
 | `shared/test_golden_bridge.py` | Shared | The Python modules, including those that call libkg, reproduce the golden data (integers and text exactly, results of `sin()`, `exp()` and the like to 1e-9) |
@@ -57,6 +64,8 @@ React Native: `module4_mobile_app/{plugins,src/**}/__tests__/`.
 | `shared/test_packet_stream_decoder.py` | Shared | Byte-stream framing: split packets, garbage between frames, resynchronisation, error counters |
 | `shared/test_synthetic_data_generator.py` | Shared | Squat waveform, angle-to-count conversion, generated packets accepted by the parser |
 | `shared/test_device_commands.py` | Shared | Host-to-firmware command codec: builders, range limits, `parse()` round-trip, malformed lines |
+| `scripts/test_module1_bench_test.py` | Scripts | Bench test: console lines and grades |
+| `scripts/test_module1_bench_test_damaged_line.py` | Scripts | A damaged console line is no reading and does not stop the bench test |
 | `scripts/test_analyze_static_holds.py` | Scripts | Static-hold detection and per-hold error statistics |
 
 No suite needs an ESP32, a camera, a phone or the MediaPipe model file:

@@ -9,7 +9,7 @@ repository until both branches are finished.
 
 - [x] 1. Skeleton, `protocol`, `commands`, `one_euro`, camera contract, CI
 - [x] 2. The rest of the desktop part of libkg
-- [ ] 3. Console tools
+- [x] 3. Console tools
 - [ ] 4. Module 2 interface (Qt 6 Widgets)
 - [ ] 5. 3D view (OpenGL)
 - [ ] 6. Closing
@@ -31,6 +31,12 @@ repository until both branches are finished.
 | `figure3d.py`: legs, poses, orbit camera, dragging | `core/src/figure.c` | yes | `figure.txt` |
 | `figure3d.py`: lists of bones, balls, floor and shadow | not ported: nothing draws them, the 3D character replaced that figure | no | - |
 | `pose_retarget.py` | `core/src/retarget.c` | yes | `retarget.txt` |
+| `synthetic_data_generator.py`: squat, counts, packet | `core/src/synthetic.c` | no | `synthetic.txt` |
+| ... command line, serial port, TCP server | `tools/synthetic_generator.c` | no | - |
+| `scripts/module1_bench_test.py`: parsing, grading | `tools/common/bench_grade.c` | no | `bench.txt` |
+| ... reader thread; steps, live view, summary | `tools/common/bench_reader.c`; `tools/bench_test.c` | no | - |
+| `scripts/serial_monitor.py` | `tools/serial_monitor.c` | no | - |
+| pyserial, `argparse` in these tools | `tools/common/serial_port_*.c`, `options.c` | - | - |
 | `landmark_filter.py`: `OneEuroFilter` | `core/src/one_euro.c` | no, Module 3 is ported on the vision branch | `one_euro.txt` |
 
 ## Tests
@@ -65,8 +71,14 @@ repository until both branches are finished.
 | ... `TestFigureParts`, `grounded_pose_parts` | none: that code is not ported |
 | `test_pose_retarget.py` | `core/test_retarget.c`; `test_parts_can_be_built_from_a_camera_pose` has none (not ported) |
 | `test_stick_figure_2d.py`: `leg_points`, `distance_to_segment` | `core/test_figure.c`; `knee_angle_from_point` follows in stage 4 with the 2D figure |
+| `shared/test_synthetic_data_generator.py` | `core/test_synthetic.c`: one test per case, and `test_golden_synthetic` |
+| `scripts/test_module1_bench_test.py`: lines, grades | `tools/test_bench_grade.c`: `test_values_of_a_line`, `test_golden_bench` |
+| `scripts/test_module1_bench_test_damaged_line.py` | `tools/test_bench_grade.c`: `test_numbers_that_do_not_fit` |
 
-Without a Python counterpart: lost and corrupt packets through the decoder into the
+Without a Python counterpart: the whole bench test and the serial monitor with a
+simulated board (`tools/test_bench_test.c`, `test_serial_monitor.c`), the generator over
+a real TCP connection (`test_synthetic_generator.c`), serial traffic through a
+pseudo-terminal on Linux (`test_serial_port.c`), the options (`test_options.c`); lost and corrupt packets through the decoder into the
 link statistics while `seq` and `timestamp_ms` wrap (`test_damaged_stream`), the wrap
 of the timestamp in the history (`test_timestamp_wrap_is_not_a_restart`), full buffers.
 
@@ -80,6 +92,13 @@ of the timestamp in the history (`test_timestamp_wrap_is_not_a_restart`), full b
 | Infinite image position of a hip | moved the 3D figure away until a reset | ignored | Bug that no known input triggers; fixed by the port |
 | Buffers | grow without limit | fixed: 4096 packets of history, 2048 pairs in the window, 256 waiting camera samples, 1024 arrivals | No hidden allocation. At 200 Hz and 60 fps none of them fills; a full one drops its oldest entry, the camera queue refuses the newest |
 | CSV row without encoder values | empty cells | refused | A row is written per encoder packet, so it cannot happen |
+| Console line with an angle like `0.0.2` | ended the reader thread of the bench test | ignored | Bug; fixed in Python first, in its own commit |
+| Noise of the generator | numpy's generator | splitmix64 and Box-Muller | Same distribution; a seed gives other values than in Python |
+| Serial port or network error in the tools | traceback for some of them | one line, exit code 1 | The text of the system stays, pyserial's wording around it goes |
+| End of the input during the bench test | traceback, or waited forever | stops like Ctrl+C | |
+| Output of the tools into a file or pipe on Windows | the system's code page | UTF-8 | Same text everywhere |
+| `--help` of the tools | layout of `argparse` | same content, one line per option | |
+| Console line without an end (wrong baud rate) | collected without limit | printed in pieces of 4095 bytes | No unbounded buffer |
 | Digit separators in commands (`R5_0`) | read as 50 | refused | The firmware would read 5. No program sends this |
 | Non-ASCII digits and spaces in commands | accepted | refused | Side effect of Python's `int()` and `strip()` |
 
@@ -90,6 +109,23 @@ ignores it (`KG_ONE_EURO_HOLD`), Module 2 restarts from it (`KG_ONE_EURO_RESTART
 Known and left alone: the firmware's own parser accepts trailing text (`R50abc`,
 `C1x`) and refuses lowercase letters; libkg, like the Python code, does the
 opposite. The hosts only send lines that both accept.
+
+## Console tools
+
+`run\build_native.bat` puts them into `build\ucrt64\bin`. They need neither Python nor
+MSYS2 to run. Options, output and CSV files are those of the Python tools:
+
+| Python | C |
+|---|---|
+| `python scripts/module1_bench_test.py --port COM7 --side both` | `bench_test --port COM7 --side both` |
+| `python scripts/serial_monitor.py --port COM5 --send S` | `serial_monitor --port COM5 --send S` |
+| `python shared/synthetic_data_generator.py --tcp 127.0.0.1:9000` | `synthetic_generator --tcp 127.0.0.1:9000` |
+
+The launchers in `run/` still start the Python tools; they change with the closing.
+
+`tools/common/console.c` and the `tool_util.c` of the camera analysis tools both make the
+arguments UTF-8 and open files with such names. They were written at the same time on
+two branches; one of the two goes with the closing.
 
 ## For the mobile app
 
@@ -125,5 +161,8 @@ into the repository.
 
 - Firmware: compiled with PlatformIO after `packet_core.c` moved, not run on a board.
 - Linux: only the CI jobs build there.
+- The console tools with a real serial port: only with a simulated board, on Linux also
+  through a pseudo-terminal. The Win32 part was compiled and tried with missing ports.
+- The console tools on macOS.
 - The comparison with a real camera and real encoders: tested with the simulator and
   generated data only.
