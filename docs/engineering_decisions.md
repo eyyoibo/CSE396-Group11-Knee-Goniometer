@@ -209,8 +209,9 @@ away from the knee. The team chose one matte grey anatomy figure: one continuous
 clothes to go wrong, and the coloured knee arcs are the only strong colours in the picture.
 
 It is made by a script (`module2_desktop/assets/build_character.py`), not drawn by hand. The first
-figures were changed many times, and with a script every change can be repeated and checked: closed
-surface, no triangle turned inside out in a deep squat, the size the program accepts.
+figures were changed many times, and with a script every change can be repeated and checked: one
+closed surface, a height of 1.75 m, soles on the floor, a size the program accepts. How the bent
+joints look was judged by eye, from pictures of standing, sitting, a lunge and a 142° squat.
 
 ## 16. One report for three programs
 
