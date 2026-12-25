@@ -17,8 +17,8 @@ The system captures knee flexion-extension kinematics using two independent moda
 │  Firmware   │  & Real-Time │   Vision &    │     (React         │
 │  (ESP-IDF)  │  Analytics   │   Pose (MP)   │      Native)       │
 ├─────────────┴──────────────┴───────────────┴────────────────────┤
-│                 SHARED UTILITIES & PROTOCOLS                    │
-│      Packet Parser  ·  Synthetic Generator  ·  Test Suite       │
+│                       core/ (libkg, C11)                        │
+│  Packets, commands, angles, filters, statistics, pose, scoring  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -59,12 +59,15 @@ flowchart LR
     RGB --> MP["MediaPipe Pose (BlazePose)"]
     MP --> LM["Landmarks: Hip(23/24), Knee(25/26), Ankle(27/28)"]
     LM --> VEC["2D Vector Dot Product Math"]
-    VEC --> FILT["Butterworth Low-Pass Filter (6 Hz)"]
-    FILT --> SYNC["Linear Timestamp Interpolation"]
-    SYNC --> OUT["Time-Aligned Optical Angle Output"]
+    VEC --> SYNC["Encoder angle at the time of the picture"]
+    SYNC --> OUT["Comparison: MAE, RMSE, Bland-Altman"]
+    VEC --> FILT["Median and One Euro filter"]
+    FILT --> SHOW["Displayed angle"]
+    MP --> POSE["Side pose from all 33 landmarks"]
+    POSE --> FIG["2D and 3D figure"]
 ```
 
-1. **Camera Geometry:** A monocular RGB camera captures 720p (1280x720) @ 30 FPS sagittal video placed perpendicular to the motion plane at knee level (distance: $2.5 - 3.0\text{ m}$).
+1. **Camera Geometry:** A monocular RGB camera captures 720p (1280x720) @ 30 FPS sagittal video placed perpendicular to the motion plane at hip height, with the person visible from the shoulders to the feet (distance: $2.5 - 3.0\text{ m}$).
 2. **Landmark Detection:** Google MediaPipe Pose extracts 2D normalized coordinates for the camera-facing limb:
    - Hip ($P_{hip}$): Index 23 (Left) or 24 (Right)
    - Knee ($P_{knee}$): Index 25 (Left) or 26 (Right)
@@ -73,20 +76,25 @@ flowchart LR
    $$\vec{u} = P_{hip} - P_{knee}, \quad \vec{v} = P_{ankle} - P_{knee}$$
    $$\alpha = \arccos\left(\text{clip}\left(\frac{\vec{u} \cdot \vec{v}}{\|\vec{u}\| \|\vec{v}\|}, -1.0, 1.0\right)\right)$$
    $$\theta_{camera} = 180^\circ - \alpha$$
-4. **Filtering & Quality Control:**
-   - Frames where any joint landmark exhibits visibility $v < 0.6$ are flagged as invalid.
-   - A 2nd-order low-pass Butterworth filter ($f_c = 6\text{ Hz}$, $f_s = 30\text{ Hz}$) attenuates high-frequency landmark jitter.
+4. **Quality and filtering:**
+   - A joint counts as seen from a visibility of $0.6$ on and as lost below $0.4$, so it does not flicker between the two. The angle needs hip, knee and ankle.
+   - The measured angle is not filtered; it is the one compared with the encoder by default. A smoothed angle (running median, then a One Euro filter, which smooths a still leg more than a moving one) is calculated beside it for the display.
+   - The figures get all 33 landmarks as a side pose of joint angles (`core/include/kg/side_pose.h`). If nobody is seen, the figure holds its pose for a moment and then returns to standing instead of following wrong landmarks.
 
 ---
 
 ### C. Temporal Synchronization & Cross-Modal Comparison
 
-Because the encoder stream ($50\text{ Hz}$, $\Delta t = 20\text{ ms}$) and optical stream ($30\text{ FPS}$, $\Delta t \approx 33.3\text{ ms}$) sample at different rates:
-1. Each data sample carries a microsecond-precision monotonic timestamp.
-2. The initial clock offset between the ESP32 uptime clock and PC system clock is estimated at session start.
-3. Optical angles $\theta_{camera}(t)$ are linearly interpolated onto the exact hardware timestamps of the rotary encoder:
-   $$\theta_{camera, interp}(t_{enc, i}) = \text{interp}\left(t_{enc, i}, t_{cam}, \theta_{camera}\right)$$
-4. Residual lag is validated using cross-correlation during rapid cyclical knee extensions, constrained within $\le 33\text{ ms}$ (one video frame).
+The encoder stream ($50\text{ Hz}$, $\Delta t = 20\text{ ms}$) and the camera ($30\text{ FPS}$, $\Delta t \approx 33.3\text{ ms}$) have different rates (`core/include/kg/comparison.h`):
+1. Every packet carries the milliseconds since the ESP32 started; every picture carries the time at which it was read, on the monotonic clock of the computer.
+2. The packets are put on the computer's clock with the smallest delay seen in the last 500 packets. This removes most of the varying Bluetooth delay.
+3. The encoder angle is interpolated linearly at the time of the picture, never across a gap of more than $60\text{ ms}$:
+   $$\theta_{enc}(t_{cam}) = \text{interp}\left(t_{cam}, t_{enc}, \theta_{enc}\right)$$
+4. A constant delay of the camera can be entered in the settings. It is not measured automatically.
+
+### D. Movements to copy
+
+`core/include/kg/movement.h` turns a recording of encoder and camera into a template: waiting time cut off, repetitions found, aligned in time and averaged, with a tolerance. A later try is scored out of 10: course 4, depth 3, tempo 1.5, left and right alike 1.5. Because different movements can have the same knee angles, the lean of trunk, thighs and shanks seen by the camera is compared as well and reduces the score, down to 0 for another movement. Without the camera at most 6 of 10 points are given.
 
 ---
 
@@ -129,7 +137,6 @@ Module 2 evaluates real-time tracking agreement across functional tasks:
    - Mean Discrepancy / Bias ($\bar{d}$)
    - Peak Flexion Discrepancy ($\Delta\theta_{peak}$)
    - Bland-Altman $95\%$ Limits of Agreement ($\bar{d} \pm 1.96 \cdot SD$)
-   - Spearman Rank Correlation ($r_s$) between landmark visibility score and absolute angular error.
 
 ---
 
@@ -137,8 +144,9 @@ Module 2 evaluates real-time tracking agreement across functional tasks:
 
 | Subsystem | Technologies & Libraries | Languages |
 |:---|:---|:---|
-| **Module 1 (Firmware)** | ESP-IDF v5.x, FreeRTOS, PCNT Driver, Bluetooth Classic SPP | C (C99 / C11) |
-| **Module 2 (Desktop GUI)** | PyQt6, PyQtGraph, PySerial, NumPy, SciPy, Matplotlib | Python 3.10+ |
-| **Module 3 (Pose Vision)** | OpenCV 4.x, Google MediaPipe Pose (BlazePose), NumPy | Python 3.10+ |
-| **Module 4 (Mobile App)** | React Native (Expo), react-native-bluetooth-classic, SVG | TypeScript / React |
-| **Shared & Testing** | Pytest, Flake8, Struct Unpacking, GitHub Actions CI | Python / YAML |
+| **core (libkg)** | none, only the C standard library | C11 |
+| **Module 1 (Firmware)** | ESP-IDF v5.3, FreeRTOS, PCNT Driver, Bluetooth Classic SPP | C11 |
+| **Module 2 (Desktop)** | Qt 6 Widgets, OpenGL 3.3, libxlsxwriter | C++17, C11 |
+| **Module 3 (Camera)** | OpenCV 4.6 or 5, MediaPipe Pose 0.10.35 through its C API | C++17, C11 |
+| **Module 4 (Phone)** | React Native (Expo), react-native-bluetooth-classic, libkg through JNI and WebAssembly | TypeScript, C, Kotlin |
+| **Build and tests** | CMake, CTest, Jest, GitHub Actions | C, C++, TypeScript |

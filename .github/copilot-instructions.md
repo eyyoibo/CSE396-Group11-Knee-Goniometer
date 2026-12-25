@@ -12,12 +12,12 @@ This is an engineering kinematics project that builds a wearable wireless knee g
 
 ## Code Style Preferences
 - **Language Policy:** All code, comments, docstrings, and documentation MUST be in English.
-- **Python (M2, M3, shared):** Strict PEP 8, full type hints, Google-style docstrings, line length $\le 100$ characters.
-- **C (M1):** ESP-IDF conventions, `snake_case`, packed binary structs matching the 28-byte packet specification.
+- **C (core, M1, tools):** C11, `snake_case`, no hidden allocation in `core/`; ESP-IDF conventions in the firmware.
+- **C++ (M2, M3):** C++17, only where Qt or OpenCV need it.
 - **TypeScript (M4):** Airbnb style guide, functional components with hooks, strict typing.
 
 ## Architectural Boundaries
 - Keep module boundaries strictly separated.
-- Shared logic lives exclusively in `shared/`.
+- Shared calculations and formats live only in `core/` (libkg). The full rules are in `AGENTS.md`.
 - The 28-byte binary packet format (`0xAA 0x55` header, 50 Hz streaming) is the canonical hardware-software contract.
 - Never add AI, automated bots, or assistant names as contributors or co-authors.

@@ -1,24 +1,26 @@
-# Agent Instructions — Knee Goniometer & Pose Estimation
+# Agent Instructions: Knee Goniometer & Pose Estimation
 
-## Repository Architecture & Guidelines for Autonomous AI Agents
-
-This document defines architectural boundaries, coding standards, and operational invariants for AI coding assistants working in this repository.
+Rules for AI coding assistants and for everybody else who works in this repository.
 
 ---
 
-## 1. Repository Structure Overview
+## 1. Repository Structure
 
 ```text
-knee-goniometer-pose-estimation/
-├── module1_hardware_encoder/      # ESP-IDF C firmware for ESP32 & PCNT hardware counter
-├── module2_interface_rmse/        # PyQt6 desktop GUI & real-time RMSE/MAE analytics engine
-├── module3_mediapipe_simulation/  # OpenCV + MediaPipe Pose pipeline & 2D kinematic simulation
-├── module4_mobile_app/            # React Native (Expo) companion mobile application
-├── shared/                        # Shared binary packet parser & synthetic stream generator
-├── tests/                         # Pytest automated test suite
-├── docs/                          # Technical protocols, screen flows, and issue catalog
-└── scripts/                       # Automation CLI scripts
+core/                       libkg: every calculation, C11, used by all programs
+module1_hardware_encoder/   ESP32 firmware, C (ESP-IDF, PlatformIO)
+module2_desktop/            desktop program, C++17 with Qt 6 Widgets, C11 where no Qt is needed
+module3_vision/             camera pipeline, C++17 with OpenCV, MediaPipe through its C API
+module4_mobile_app/         phone app, React Native (Expo) and TypeScript; libkg through JNI and WebAssembly
+tools/                      console tools, C11
+tests/                      tests of all C and C++ code, run by CTest
+run/                        Windows scripts: set up, start, test
+docs/                       protocols, decisions, porting notes, issues
 ```
+
+The first version of Modules 2 and 3 was written in Python. It was replaced; its last state is
+commit `94dfbca`. Do not add Python to the programs. The one Python file,
+`module2_desktop/assets/build_character.py`, runs inside Blender and makes the 3D character.
 
 ---
 
@@ -36,18 +38,38 @@ knee-goniometer-pose-estimation/
 
 ## 3. Module Boundaries & Invariants
 
-Each module is strictly encapsulated:
-* **Module 1 (Firmware):** Does not import or depend on Python code. Must output fixed 28-byte binary packets matching `telemetry_packet.h`.
-* **Module 2 (Desktop):** Consumes telemetry packets via `shared/packet_parser.py`. Must run non-blocking serial reading in a dedicated `QThread`.
-* **Module 3 (Vision):** Encapsulates all OpenCV and MediaPipe dependencies. Must produce filtered angles and landmark visibility scores. Does not directly handle Bluetooth connections.
-* **Module 4 (Mobile):** Encapsulates mobile TypeScript / React Native code. Communicates with ESP32 via Bluetooth SPP / BLE.
-* **Shared:** Contains cross-module utilities (e.g., `packet_parser.py`, `synthetic_data_generator.py`). Any change to the 28-byte packet structure must be reflected in `shared/` and all consuming modules.
+* **libkg (`core/`):** only the C standard library and libm. Every public name starts with `kg_`. The caller owns all memory: no hidden allocation, no global state, no locale. It is compiled for the ESP32, Windows, Linux, Android and WebAssembly.
+* **One calculation, one place.** An angle, filter, statistic, file format or score that two programs need belongs in `core/`, not in a copy.
+* **Packets:** the 28-byte telemetry packet (`core/include/kg/telemetry_packet.h`) and the text commands (`kg/commands.h`) are the contract between the board and the hosts. A change must reach the firmware, both programs and the tests in one pull request.
+* **Module 1:** the firmware uses `core/src/packet_core.c`. Counting happens in hardware (PCNT); nothing may block the sampling task.
+* **Module 2:** the serial port, the camera and exports run in threads of their own; the window never waits for them. It sees the camera only through `kg_vision/pose_stream.hpp`.
+* **Module 3:** the only place with OpenCV and MediaPipe. It knows nothing about Bluetooth or windows of Module 2.
+* **Module 4:** calls libkg through `modules/knee-goniometer`. After a change in `core/` rebuild the WebAssembly file (module README).
+* **Personal data** stay on the device that recorded them. Names never go into file names, logs or to the board.
 
 ---
 
 ## 4. Code Standards & Language Policy
 
-* **Language:** All code identifiers, docstrings, comments, commit messages, and documentation must be written in **English**.
-* **Python:** Follow PEP 8 strictly. Type hints are mandatory on all public function and method signatures.
-* **C:** Follow Espressif ESP-IDF guidelines. Snake_case naming, clean header guards, and packed structs.
-* **Scaffolding Policy:** When creating drafts or skeletons, provide complete typed signatures, comprehensive docstrings, mathematical formulas, and actionable TODO comments without committing fake or broken production code.
+* **Language:** identifiers, comments, commit messages and documentation in **English**.
+* **C:** C11, `snake_case`, header guards, packed structs only for data on the wire. Warnings are errors.
+* **C++:** C++17, only where Qt or OpenCV need it. RAII, no `new` without an owner, `camelCase` methods and a trailing underscore for members.
+* **TypeScript:** strict types, functional components with hooks.
+* **Errors:** a function that can fail says so in its result. No silent fallback: say what does not work and what the user can do.
+* **Comments:** say why, not what. Every file starts with `@file`, `@brief` and the project team.
+* **Tests:** new behaviour comes with a test that needs no hardware (simulated board, fake camera). Do not loosen a test to make it pass. Never write "works" about hardware that was not tried.
+* **Third-party code and models** are not committed. Fixed version, checked SHA-256, licence noted in `docs/porting/`.
+* **Drafts:** complete typed signatures, comments and `TODO` notes; no code that pretends to work.
+
+---
+
+## 5. Build and Test
+
+```bat
+run\setup.bat          :: once per computer
+run\build_native.bat   :: all C and C++ code and its tests
+run\test_all.bat       :: the same and the phone app
+```
+
+Linux: `cmake --preset linux && cmake --build --preset linux && ctest --preset linux`. The preset
+`linux-sanitize` finds memory errors. One module: `ctest --preset linux -L module2_desktop`.

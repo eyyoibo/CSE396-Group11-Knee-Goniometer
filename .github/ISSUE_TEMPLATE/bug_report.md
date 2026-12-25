@@ -24,7 +24,7 @@ A clear and concise description of what actually happened.
 
 ## Environment Details
 - **Operating System:** [e.g. Windows 11, Ubuntu 22.04]
-- **Python Version:** [e.g. 3.10.12]
+- **Program and version:** [desktop program, phone app or console tool; commit or date]
 - **ESP32 Firmware Version:** [e.g. v1.0.0]
 - **Bluetooth Subsystem:** [e.g. Bluetooth Classic SPP / BLE]
 - **Camera Model:** [if applicable, e.g. Logitech C920]

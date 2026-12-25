@@ -33,9 +33,9 @@ Branch names must clearly indicate the target module and scope of work:
 ```bash
 feature/m1/pcnt-interrupt-handler
 feature/m2/sliding-rmse-calculator
-feature/m3/butterworth-filter
+feature/m3/landmark-filter
 feature/m4/bluetooth-service-stubs
-fix/m2/pyqtgraph-timestamp-axis
+fix/m2/chart-time-axis
 docs/architecture-synchronization-diagram
 ```
 
@@ -51,7 +51,8 @@ Prefix every commit with the module tag:
 | `[M2]` | Module 2: Desktop GUI & RMSE Analysis |
 | `[M3]` | Module 3: Computer Vision & MediaPipe Pose Estimation |
 | `[M4]` | Module 4: Mobile Application |
-| `[SHARED]` | Cross-module utilities, packet definitions, synthetic data |
+| `[CORE]` | libkg, packet and file formats |
+| `[TOOLS]` | Console tools, `run/` scripts |
 | `[DOCS]` | Documentation, protocols, diagrams |
 | `[CI]` | GitHub Actions, build configurations, linting rules |
 
@@ -61,7 +62,7 @@ git commit -m "[M1] Implement 4x quadrature PCNT hardware counter configuration"
 git commit -m "[M2] Add circular buffer to sliding window RMSE calculator"
 git commit -m "[M3] Implement vector dot product knee angle calculation"
 git commit -m "[M4] Add AngleGauge SVG dial component"
-git commit -m "[SHARED] Add CRC-16/CCITT verification in packet parser"
+git commit -m "[CORE] Add CRC-16/CCITT verification to the packet decoder"
 ```
 
 ---
@@ -70,13 +71,12 @@ git commit -m "[SHARED] Add CRC-16/CCITT verification in packet parser"
 
 Before submitting a Pull Request, verify that all linters and tests pass locally:
 
-### Python Subsystems (Module 2, Module 3, Shared, Tests)
+### C and C++ (libkg, Modules 1 to 3, tools)
+```bat
+run\build_native.bat                          :: Windows
+```
 ```bash
-# Run automated pytest suite
-pytest tests/ -v
-
-# Run flake8 syntax and style check
-flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
+cmake --preset linux && cmake --build --preset linux && ctest --preset linux
 ```
 
 ### Firmware Subsystem (Module 1)
@@ -88,7 +88,7 @@ pio run
 ### Mobile Subsystem (Module 4)
 ```bash
 cd module4_mobile_app
-npm run lint
+npm run verify
 ```
 
 ---
@@ -96,7 +96,8 @@ npm run lint
 ## 5. Code Style Guidelines
 
 * **Language Policy:** All identifiers (functions, variables, classes, constants), file names, and comments MUST be in **English**.
-* **Python:** Strictly adhere to **PEP 8**. Use type hints on all function signatures. Use Google-style docstrings. Maximum line length: 100 characters.
-* **C (ESP-IDF):** Follow Espressif C conventions. Use `snake_case` for functions and variables. Prefix module-level APIs (e.g., `pcnt_encoder_init()`).
+* **C:** C11, `snake_case`, public names of libkg start with `kg_`. Firmware follows the Espressif conventions.
+* **C++:** C++17, only where Qt or OpenCV need it. Warnings are errors.
+* **Boundaries:** [`AGENTS.md`](AGENTS.md), section 3.
 * **TypeScript / React:** Follow Airbnb style guide. Prefer functional components with hooks.
 * **No AI Attribution:** Never add AI assistants, chatbots, or automated generation tags as co-authors or contributors. All work is authored by project team members.

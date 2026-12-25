@@ -15,8 +15,8 @@ Closes #
 
 ## Verification & Testing Performed
 Describe the tests you ran to verify your changes:
-- [ ] Unit tests (`pytest tests/ -v`)
-- [ ] Flake8 style & syntax check (`flake8 .`)
+- [ ] C and C++ tests (`run\build_native.bat` or `ctest --preset linux`)
+- [ ] Phone app (`npm run verify`)
 - [ ] Manual hardware / stream verification (describe steps below)
 
 **Manual Testing Steps:**
@@ -24,7 +24,7 @@ Describe the tests you ran to verify your changes:
 2. ...
 
 ## PR Checklist
-- [ ] My code conforms to the project's coding standards (PEP 8 for Python, ESP-IDF for C).
+- [ ] My code conforms to the project's coding standards (`AGENTS.md`).
 - [ ] I have performed a self-review of my own code.
 - [ ] I have commented my code, particularly in hard-to-understand areas.
 - [ ] I have updated corresponding documentation where applicable.
