@@ -208,6 +208,10 @@ The first character wore sports clothes. Hems and sleeves tore in deep squats an
 away from the knee. The team chose one matte grey anatomy figure: one continuous surface, no
 clothes to go wrong, and the coloured knee arcs are the only strong colours in the picture.
 
+It is made by a script (`module2_desktop/assets/build_character.py`), not drawn by hand. The first
+figures were changed many times, and with a script every change can be repeated and checked: closed
+surface, no triangle turned inside out in a deep squat, the size the program accepts.
+
 ## 16. One report for three programs
 
 The desktop exported Excel files first. The phone needed the same file, and the first idea was a
