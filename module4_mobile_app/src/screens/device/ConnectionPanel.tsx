@@ -155,7 +155,7 @@ export const ConnectionPanel: React.FC = () => {
           : `Pair ${DEVICE_NAME} (PIN 1234) in the phone's Bluetooth settings first.`}
       </Text>
       {!bluetoothSupported && (
-        <Text style={[type.small, styles.note]}>Bluetooth needs the development build (npx expo run:android); Expo Go and the web build run the simulator only.</Text>
+        <Text style={[type.small, styles.note]}>Bluetooth needs the development build or the APK; the web build runs the simulator only.</Text>
       )}
 
       {isBluetooth && permission !== null && !permission.canConnect && (

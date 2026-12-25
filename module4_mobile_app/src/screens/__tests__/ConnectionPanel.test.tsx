@@ -115,7 +115,7 @@ describe('ConnectionPanel', () => {
     expect(screen.getByText('Connected to the simulator')).toBeTruthy();
   });
 
-  it('disables Bluetooth in Expo Go and explains why', async () => {
+  it('disables Bluetooth without the native module and explains why', async () => {
     bt.isBluetoothSupported.mockReturnValue(false);
     await setup();
     expect(screen.getByText(/needs the development build/)).toBeTruthy();
