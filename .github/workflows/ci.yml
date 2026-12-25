@@ -2,33 +2,15 @@ name: CI Pipeline
 
 on:
   push:
-    branches: [ main, develop, refactor/c-cpp ]
+    branches: [ main, develop, 'refactor/**' ]
   pull_request:
     branches: [ main, develop, refactor/c-cpp ]
+  workflow_dispatch:
 
 jobs:
-  firmware-tests:
-    name: Module 1 Firmware Unit Tests (host gcc)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # packet_core.c has no ESP-IDF dependency on purpose, so the firmware's
-      # CRC-16, pulse-to-angle conversion and 28-byte packet framing are
-      # compiled and tested with the host compiler - no ESP32 in CI.
-      - name: Build and run the Module 1 test suite
-        run: |
-          mkdir -p build
-          gcc -std=c11 -Wall -Wextra -Werror \
-            -I core/include -I module1_hardware_encoder/include \
-            -o build/test_packet_core \
-            tests/module1_hardware_encoder/test_packet_core.c \
-            core/src/packet_core.c -lm
-          ./build/test_packet_core
-
   native:
-    name: C / C++ Build & Tests (${{ matrix.preset }})
-    runs-on: ubuntu-latest
+    name: C / C++ build and tests (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -36,10 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install libraries
+        # Qt and libxlsxwriter for Module 2, OpenCV for Module 3. The tests draw
+        # on Qt's offscreen platform, so no display is needed.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build qt6-base-dev libqt6opengl6-dev libgl1-mesa-dev \
+            libxlsxwriter-dev libopencv-dev
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
@@ -47,54 +33,55 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 
+      - name: Check that no program was left out
+        # Without a library CMake builds the rest and only prints a message.
+        run: |
+          for name in knee_goniometer live_pipeline serial_monitor bench_test; do
+            test -x build/${{ matrix.preset }}/bin/$name
+          done
+
       - name: Test
+        env:
+          # Qt, fontconfig and OpenCV keep memory until the program ends.
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/support/lsan.supp
         run: ctest --preset ${{ matrix.preset }}
 
-  python-lint-test:
-    name: Python Lint & Tests (M2, M3, Shared)
-    runs-on: ubuntu-latest
+  mobile:
+    name: Phone app (types, lint, tests)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: module4_mobile_app
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.10'
-          cache: 'pip'
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: module4_mobile_app/package-lock.json
 
-      - name: Install Qt system libraries
-        # Module 2's Qt tests (2D | 3D switch, layout, 3D page) load Qt Gui and
-        # Qt WebEngine on the offscreen platform; the runner image lacks their
-        # EGL / GL / NSS / X libraries. MediaPipe (Module 3 tests) needs GLES.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libgbm1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
-            libnss3 libnspr4 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
-            libxkbfile1 libasound2t64 libgles2 ninja-build
+      - run: npm ci
 
-      - name: Build libkg
-        # The Python modules already moved to C load it (shared/libkg.py).
-        run: |
-          cmake --preset linux
-          cmake --build --preset linux --target kg_shared
+      - run: npm run verify
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install flake8 pytest pytest-cov
-          if [ -f module2_interface_rmse/requirements.txt ]; then pip install -r module2_interface_rmse/requirements.txt; fi
-          if [ -f module3_mediapipe_simulation/requirements.txt ]; then pip install -r module3_mediapipe_simulation/requirements.txt; fi
+  firmware:
+    name: ESP32 firmware (compiled only)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Lint with flake8
-        run: |
-          # Stop the build if there are Python syntax errors or undefined names
-          flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-          # Exit-zero treats all errors as warnings
-          flake8 . --count --exit-zero --max-complexity=10 --max-line-length=100 --statistics
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: Run Unit Tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: |
-          pytest tests/ -v
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('module1_hardware_encoder/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build
+        run: pio run -d module1_hardware_encoder
