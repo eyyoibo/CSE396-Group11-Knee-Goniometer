@@ -292,7 +292,7 @@ typedef enum {
     KG_LOG_FRAME_ANSWER = 'A'      /**< Result of a command                    */
 } kg_log_frame_type_t;
 
-/** Finds frames in the received bytes; live packets in between are skipped. */
+/** Finds frames in the received bytes; live packets in between are skipped. Starts as zeros. */
 typedef struct {
     bool active;
     bool escaped;
@@ -304,8 +304,6 @@ typedef struct {
 /** @brief Writes a frame. Returns its length, 0 if it does not fit. */
 size_t kg_log_frame_write(uint8_t type, const uint8_t *payload, size_t length, uint8_t *out,
                           size_t capacity);
-
-void kg_log_frame_reader_init(kg_log_frame_reader_t *reader);
 
 /** @brief Takes one byte; true if it completed a frame (type data[0], payload data + 3). */
 bool kg_log_frame_reader_push(kg_log_frame_reader_t *reader, uint8_t byte, size_t *payload_length);

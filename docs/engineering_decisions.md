@@ -207,3 +207,18 @@ limits came out of a review of the first plan, which used joint angles only as a
 The first character wore sports clothes. Hems and sleeves tore in deep squats and drew the eye
 away from the knee. The team chose one matte grey anatomy figure: one continuous surface, no
 clothes to go wrong, and the coloured knee arcs are the only strong colours in the picture.
+
+## 16. One report for three programs
+
+The desktop exported Excel files first. The phone needed the same file, and the first idea was a
+JavaScript library. Then two programs would have calculated the same statistics in two languages,
+and a teacher who compares two files would find small differences. The C code moved to
+`core/report/` instead: a recording goes in as text, the bytes of the file come out.
+
+- It is not part of libkg. It allocates memory and needs libxlsxwriter; libkg does neither and has
+  to fit on the ESP32.
+- On Android it is a second native module, on the web a second WebAssembly file. The first one
+  uses the free memory behind its data directly and would collide with `malloc`.
+- libxlsxwriter usually writes temporary files. On the phone and the web it works in memory.
+- The first workbook on the web failed with "memory access out of bounds": the library needs more
+  than the 64 KB of stack that are usual in WebAssembly. It has 1 MB now.

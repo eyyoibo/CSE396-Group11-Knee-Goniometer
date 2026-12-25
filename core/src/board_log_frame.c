@@ -5,8 +5,6 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#include <string.h>
-
 #include "board_log_internal.h"
 
 #define ESCAPE 0x7D
@@ -63,11 +61,6 @@ size_t kg_log_frame_write(uint8_t type, const uint8_t *payload, size_t length, u
 }
 
 /* ------------------------------------------------------------------- reading */
-
-void kg_log_frame_reader_init(kg_log_frame_reader_t *reader)
-{
-    memset(reader, 0, sizeof(*reader));
-}
 
 bool kg_log_frame_reader_push(kg_log_frame_reader_t *reader, uint8_t byte, size_t *payload_length)
 {

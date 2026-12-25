@@ -49,11 +49,6 @@ static inline double kg_vec3_dot(kg_vec3_t a, kg_vec3_t b)
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-static inline kg_vec3_t kg_vec3_cross(kg_vec3_t a, kg_vec3_t b)
-{
-    return kg_vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
-}
-
 static inline double kg_vec3_length(kg_vec3_t a)
 {
     return sqrt(kg_vec3_dot(a, a));

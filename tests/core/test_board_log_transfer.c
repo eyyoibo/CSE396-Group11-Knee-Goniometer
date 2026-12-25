@@ -114,10 +114,9 @@ static void board_line(const char *line)
 /** Changes a data byte so that only the checksum of the sector can tell. */
 static size_t forge(uint8_t *frame, size_t length)
 {
-    static kg_log_frame_reader_t reader;
+    kg_log_frame_reader_t reader = { 0 };
     size_t size = 0;
 
-    kg_log_frame_reader_init(&reader);
     for (size_t i = 0; i < length; i++) {
         kg_log_frame_reader_push(&reader, frame[i], &size);
     }
@@ -321,10 +320,9 @@ static void test_frames_never_look_like_packets(void)
 {
     uint8_t payload[KG_LOG_PAYLOAD_MAX];
     uint8_t frame[KG_LOG_FRAME_MAX];
-    kg_log_frame_reader_t reader;
+    kg_log_frame_reader_t reader = { 0 };
     uint32_t random = 3;
 
-    kg_log_frame_reader_init(&reader);
     for (int round = 0; round < 3000; round++) {
         size_t size = sim_random(&random) % (sizeof(payload) + 1);
         size_t received = 0;
