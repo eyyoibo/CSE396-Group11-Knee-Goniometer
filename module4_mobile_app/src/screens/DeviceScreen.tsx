@@ -27,6 +27,7 @@ import {
 } from '../protocol/deviceCommands';
 import { useTelemetry } from '../state/TelemetryContext';
 import { palette, space, type } from '../theme';
+import { BoardRecordingsPanel } from './device/BoardRecordingsPanel';
 import { ConnectionPanel } from './device/ConnectionPanel';
 
 interface Draft {
@@ -177,6 +178,7 @@ const LinkHealthPanel: React.FC = () => {
 export const DeviceScreen: React.FC = () => (
   <ScrollView contentContainerStyle={styles.content}>
     <ConnectionPanel />
+    <BoardRecordingsPanel />
     <DeviceSettingsPanel />
     <LinkHealthPanel />
   </ScrollView>

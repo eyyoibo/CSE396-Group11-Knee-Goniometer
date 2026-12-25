@@ -33,7 +33,7 @@ private fun near(name: String, value: Double, expected: Double) =
   check(abs(value - expected) < 1e-6) { "$name is $value, not $expected" }
 
 fun main() {
-  val states = (0..5).map { bytes(LibKg.stateSize(it)) }
+  val states = (0..7).map { bytes(LibKg.stateSize(it)) }
   val (stream, link, history, pairer, window) = states
   val camera = states[5]
   val out = bytes(8192)
@@ -98,6 +98,54 @@ fun main() {
   val row = doubles(20.0, 1.0, 5.0, -5.0, 12.5, 0.25, 0.0, 13.0, 1.0, 0.9, 1.0)
   val written = LibKg.csvRows(row, 1, out, 8192)
   check(out.text(written).startsWith("20,1,5,-5,12.500,0.250,left,13.000")) { out.text(written) }
+
+  // Recordings on the board: the simulated one records, the client lists, fetches and deletes
+  val (log, board) = states.drop(6)
+  LibKg.boardInit(board, 0)
+  LibKg.boardSettings(board, 0, 0, 1, -1, 1.0, 0)
+  LibKg.logInit(log)
+  val wire = bytes(64)
+  val sent = bytes(559)
+  val image = bytes(4092)
+  val event = bytes(15 * 8)
+  // Carries out a request; gives the last value of the event that ends it.
+  fun talk(end: Int, onEvent: (Int) -> Unit = {}) {
+    var done = false
+    for (i in 1..500) {
+      val now = START_MS + 20 * i
+      val size = LibKg.logPoll(log, now, wire, 33, event)
+      if (size > 0) check(LibKg.boardCommand(board, wire, size - 1, 1000.0, 5.0) == 1) { "line" }
+      val length = LibKg.boardPoll(board, 1000.0, sent)
+      var at = 0
+      while (at < length && !done) {
+        at += LibKg.logFeed(log, sent, at, length, now, event, image)
+        onEvent(event.at(0).toInt())
+        done = event.at(0).toInt() == end
+      }
+      if (done) return
+    }
+    error("no event $end")
+  }
+  check(LibKg.logRequest(log, 'B'.code, 0.0, 0.0, 0, 0) == 1) { "request" }
+  talk(6)
+  for (i in 1..100) check(LibKg.boardSample(board, 1000.0 + 20 * i, 10 * i, 5) == 1) { "sample" }
+  LibKg.logRequest(log, 'E'.code, 0.0, 0.0, 0, 0)
+  talk(6)
+  var nonce = 0.0
+  LibKg.logRequest(log, 'L'.code, 0.0, 0.0, 0, 0)
+  talk(3) { if (it == 2) nonce = event.at(5 + 1) }
+  near("nonce", nonce, 5.0)
+  LibKg.logRequest(log, 'Q'.code, 1.0, nonce, 0, 1)
+  var imageLength = 0
+  talk(5) { if (it == 4) imageLength = event.at(5 + 1).toInt() }
+  val samples = bytes(1360 * 6 * 8)
+  check(LibKg.logDecode(image, imageLength, samples) == 100) { "samples" }
+  near("last left angle", samples.at(99 * 6 + 4), 1000 * 0.018f.toDouble())
+  val checksum = LibKg.logChecksum(0.0, 0, imageLength, LibKg.logCrc(image, imageLength))
+  LibKg.logRequest(log, 'X'.code, 1.0, checksum, 0, 0)
+  talk(6)
+  near("deleted", event.at(2), 0.0)
+  LibKg.boardDisconnect(board)
 
   // A buffer that is too small is an exception, not a crash
   val refused = runCatching { LibKg.streamCounters(stream, bytes(8)) }.exceptionOrNull()

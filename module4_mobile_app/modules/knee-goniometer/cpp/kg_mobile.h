@@ -29,6 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kg/board_log.h"
 #include "kg/comparison.h"
 #include "kg/filters.h"
 #include "kg/link_stats.h"
@@ -43,6 +44,8 @@ typedef enum {
     KG_MOBILE_PAIRER,
     KG_MOBILE_WINDOW,
     KG_MOBILE_CAMERA,
+    KG_MOBILE_LOG,
+    KG_MOBILE_BOARD,
     KG_MOBILE_KINDS
 } kg_mobile_kind_t;
 
@@ -304,5 +307,124 @@ enum {
  * @return Characters written, or a kg_status_t.
  */
 int kg_mobile_csv_rows(const double *rows, int count, uint8_t *out, int capacity);
+
+/* ------------------------------------------------- recordings on the board */
+
+/** Order of the values in an event of kg_mobile_log_poll() and _feed(). */
+enum {
+    KG_MOBILE_EVENT_KIND,   /**< kg_log_event_kind_t                               */
+    KG_MOBILE_EVENT_LETTER, /**< Command it belongs to                             */
+    KG_MOBILE_EVENT_RESULT, /**< kg_log_result_t                                   */
+    KG_MOBILE_EVENT_SILENT, /**< 1: the board never answered, its firmware is old  */
+    KG_MOBILE_EVENT_ID,
+    KG_MOBILE_EVENT_DATA,   /**< Here begin the values of one of the next enums    */
+    KG_MOBILE_EVENT_VALUES = KG_MOBILE_EVENT_DATA + 10
+};
+
+/** KG_LOG_EVENT_STATUS */
+enum {
+    KG_MOBILE_STATUS_VERSION,
+    KG_MOBILE_STATUS_FLAGS,
+    KG_MOBILE_STATUS_BOOT,
+    KG_MOBILE_STATUS_UPTIME_MS,
+    KG_MOBILE_STATUS_UNIX_MS,
+    KG_MOBILE_STATUS_ACTIVE_ID,
+    KG_MOBILE_STATUS_SECTORS,
+    KG_MOBILE_STATUS_FREE,
+    KG_MOBILE_STATUS_DAMAGED
+};
+
+/** KG_LOG_EVENT_RECORDING */
+enum {
+    KG_MOBILE_RECORDING_ID,
+    KG_MOBILE_RECORDING_NONCE,
+    KG_MOBILE_RECORDING_SECTORS,
+    KG_MOBILE_RECORDING_MISSING,
+    KG_MOBILE_RECORDING_SAMPLES,
+    KG_MOBILE_RECORDING_DURATION_MS,
+    KG_MOBILE_RECORDING_START_UNIX_MS, /**< 0: unknown */
+    KG_MOBILE_RECORDING_PERIOD_MS,
+    KG_MOBILE_RECORDING_END,           /**< kg_log_end_t */
+    KG_MOBILE_RECORDING_ACTIVE
+};
+
+/** KG_LOG_EVENT_SECTOR */
+enum { KG_MOBILE_SECTOR_INDEX, KG_MOBILE_SECTOR_LENGTH };
+
+typedef struct {
+    kg_log_client_t client;
+} kg_mobile_log_t;
+
+/** @brief Also after every new connection. */
+void kg_mobile_log_init(kg_mobile_log_t *log);
+
+/**
+ * @brief Begins a request: L, B, E, T (a = ms since 1970), Q (a = id, b = nonce,
+ * sectors first to total), X (a = id, b = checksum), or 0 to cancel a fetch.
+ * @return 0 if another request is running.
+ */
+int kg_mobile_log_request(kg_mobile_log_t *log, int letter, double a, double b, int first,
+                          int total);
+
+/**
+ * @brief Call about ten times a second.
+ * @return Length of the line to send, with its line end; 0 if there is none.
+ */
+int kg_mobile_log_poll(kg_mobile_log_t *log, double now_ms, uint8_t *line, int capacity,
+                       double *event);
+
+/**
+ * @brief Takes received bytes from @p from up to the first event.
+ * @param image KG_LOG_IMAGE_MAX bytes for the content of a sector.
+ * @return Number of bytes used; call again with the rest.
+ */
+int kg_mobile_log_feed(kg_mobile_log_t *log, const uint8_t *data, int from, int length,
+                       double now_ms, double *event, uint8_t *image);
+
+/** @brief CRC-32 of a sector image. */
+double kg_mobile_log_crc(const uint8_t *data, int length);
+
+/** @brief Checksum of a recording after one more sector (length and crc 0: unreadable). */
+double kg_mobile_log_checksum(double checksum, int index, int length, double crc);
+
+/**
+ * @brief Samples of a sector image as KG_MOBILE_PACKET_VALUES values each. The
+ * time counts from the start of the recording.
+ * @param out Room for KG_LOG_SECTOR_SAMPLES samples.
+ * @return Number of samples.
+ */
+int kg_mobile_log_decode(const uint8_t *image, int length, double *out);
+
+#define KG_MOBILE_BOARD_SECTORS 24 /**< About 6 minutes */
+
+/** A board without hardware: the firmware's storage on memory. */
+typedef struct {
+    kg_board_log_t log;
+    kg_board_service_t service;
+    kg_log_settings_t settings;
+    kg_log_sector_t table[KG_MOBILE_BOARD_SECTORS];
+    uint8_t flash[KG_MOBILE_BOARD_SECTORS * KG_LOG_SECTOR_SIZE];
+} kg_mobile_board_t;
+
+/** @brief Switches the board on. @param keep 0: a new one with empty memory. */
+void kg_mobile_board_init(kg_mobile_board_t *board, int keep);
+
+/** @brief Zero, directions, ratio and clamp from now on. */
+void kg_mobile_board_settings(kg_mobile_board_t *board, int left_offset, int right_offset,
+                              int left_direction, int right_direction, double ratio, int clamp);
+
+/** @brief A received line without its end. @return 0 if it is not one of the log's. */
+int kg_mobile_board_command(kg_mobile_board_t *board, const uint8_t *line, int length,
+                            double uptime_ms, double random);
+
+/** @brief One sample for the running recording. @return 1 while one is running. */
+int kg_mobile_board_sample(kg_mobile_board_t *board, double uptime_ms, int left_count,
+                           int right_count);
+
+/** @brief Next frame to send (KG_LOG_FRAME_MAX bytes). @return Its length, 0 if none. */
+int kg_mobile_board_poll(kg_mobile_board_t *board, double uptime_ms, uint8_t *frame);
+
+/** @brief The phone is gone. A running recording goes on. */
+void kg_mobile_board_disconnect(kg_mobile_board_t *board);
 
 #endif /* KG_MOBILE_H */

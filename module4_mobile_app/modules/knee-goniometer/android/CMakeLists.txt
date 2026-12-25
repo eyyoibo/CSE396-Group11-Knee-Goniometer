@@ -15,6 +15,7 @@ file(GLOB KG_SOURCES CONFIGURE_DEPENDS ${KG_CORE}/src/*.c)
 
 add_library(kgmobile SHARED ${KG_SOURCES}
     ${KG_MOBILE}/kg_mobile.c
+    ${KG_MOBILE}/kg_mobile_board.c
     ${KG_MOBILE}/kg_mobile_jni.c)
 target_include_directories(kgmobile PRIVATE ${KG_CORE}/include ${KG_MOBILE})
 # No fused multiply-add: ARM must give the same results as the computers.

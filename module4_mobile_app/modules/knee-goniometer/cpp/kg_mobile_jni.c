@@ -334,3 +334,136 @@ JNI(jint, csvRows)(JNIEnv *env, jclass type, jobject rows, jint count, jobject o
     (void)type;
     return text != NULL ? kg_mobile_csv_rows(values, count, text, capacity) : 0;
 }
+
+/* ------------------------------------------------- recordings on the board */
+
+JNI(void, logInit)(JNIEnv *env, jclass type, jobject log)
+{
+    kg_mobile_log_t *state = memory(env, log, sizeof(*state));
+
+    (void)type;
+    if (state != NULL) {
+        kg_mobile_log_init(state);
+    }
+}
+
+JNI(jint, logRequest)(JNIEnv *env, jclass type, jobject log, jint letter, jdouble a, jdouble b,
+                      jint first, jint total)
+{
+    kg_mobile_log_t *state = memory(env, log, sizeof(*state));
+
+    (void)type;
+    return state != NULL ? kg_mobile_log_request(state, letter, a, b, first, total) : 0;
+}
+
+JNI(jint, logPoll)(JNIEnv *env, jclass type, jobject log, jdouble now_ms, jobject line,
+                   jint capacity, jobject event)
+{
+    kg_mobile_log_t *state = memory(env, log, sizeof(*state));
+    uint8_t *line_bytes = memory(env, line, positive(capacity));
+    double *event_values = doubles(env, event, KG_MOBILE_EVENT_VALUES);
+
+    (void)type;
+    return event_values != NULL ? kg_mobile_log_poll(state, now_ms, line_bytes, capacity,
+                                                     event_values) : 0;
+}
+
+JNI(jint, logFeed)(JNIEnv *env, jclass type, jobject log, jobject data, jint from, jint length,
+                   jdouble now_ms, jobject event, jobject image)
+{
+    kg_mobile_log_t *state = memory(env, log, sizeof(*state));
+    const uint8_t *data_bytes = memory(env, data, positive(length));
+    double *event_values = doubles(env, event, KG_MOBILE_EVENT_VALUES);
+    uint8_t *image_bytes = memory(env, image, KG_LOG_IMAGE_MAX);
+
+    (void)type;
+    return image_bytes != NULL ? kg_mobile_log_feed(state, data_bytes, from, length, now_ms,
+                                                    event_values, image_bytes) : 0;
+}
+
+JNI(jdouble, logCrc)(JNIEnv *env, jclass type, jobject data, jint length)
+{
+    const uint8_t *data_bytes = memory(env, data, positive(length));
+
+    (void)type;
+    return data_bytes != NULL ? kg_mobile_log_crc(data_bytes, length) : 0.0;
+}
+
+JNI(jdouble, logChecksum)(JNIEnv *env, jclass type, jdouble checksum, jint index, jint length,
+                          jdouble crc)
+{
+    (void)type;
+    (void)env;
+    return kg_mobile_log_checksum(checksum, index, length, crc);
+}
+
+JNI(jint, logDecode)(JNIEnv *env, jclass type, jobject image, jint length, jobject out)
+{
+    const uint8_t *image_bytes = memory(env, image, positive(length));
+    double *out_values = doubles(env, out, (size_t)KG_LOG_SECTOR_SAMPLES * KG_MOBILE_PACKET_VALUES);
+
+    (void)type;
+    return out_values != NULL ? kg_mobile_log_decode(image_bytes, length, out_values) : 0;
+}
+
+JNI(void, boardInit)(JNIEnv *env, jclass type, jobject board, jint keep)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+
+    (void)type;
+    if (state != NULL) {
+        kg_mobile_board_init(state, keep);
+    }
+}
+
+JNI(void, boardSettings)(JNIEnv *env, jclass type, jobject board, jint left_offset,
+                         jint right_offset, jint left_direction, jint right_direction,
+                         jdouble ratio, jint clamp)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+
+    (void)type;
+    if (state != NULL) {
+        kg_mobile_board_settings(state, left_offset, right_offset, left_direction, right_direction,
+                                 ratio, clamp);
+    }
+}
+
+JNI(jint, boardCommand)(JNIEnv *env, jclass type, jobject board, jobject line, jint length,
+                        jdouble uptime_ms, jdouble random)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+    const uint8_t *line_bytes = memory(env, line, positive(length));
+
+    (void)type;
+    return line_bytes != NULL ? kg_mobile_board_command(state, line_bytes, length, uptime_ms,
+                                                        random) : 0;
+}
+
+JNI(jint, boardSample)(JNIEnv *env, jclass type, jobject board, jdouble uptime_ms, jint left_count,
+                       jint right_count)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+
+    (void)type;
+    return state != NULL ? kg_mobile_board_sample(state, uptime_ms, left_count, right_count) : 0;
+}
+
+JNI(jint, boardPoll)(JNIEnv *env, jclass type, jobject board, jdouble uptime_ms, jobject frame)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+    uint8_t *frame_bytes = memory(env, frame, KG_LOG_FRAME_MAX);
+
+    (void)type;
+    return frame_bytes != NULL ? kg_mobile_board_poll(state, uptime_ms, frame_bytes) : 0;
+}
+
+JNI(void, boardDisconnect)(JNIEnv *env, jclass type, jobject board)
+{
+    kg_mobile_board_t *state = memory(env, board, sizeof(*state));
+
+    (void)type;
+    if (state != NULL) {
+        kg_mobile_board_disconnect(state);
+    }
+}

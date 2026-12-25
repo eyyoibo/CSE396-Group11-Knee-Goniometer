@@ -10,6 +10,7 @@
  *  - Line commands R / F / G / D / C change the stream rate, brace ratio,
  *    counting direction and clamping exactly like the firmware does
  *    (the glitch filter is accepted but has no effect: there is no pulse train).
+ *  - It records on its own memory (SimulatedBoard), also while disconnected.
  * Packets are split into arbitrary chunks, as over Bluetooth.
  * Packet loss and corruption can be simulated (for tests and demos).
  */
@@ -21,6 +22,7 @@ import { encodePacket } from '../protocol/packet';
 import { Emitter } from '../utils/Emitter';
 import { ConnectionState, DataSource } from './DataSource';
 import { DEFAULT_MOTION, MotionProfile, simulateKneeAngles } from './motion';
+import { SimulatedBoard } from './SimulatedBoard';
 
 /** Line buffer size of the firmware (CONFIG_LINE_MAX): at most 31 characters per settings line. */
 const CONFIG_LINE_MAX = 32;
@@ -35,6 +37,8 @@ export interface MockEsp32Options {
   packetLossRate?: number;
   /** Fraction of packets with one corrupted byte (0..1). */
   corruptionRate?: number;
+  /** false: old firmware, which cannot record on its own. */
+  recordsItself?: boolean;
   /** Random number generator; replaced in tests for deterministic results. */
   random?: () => number;
 }
@@ -71,6 +75,9 @@ export class MockEsp32Source implements DataSource {
   /** Knee angle held by dragging the figure (simulator only); null = squat motion. */
   private manualKnee: number | null = null;
 
+  /** Memory of the device; unlike the connection it outlives a disconnect. */
+  private readonly board: SimulatedBoard;
+
   private readonly options: Required<MockEsp32Options>;
 
   private readonly dataEmitter = new Emitter<Uint8Array>();
@@ -84,9 +91,17 @@ export class MockEsp32Source implements DataSource {
       connectDelayMs: 300,
       packetLossRate: 0,
       corruptionRate: 0,
+      recordsItself: true,
       random: Math.random,
       ...options,
     };
+    this.board = new SimulatedBoard({
+      readCounts: () => this.readRawCounts(),
+      settings: () => ({ ...this.settings, leftZero: this.leftZeroCount, rightZero: this.rightZeroCount }),
+      send: (bytes) => this.dataEmitter.emit(bytes),
+      random: this.options.random,
+      lossRate: this.options.packetLossRate,
+    });
   }
 
   getState(): ConnectionState {
@@ -108,13 +123,16 @@ export class MockEsp32Source implements DataSource {
       });
     }
     this.bootTime = Date.now();
-    this.motionStart = null;
+    if (!this.board.isRecording) {
+      this.motionStart = null;
+    }
     this.sequence = 0;
     this.leftZeroCount = 0;
     this.rightZeroCount = 0;
     this.settings = { ...DEFAULT_DEVICE_SETTINGS };
     this.lineBuffer = '';
     this.lineOverflow = false;
+    this.board.settingsChanged();
     this.setState('CONNECTED');
     if (this.options.autoStart) {
       this.startStreaming();
@@ -123,6 +141,7 @@ export class MockEsp32Source implements DataSource {
 
   async disconnect(): Promise<void> {
     this.stopStreaming();
+    this.board.disconnect();
     this.setState('DISCONNECTED');
   }
 
@@ -164,6 +183,12 @@ export class MockEsp32Source implements DataSource {
 
   /** Applies one R / F / G / D / C line; invalid lines are ignored like the firmware does. */
   private handleLine(line: string): void {
+    if (this.options.recordsItself && this.board.command(line)) {
+      if (this.board.isRecording && this.motionStart === null) {
+        this.motionStart = Date.now();
+      }
+      return;
+    }
     const parsed = parseLine(line);
     if (parsed === null) {
       return;
@@ -190,6 +215,7 @@ export class MockEsp32Source implements DataSource {
       default:
         break;
     }
+    this.board.settingsChanged();
   }
 
   /** Settings the simulated firmware runs with now. */
@@ -223,6 +249,7 @@ export class MockEsp32Source implements DataSource {
         const raw = this.readRawCounts();
         this.leftZeroCount = raw.left;
         this.rightZeroCount = raw.right;
+        this.board.settingsChanged();
         break;
       }
       case 'S':

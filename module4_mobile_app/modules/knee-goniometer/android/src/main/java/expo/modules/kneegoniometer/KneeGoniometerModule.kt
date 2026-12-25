@@ -183,5 +183,113 @@ class KneeGoniometerModule : Module() {
     Function("csvRows") { rows: Float64Array, count: Int, out: Uint8Array, capacity: Int ->
       LibKg.csvRows(rows.toDirectBuffer(), count, out.toDirectBuffer(), capacity)
     }
+
+    Function("logInit") { log: Float64Array ->
+      LibKg.logInit(log.toDirectBuffer())
+    }
+
+    Function("logRequest") {
+        log: Float64Array,
+        letter: Int,
+        a: Double,
+        b: Double,
+        first: Int,
+        total: Int ->
+      LibKg.logRequest(log.toDirectBuffer(), letter, a, b, first, total)
+    }
+
+    Function("logPoll") {
+        log: Float64Array,
+        nowMs: Double,
+        line: Uint8Array,
+        capacity: Int,
+        event: Float64Array ->
+      LibKg.logPoll(
+        log.toDirectBuffer(),
+        nowMs,
+        line.toDirectBuffer(),
+        capacity,
+        event.toDirectBuffer()
+      )
+    }
+
+    Function("logFeed") {
+        log: Float64Array,
+        data: Uint8Array,
+        from: Int,
+        length: Int,
+        nowMs: Double,
+        event: Float64Array,
+        image: Uint8Array ->
+      LibKg.logFeed(
+        log.toDirectBuffer(),
+        data.toDirectBuffer(),
+        from,
+        length,
+        nowMs,
+        event.toDirectBuffer(),
+        image.toDirectBuffer()
+      )
+    }
+
+    Function("logCrc") { data: Uint8Array, length: Int ->
+      LibKg.logCrc(data.toDirectBuffer(), length)
+    }
+
+    Function("logChecksum") { checksum: Double, index: Int, length: Int, crc: Double ->
+      LibKg.logChecksum(checksum, index, length, crc)
+    }
+
+    Function("logDecode") { image: Uint8Array, length: Int, out: Float64Array ->
+      LibKg.logDecode(image.toDirectBuffer(), length, out.toDirectBuffer())
+    }
+
+    Function("boardInit") { board: Float64Array, keep: Int ->
+      LibKg.boardInit(board.toDirectBuffer(), keep)
+    }
+
+    Function("boardSettings") {
+        board: Float64Array,
+        leftOffset: Int,
+        rightOffset: Int,
+        leftDirection: Int,
+        rightDirection: Int,
+        ratio: Double,
+        clamp: Int ->
+      LibKg.boardSettings(
+        board.toDirectBuffer(),
+        leftOffset,
+        rightOffset,
+        leftDirection,
+        rightDirection,
+        ratio,
+        clamp
+      )
+    }
+
+    Function("boardCommand") {
+        board: Float64Array,
+        line: Uint8Array,
+        length: Int,
+        uptimeMs: Double,
+        random: Double ->
+      LibKg.boardCommand(board.toDirectBuffer(), line.toDirectBuffer(), length, uptimeMs, random)
+    }
+
+    Function("boardSample") {
+        board: Float64Array,
+        uptimeMs: Double,
+        leftCount: Int,
+        rightCount: Int ->
+      LibKg.boardSample(board.toDirectBuffer(), uptimeMs, leftCount, rightCount)
+    }
+
+    Function("boardPoll") { board: Float64Array, uptimeMs: Double, frame: Uint8Array ->
+      LibKg.boardPoll(board.toDirectBuffer(), uptimeMs, frame.toDirectBuffer())
+    }
+
+    Function("boardDisconnect") { board: Float64Array ->
+      LibKg.boardDisconnect(board.toDirectBuffer())
+    }
   }
 }

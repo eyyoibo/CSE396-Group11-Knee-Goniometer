@@ -48,11 +48,25 @@ export interface LibKg {
   commandBuild(letter: number, a: number, b: number, out: Uint8Array, capacity: number): number;
   commandParse(text: Uint8Array, length: number, out: Float64Array): number;
   csvRows(rows: Float64Array, count: number, out: Uint8Array, capacity: number): number;
+
+  logInit(log: State): void;
+  logRequest(log: State, letter: number, a: number, b: number, first: number, total: number): number;
+  logPoll(log: State, nowMs: number, line: Uint8Array, capacity: number, event: Float64Array): number;
+  logFeed(log: State, data: Uint8Array, from: number, length: number, nowMs: number, event: Float64Array, image: Uint8Array): number;
+  logCrc(data: Uint8Array, length: number): number;
+  logChecksum(checksum: number, index: number, length: number, crc: number): number;
+  logDecode(image: Uint8Array, length: number, out: Float64Array): number;
+  boardInit(board: State, keep: number): void;
+  boardSettings(board: State, leftOffset: number, rightOffset: number, leftDirection: number, rightDirection: number, ratio: number, clamp: number): void;
+  boardCommand(board: State, line: Uint8Array, length: number, uptimeMs: number, random: number): number;
+  boardSample(board: State, uptimeMs: number, leftCount: number, rightCount: number): number;
+  boardPoll(board: State, uptimeMs: number, frame: Uint8Array): number;
+  boardDisconnect(board: State): void;
 }
 
 /** kg_mobile_kind_t */
 export const Kind = {
-  stream: 0, link: 1, history: 2, pairer: 3, window: 4, camera: 5,
+  stream: 0, link: 1, history: 2, pairer: 3, window: 4, camera: 5, log: 6, board: 7,
 } as const;
 
 /** kg_status_t values the app tells apart. */
@@ -71,3 +85,25 @@ export const PAIRER_CAPACITY = 256;
 export const FRAME_VALUES = 5 + 4 * 33;
 export const ROW_VALUES = 11;
 export const ROW_BYTES = 320;
+
+/** kg_log_event_kind_t */
+export const LogEventKind = {
+  none: 0, status: 1, recording: 2, listEnd: 3, sector: 4, fetchEnd: 5, answer: 6, failed: 7,
+} as const;
+
+/** kg_log_result_t */
+export const LogResult = {
+  ok: 0, argument: 1, busy: 2, full: 3, notFound: 4, checksum: 5, flash: 6, timeout: 7,
+} as const;
+
+/** kg_log_end_t */
+export const LogEnd = { none: 0, user: 1, full: 2, error: 3 } as const;
+
+/** Values of an event: kind, letter, result, silent, id, then those of the kind from LOG_EVENT_DATA on. */
+export const LOG_EVENT_VALUES = 15;
+export const LOG_EVENT_DATA = 5;
+/** KG_LOG_IMAGE_MAX, KG_LOG_SECTOR_SAMPLES, KG_LOG_COMMAND_MAX + 1, KG_LOG_FRAME_MAX */
+export const LOG_IMAGE_BYTES = 4092;
+export const LOG_SECTOR_SAMPLES = 1360;
+export const LOG_LINE_BYTES = 33;
+export const LOG_FRAME_BYTES = 559;

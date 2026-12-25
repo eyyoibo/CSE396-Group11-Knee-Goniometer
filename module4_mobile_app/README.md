@@ -16,6 +16,7 @@ For the screen-by-screen specification, see [docs/SCREENS.md](docs/SCREENS.md).
   - **Encoder and camera:** the camera angle paired with the encoder angle of the same leg at the same instant, a 5-second window (MAE, RMSE, bias, valid pairs) and session statistics (bias, 95% limits of agreement, RMSE, peak flexion and the difference at the peak).
   - **2D and 3D simulation:** the whole body follows the camera landmarks; only the knee angles are measured. With "Knees from the encoders" on, the knee bend comes from the goniometer. The 3D view poses the rigged character (`assets/models/lowpolyboy.glb`) with three.js, with knees and elbows bending as hinges and MediaPipe's landmarks marked on the body; drag to turn, double tap to reset.
 - **Connect tab:** data source (simulator or Bluetooth), device scan with RSSI, permission and Bluetooth-off handling, automatic reconnect (5 attempts, 2 s apart), live encoder settings (stream rate, glitch filter, brace ratio, counting direction, clamp; the same `R` / `F` / `G` / `D` / `C` line commands as Module 2) and link health (rate, lost packets, CRC errors, resyncs).
+- **Recordings on the device (Connect tab):** the ESP32 records without the phone; the app lists, starts, stops and fetches these recordings, saves them in the History, checks its copy and only then lets the device delete it. A broken transfer goes on where it stopped. See [docs/board_recording.md](../docs/board_recording.md).
 - **History tab:** saved sessions with an angle-vs-time chart (encoders and camera), min / max / mean / ROM, the encoder-camera agreement with a Bland-Altman plot, CSV export through the share sheet, and delete.
 - **Settings tab:** auto-connect, last device, degrees / radians, storage use and "Delete all sessions", and an About section.
 - **Packet validation:** 28-byte little-endian packets with CRC-16/CCITT-FALSE, stream resynchronization after corrupted bytes, and sequence-gap based loss counting.
@@ -52,6 +53,7 @@ module4_mobile_app/
     ├── config/               # Protocol, Bluetooth, recording, UI and MediaPipe constants
     ├── protocol/             # Packets, stream parser, Z/S/P and line commands (calls libkg)
     ├── data/                 # DataSource interface, mock ESP32, TelemetryClient
+    ├── board/                # Recordings on the device: requests (calls libkg), files, transfer
     ├── services/             # Bluetooth SPP source, device discovery, permissions
     ├── telemetry/            # Live metrics, link health, chart series, session clock
     ├── pose/                 # Landmarks, leg tracking (calls libkg), smoothing levels, synthetic pose

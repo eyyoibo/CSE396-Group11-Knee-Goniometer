@@ -32,6 +32,8 @@ size_t kg_mobile_state_size(int kind)
         [KG_MOBILE_PAIRER] = sizeof(kg_mobile_pairer_t),
         [KG_MOBILE_WINDOW] = sizeof(kg_mobile_window_t),
         [KG_MOBILE_CAMERA] = sizeof(kg_mobile_camera_t),
+        [KG_MOBILE_LOG] = sizeof(kg_mobile_log_t),
+        [KG_MOBILE_BOARD] = sizeof(kg_mobile_board_t),
     };
 
     return kind >= 0 && kind < KG_MOBILE_KINDS ? size[kind] : 0;

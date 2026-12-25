@@ -122,4 +122,83 @@ internal object LibKg {
 
   @JvmStatic
   external fun csvRows(rows: ByteBuffer, count: Int, out: ByteBuffer, capacity: Int): Int
+
+  @JvmStatic
+  external fun logInit(log: ByteBuffer)
+
+  @JvmStatic
+  external fun logRequest(
+    log: ByteBuffer,
+    letter: Int,
+    a: Double,
+    b: Double,
+    first: Int,
+    total: Int
+  ): Int
+
+  @JvmStatic
+  external fun logPoll(
+    log: ByteBuffer,
+    nowMs: Double,
+    line: ByteBuffer,
+    capacity: Int,
+    event: ByteBuffer
+  ): Int
+
+  @JvmStatic
+  external fun logFeed(
+    log: ByteBuffer,
+    data: ByteBuffer,
+    from: Int,
+    length: Int,
+    nowMs: Double,
+    event: ByteBuffer,
+    image: ByteBuffer
+  ): Int
+
+  @JvmStatic
+  external fun logCrc(data: ByteBuffer, length: Int): Double
+
+  @JvmStatic
+  external fun logChecksum(checksum: Double, index: Int, length: Int, crc: Double): Double
+
+  @JvmStatic
+  external fun logDecode(image: ByteBuffer, length: Int, out: ByteBuffer): Int
+
+  @JvmStatic
+  external fun boardInit(board: ByteBuffer, keep: Int)
+
+  @JvmStatic
+  external fun boardSettings(
+    board: ByteBuffer,
+    leftOffset: Int,
+    rightOffset: Int,
+    leftDirection: Int,
+    rightDirection: Int,
+    ratio: Double,
+    clamp: Int
+  )
+
+  @JvmStatic
+  external fun boardCommand(
+    board: ByteBuffer,
+    line: ByteBuffer,
+    length: Int,
+    uptimeMs: Double,
+    random: Double
+  ): Int
+
+  @JvmStatic
+  external fun boardSample(
+    board: ByteBuffer,
+    uptimeMs: Double,
+    leftCount: Int,
+    rightCount: Int
+  ): Int
+
+  @JvmStatic
+  external fun boardPoll(board: ByteBuffer, uptimeMs: Double, frame: ByteBuffer): Int
+
+  @JvmStatic
+  external fun boardDisconnect(board: ByteBuffer)
 }

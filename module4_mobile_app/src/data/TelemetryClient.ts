@@ -107,6 +107,11 @@ export class TelemetryClient {
     return this.packetEmitter.subscribe(listener);
   }
 
+  /** Received bytes as they are, for the answers about recordings on the device (BoardLog). */
+  onBytes(listener: (chunk: Uint8Array) => void): Unsubscribe {
+    return this.source.onData(listener);
+  }
+
   onStateChange(listener: (state: ConnectionState) => void): Unsubscribe {
     return this.source.onStateChange(listener);
   }
