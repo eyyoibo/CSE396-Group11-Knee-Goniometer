@@ -1,0 +1,186 @@
+/**
+ * @file test_app_window.cpp
+ * @brief The main window with the simulated board and camera: a complete
+ * measurement, a lost person, and the layout at the sizes of usual screens.
+ *
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+ */
+
+#include <QLineEdit>
+#include <QTemporaryDir>
+#include <QToolButton>
+#include <QtTest/QTest>
+#include <cmath>
+
+#include "app/theme.hpp"
+#include "movement/movement_store.hpp"
+#include "movement/movement_window.hpp"
+#include "window_check.hpp"
+
+namespace {
+
+/** The whole way with keys: connect, zero, record, stop; the file is complete. */
+void test_measurement()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    CHECK(!buttonWith(window, "Record (R)")->isEnabled());
+
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+
+    QTest::keyClick(&window, Qt::Key_Z);
+    QTest::keyClick(&window, Qt::Key_R);
+    CHECK(window.recorder().isRecording());
+    CHECK(!buttonWith(window, "Pause")->isEnabled());
+    CHECK(waitFor([&] { return window.recorder().rowCount() >= 100; }));
+    const QString path = window.recorder().path();
+    QTest::keyClick(&window, Qt::Key_R);
+    CHECK(!window.recorder().isRecording());
+    CHECK(shows(window, "Saved"));
+
+    QString error;
+    const auto session = loadSession(path, &error);
+    CHECK(session.has_value());
+    CHECK(session && session->table.rows() >= 100);
+    CHECK(session && session->damagedRows == 0);
+    CHECK(session && session->info.camera.has_value());
+    CHECK(session && session->info.profileId.isEmpty());
+
+    CHECK(waitFor([&] { return window.measurement().pairedEncoder().size() > 30; }));
+    kg_agreement_t agreement;
+    window.measurement().sessionStats(&agreement);
+    CHECK(std::fabs(agreement.bias) < 6.0);
+
+    QTest::keyClick(&window, Qt::Key_P);
+    CHECK(waitFor([&] { return shows(window, "Paused"); }));
+    QTest::keyClick(&window, Qt::Key_S);
+    CHECK(waitFor([&] { return shows(window, " Hz"); }));
+    QTest::keyClick(&window, Qt::Key_Escape);
+    CHECK(waitFor([&] { return shows(window, "Camera off"); }));
+
+    window.disconnectDevice();
+    CHECK(waitFor([&] { return shows(window, "Not connected"); }));
+}
+
+/** Letters typed into the task are text, not commands. */
+void test_typing_is_not_a_command()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    window.activateWindow();
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    QLineEdit *task = window.findChild<QLineEdit *>();
+    task->setFocus();
+    task->clear();
+    QTest::keyClicks(task, "crzps");
+    CHECK(task->text() == "crzps");
+    CHECK(!window.recorder().isRecording());
+    CHECK(!shows(window, "Camera off"));
+}
+
+/** Closing the link during a recording completes the recording. */
+void test_disconnect_while_recording()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    window.setRecording(true);
+    CHECK(waitFor([&] { return window.recorder().rowCount() >= 20; }));
+    const QString path = window.recorder().path();
+    window.disconnectDevice();
+    CHECK(!window.recorder().isRecording());
+    QString error;
+    const auto session = loadSession(path, &error);
+    CHECK(session && session->info.complete);
+}
+
+/** The same window connects a second time. */
+void test_connect_again()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    window.disconnectDevice();
+    CHECK(waitFor([&] { return shows(window, "Not connected"); }));
+    window.connectDevice();
+    CHECK(waitFor([&] { return shows(window, "Hz"); }));
+}
+
+/** The movements get the live angles and the camera's pose from the main window. */
+void test_movements()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+    buttonWith(window, "Movements")->click();
+    auto *movements = window.findChild<MovementWindow *>();
+    CHECK(movements != nullptr && movements->isVisible());
+    if (movements == nullptr) {
+        return;
+    }
+    QTest::qWait(500);
+    checkLayout(*movements, {1092, 590});
+    savePicture(*movements, "movements_list.png");
+    movements->showRecord();
+    QTest::qWait(1500);
+    checkLayout(*movements, {1092, 590});
+    savePicture(*movements, "movements_record.png");
+    movements->showTry(MovementStore(folder.path()).movements().front().id);
+    QTest::qWait(6000); // the countdown and a repetition
+    checkLayout(*movements, {1092, 590});
+    savePicture(*movements, "movements_try.png");
+}
+
+/** The main window in the size of a usual screen. */
+void test_layout(QSize size, int drawer)
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.resize(size);
+    window.show();
+    if (drawer >= 0) {
+        const QString names[] = {"Camera", "Device", "Analysis"};
+        for (QToolButton *b : window.findChildren<QToolButton *>()) {
+            if (b->text() == names[drawer]) {
+                b->click();
+            }
+        }
+    }
+    window.measureWithSimulator();
+    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    QTest::qWait(1500); // the picture shows curves and a figure that moves
+
+    checkLayout(window, size);
+    savePicture(window, QStringLiteral("app_%1x%2_%3.png")
+                            .arg(size.width()).arg(size.height()).arg(drawer));
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+
+    theme::apply(app);
+    test_measurement();
+    test_typing_is_not_a_command();
+    test_disconnect_while_recording();
+    test_connect_again();
+    test_movements();
+    test_layout({1092, 590}, -1); // 1366 x 768 at 125 %, without the task bar
+    test_layout({1092, 590}, 0);
+    test_layout({1366, 720}, 1);
+    test_layout({1920, 1040}, 2);
+    return kg_test_result("test_app_window");
+}

@@ -1,0 +1,7 @@
+# Memory that libraries keep until the program ends. Nothing of this repository belongs here.
+leak:libfontconfig
+leak:libQt6
+leak:libGLX
+leak:libdbus
+leak:libtbb
+leak:libopencv_core

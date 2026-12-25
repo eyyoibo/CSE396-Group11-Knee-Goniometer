@@ -14,3 +14,4 @@ endforeach()
 
 add_subdirectory(tools)
 add_subdirectory(module3_vision)
+add_subdirectory(module2_desktop)
