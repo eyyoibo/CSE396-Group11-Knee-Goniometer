@@ -8,7 +8,7 @@ import React, { useMemo, useState } from 'react';
 import { LayoutChangeEvent, Text, View } from 'react-native';
 import Svg, { Circle, Line, Text as SvgText } from 'react-native-svg';
 
-import { blandAltman } from '../../comparison/agreement';
+import { agreement } from '../../comparison/agreement';
 import { palette, type, svgFont } from '../../theme';
 import { niceStep } from './TraceChart';
 
@@ -16,8 +16,8 @@ const PAD = { left: 38, right: 54, top: 10, bottom: 22 };
 const MAX_POINTS = 600;
 
 export const BlandAltmanPlot: React.FC<{
-  encoder: readonly number[];
-  camera: readonly number[];
+  encoder: readonly number[] | Float64Array;
+  camera: readonly number[] | Float64Array;
   height?: number;
   testID?: string;
 }> = ({ encoder, camera, height = 220, testID }) => {
@@ -31,7 +31,7 @@ export const BlandAltmanPlot: React.FC<{
         pts.push({ m: (encoder[i] + camera[i]) / 2, d: camera[i] - encoder[i] });
       }
     }
-    return { pts, stats: blandAltman(encoder, camera) };
+    return { pts, stats: agreement(encoder, camera) };
   }, [encoder, camera]);
 
   if (data.pts.length === 0) {

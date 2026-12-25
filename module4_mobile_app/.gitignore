@@ -42,3 +42,8 @@ yarn-error.*
 
 # test coverage reports (npm run test:coverage)
 coverage/
+
+# libkg as WebAssembly (scripts/build-kg-wasm.js)
+modules/*/src/generated/
+modules/*/android/build/
+modules/*/android/.cxx/

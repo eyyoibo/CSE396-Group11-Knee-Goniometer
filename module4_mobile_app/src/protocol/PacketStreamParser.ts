@@ -1,16 +1,19 @@
 /**
  * @file PacketStreamParser.ts
- * @brief Extracts telemetry packets from a raw byte stream.
+ * @brief Turns the received byte stream into packets (libkg).
  *
- * Bluetooth data does not arrive on packet boundaries but in arbitrary
- * chunks. This class buffers incoming chunks, searches for the 0xAA 0x55
- * header and validates each 28-byte packet with its CRC. On a corrupt
- * packet it skips one byte and searches again (resynchronization). Gaps
- * in the sequence number are counted as lost packets.
+ * Bluetooth delivers the bytes in chunks that ignore packet boundaries. The C
+ * code searches the header, checks the CRC and, in the same call, enters each
+ * packet into the link statistics and the encoder history: one call per chunk
+ * is all a packet costs.
  */
 
-import { PACKET_HEADER_0, PACKET_HEADER_1, PACKET_SIZE } from '../config/protocol';
-import { parsePacket, TelemetryData } from './packet';
+import {
+  FEED_PACKETS, Kind, libkg, newState, PACKET_VALUES,
+} from '../../modules/knee-goniometer';
+import { EncoderHistory } from '../comparison/LiveComparison';
+import { LinkStats } from '../telemetry/LinkStats';
+import { TelemetryData } from './packet';
 
 export interface StreamStats {
   /** Packets that passed validation and were delivered. */
@@ -23,65 +26,48 @@ export interface StreamStats {
   lostPackets: number;
 }
 
-/** Upper bound of the buffer; older data is dropped when exceeded. */
-const MAX_BUFFER_SIZE = PACKET_SIZE * 64;
-
 export class PacketStreamParser {
-  private buffer = new Uint8Array(0);
+  /** Rate, losses and timing of the received packets. */
+  readonly link = new LinkStats();
 
-  private lastSequence: number | null = null;
+  /** The received angles on the phone clock, for the comparison with the camera. */
+  readonly history = new EncoderHistory();
 
-  private stats: StreamStats = {
-    validPackets: 0,
-    crcErrors: 0,
-    discardedBytes: 0,
-    lostPackets: 0,
-  };
+  private readonly state = newState(Kind.stream);
 
-  /** Appends incoming bytes and returns every complete, valid packet. */
-  push(chunk: Uint8Array): TelemetryData[] {
-    this.append(chunk);
+  private readonly out = new Float64Array(1 + FEED_PACKETS * PACKET_VALUES);
+
+  constructor() {
+    this.reset();
+  }
+
+  /** Appends bytes that arrived at `nowMs` and returns every complete, valid packet. */
+  push(chunk: Uint8Array, nowMs = Date.now()): TelemetryData[] {
+    const { out } = this;
     const packets: TelemetryData[] = [];
-
-    let offset = 0;
-    while (this.buffer.length - offset >= PACKET_SIZE) {
-      const headerIndex = this.findHeader(offset);
-      if (headerIndex === -1) {
-        // The last byte may be the first half of the next header; keep it.
-        const keepFrom = this.buffer[this.buffer.length - 1] === PACKET_HEADER_0
-          ? this.buffer.length - 1
-          : this.buffer.length;
-        this.stats.discardedBytes += keepFrom - offset;
-        offset = keepFrom;
-        break;
+    let rest = chunk;
+    while (rest.length > 0) {
+      const count = libkg.feed(this.state, this.link.state, this.history.state, rest, rest.length, nowMs, out);
+      for (let i = 1; i <= count * PACKET_VALUES; i += PACKET_VALUES) {
+        packets.push({
+          sequenceNumber: out[i],
+          timestampMs: out[i + 1],
+          leftCount: out[i + 2],
+          rightCount: out[i + 3],
+          leftAngle: out[i + 4],
+          rightAngle: out[i + 5],
+        });
       }
-
-      this.stats.discardedBytes += headerIndex - offset;
-      offset = headerIndex;
-      if (this.buffer.length - offset < PACKET_SIZE) {
-        break;
-      }
-
-      const result = parsePacket(this.buffer.subarray(offset, offset + PACKET_SIZE));
-      if (result.ok) {
-        this.trackSequence(result.packet.sequenceNumber);
-        this.stats.validPackets += 1;
-        packets.push(result.packet);
-        offset += PACKET_SIZE;
-      } else {
-        // False header or corrupt packet: advance one byte and search again.
-        this.stats.crcErrors += 1;
-        this.stats.discardedBytes += 1;
-        offset += 1;
-      }
+      rest = rest.subarray(out[0]);
     }
-
-    this.buffer = this.buffer.slice(offset);
     return packets;
   }
 
   getStats(): StreamStats {
-    return { ...this.stats };
+    const values = new Float64Array(4);
+    libkg.streamCounters(this.state, values);
+    const [validPackets, crcErrors, discardedBytes, lostPackets] = values;
+    return { validPackets, crcErrors, discardedBytes, lostPackets };
   }
 
   /**
@@ -90,44 +76,11 @@ export class PacketStreamParser {
    * so packets missed while offline are not counted as lost.
    */
   resync(): void {
-    this.buffer = new Uint8Array(0);
-    this.lastSequence = null;
+    libkg.streamResync(this.state);
   }
 
   /** Clears the buffer and statistics (e.g. on a new connection). */
   reset(): void {
-    this.buffer = new Uint8Array(0);
-    this.lastSequence = null;
-    this.stats = { validPackets: 0, crcErrors: 0, discardedBytes: 0, lostPackets: 0 };
-  }
-
-  private append(chunk: Uint8Array): void {
-    const merged = new Uint8Array(this.buffer.length + chunk.length);
-    merged.set(this.buffer, 0);
-    merged.set(chunk, this.buffer.length);
-    if (merged.length > MAX_BUFFER_SIZE) {
-      const overflow = merged.length - MAX_BUFFER_SIZE;
-      this.stats.discardedBytes += overflow;
-      this.buffer = merged.slice(overflow);
-    } else {
-      this.buffer = merged;
-    }
-  }
-
-  private findHeader(from: number): number {
-    for (let i = from; i < this.buffer.length - 1; i += 1) {
-      if (this.buffer[i] === PACKET_HEADER_0 && this.buffer[i + 1] === PACKET_HEADER_1) {
-        return i;
-      }
-    }
-    return -1;
-  }
-
-  private trackSequence(sequence: number): void {
-    if (this.lastSequence !== null && sequence > this.lastSequence + 1) {
-      this.stats.lostPackets += sequence - this.lastSequence - 1;
-    }
-    // A smaller sequence number means the device restarted.
-    this.lastSequence = sequence;
+    libkg.streamInit(this.state);
   }
 }

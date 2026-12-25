@@ -12,11 +12,15 @@ import { encodeCommand } from '../protocol/command';
 import { buildAll, DeviceSettings } from '../protocol/deviceCommands';
 import { TelemetryData } from '../protocol/packet';
 import { PacketStreamParser, StreamStats } from '../protocol/PacketStreamParser';
+import { LinkSnapshot } from '../telemetry/LinkStats';
 import { Emitter, Unsubscribe } from '../utils/Emitter';
 import { ConnectionState, DataSource } from './DataSource';
 
 export class TelemetryClient {
   private readonly parser = new PacketStreamParser();
+
+  /** Received angles on the phone clock, for the comparison with the camera. */
+  readonly history = this.parser.history;
 
   private readonly packetEmitter = new Emitter<TelemetryData>();
 
@@ -32,6 +36,9 @@ export class TelemetryClient {
         if (state === 'RECONNECTING') {
           this.parser.resync();
         }
+        if (state === 'CONNECTING') {
+          this.parser.link.reset();
+        }
       }),
     ];
   }
@@ -46,6 +53,11 @@ export class TelemetryClient {
 
   getStats(): StreamStats {
     return this.parser.getStats();
+  }
+
+  /** Rate, losses, restarts and timing of the stream. */
+  getLink(nowMs: number): LinkSnapshot {
+    return this.parser.link.snapshot(nowMs);
   }
 
   /** Selects the device to open on connect() (no-op for the mock source). */

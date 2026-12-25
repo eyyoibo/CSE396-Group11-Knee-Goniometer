@@ -2,13 +2,16 @@
  * @file csv.ts
  * @brief Session CSV format.
  *
- * Columns match the desktop logger (module2_interface_rmse/src/csv_logger.py)
- * exactly, camera columns included, so files from both apps are read by the
- * same analysis scripts. Files from older app versions (six encoder columns)
+ * Columns match the desktop logger exactly, camera columns included, so files
+ * from both apps are read by the same analysis scripts; libkg writes the rows
+ * of both (core/src/session_csv.c). Files from older app versions (six encoder columns)
  * are still read. File names follow the issue_10 pattern
  * session_YYYYMMDD_HHMMSS[_SUBJECT[_TASK]].
  */
 
+import {
+  libkg, ROW_BYTES, ROW_VALUES, SideIndex,
+} from '../../modules/knee-goniometer';
 import { SessionSample } from './types';
 
 export const ENCODER_COLUMNS = [
@@ -49,28 +52,45 @@ export function sessionId(startedAt: number, subject?: string | null, task?: str
   return ['session', date, time, ...labels].join('_');
 }
 
-/** Angles keep 3 decimals (encoder resolution is 0.018 degrees). */
-const formatAngle = (value: number) => (Number.isFinite(value) ? value.toFixed(3) : '');
+/** Rows libkg writes in one call. */
+const ROWS_PER_CALL = 512;
 
-const formatVisibility = (value: number | undefined) => (
-  value !== undefined && Number.isFinite(value) ? value.toFixed(3) : ''
-);
+const SIDE_INDEX = { left: SideIndex.left, right: SideIndex.right, '': SideIndex.none };
 
+/** Fills one row for libkg; a value that is missing becomes an empty cell. */
+function fillRow(row: Float64Array, s: SessionSample): void {
+  row[0] = s.timestampMs;
+  row[1] = s.seq;
+  row[2] = s.leftCount;
+  row[3] = s.rightCount;
+  row[4] = s.leftAngle;
+  row[5] = s.rightAngle;
+  row[6] = SIDE_INDEX[s.cameraSide ?? ''];
+  row[7] = s.cameraAngle ?? Number.NaN;
+  row[8] = s.cameraAnkle ?? Number.NaN;
+  row[9] = s.visibility ?? Number.NaN;
+  row[10] = s.validFlag ?? 0;
+}
+
+/** The file of a session. Angles keep 3 decimals (encoder resolution is 0.018 degrees). */
 export function samplesToCsv(samples: readonly SessionSample[]): string {
-  const rows = samples.map((s) => [
-    s.timestampMs,
-    s.seq,
-    s.leftCount,
-    s.rightCount,
-    formatAngle(s.leftAngle),
-    formatAngle(s.rightAngle),
-    s.cameraSide ?? '',
-    formatAngle(s.cameraAngle ?? Number.NaN),
-    formatAngle(s.cameraAnkle ?? Number.NaN),
-    formatVisibility(s.visibility),
-    s.validFlag ?? 0,
-  ].join(','));
-  return `${[CSV_COLUMNS.join(','), ...rows].join('\n')}\n`;
+  const rows = new Float64Array(ROWS_PER_CALL * ROW_VALUES);
+  const text = new Uint8Array(ROWS_PER_CALL * ROW_BYTES);
+  const parts = [`${CSV_COLUMNS.join(',')}\n`];
+  for (let start = 0; start < samples.length; start += ROWS_PER_CALL) {
+    const count = Math.min(ROWS_PER_CALL, samples.length - start);
+    for (let i = 0; i < count; i += 1) {
+      fillRow(rows.subarray(i * ROW_VALUES), samples[start + i]);
+    }
+    const length = libkg.csvRows(rows, count, text, text.length);
+    if (length < 0) {
+      throw new Error('The session has a value that does not fit into the CSV file.');
+    }
+    for (let at = 0; at < length; at += 4096) {
+      parts.push(String.fromCharCode(...text.subarray(at, Math.min(length, at + 4096))));
+    }
+  }
+  return parts.join('');
 }
 
 const toNumber = (cell: string | undefined) => (cell === undefined || cell === '' ? Number.NaN : Number(cell));

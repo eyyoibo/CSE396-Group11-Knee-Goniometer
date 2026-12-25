@@ -25,7 +25,8 @@ For the screen-by-screen specification, see [docs/SCREENS.md](docs/SCREENS.md).
 | Area | Choice |
 |---|---|
 | Framework | Expo SDK 58, React Native 0.88 (New Architecture), React 19 |
-| Language | TypeScript (strict) |
+| Language | TypeScript (strict) for the app, C for the calculations (`core/`, shared with the other modules) |
+| C from TypeScript | Local Expo module `modules/knee-goniometer`: Kotlin and JNI on the phone, WebAssembly in the browser and in Jest |
 | Bluetooth | `react-native-bluetooth-classic` `1.73.0-rc.17` (pinned exactly) |
 | Camera and pose | `react-native-webview` page with the camera (`getUserMedia`) and MediaPipe Tasks Vision |
 | 3D | three.js in a web view, bundled with esbuild (`npm run build:web`) |
@@ -43,17 +44,18 @@ module4_mobile_app/
 ├── plugins/                  # Expo config plugins (Bluetooth library build fix)
 ├── assets/models/            # Rigged character (.blend source and exported .glb)
 ├── web/                      # Web view pages: camera + MediaPipe, 3D scene
-├── scripts/                  # Web bundle build, Blender export of the model
+├── modules/knee-goniometer/  # libkg for the app: C layer, JNI, Kotlin, WebAssembly loader
+├── scripts/                  # Web bundle build, libkg as WebAssembly, Blender export of the model
 ├── docs/SCREENS.md           # Screen specification
 └── src/
     ├── App.tsx               # Tab navigation (Connect, Dashboard, Camera, History, Settings)
     ├── config/               # Protocol, Bluetooth, recording, UI and MediaPipe constants
-    ├── protocol/             # CRC-16, packet decode, stream parser, Z/S/P and line commands
+    ├── protocol/             # Packets, stream parser, Z/S/P and line commands (calls libkg)
     ├── data/                 # DataSource interface, mock ESP32, TelemetryClient
     ├── services/             # Bluetooth SPP source, device discovery, permissions
     ├── telemetry/            # Live metrics, link health, chart series, session clock
-    ├── pose/                 # Landmarks, knee and ankle angles, filters, synthetic pose
-    ├── comparison/           # Encoder history, camera pairing, agreement statistics
+    ├── pose/                 # Landmarks, leg tracking (calls libkg), smoothing levels, synthetic pose
+    ├── comparison/           # Encoder history, camera pairing, agreement statistics (calls libkg)
     ├── sim/                  # 2D figure geometry and 3D retargeting
     ├── recording/            # Session recorder, CSV format, statistics, chart decimation
     ├── storage/              # Session and settings stores (file and in-memory)
@@ -88,6 +90,19 @@ Camera tab (camera HUD, 2D / 3D simulation, agreement), camera columns of the re
 ```
 
 All protocol values live in `src/config/protocol.ts`. If the team changes the packet format, the device name or the command terminator, only that file needs to change.
+
+### Calculations in C
+
+Packets, link health, pairing, agreement statistics, joint angles, filters, device commands and CSV rows are calculated by `libkg`, the C library in `core/` that the firmware and the desktop programs use too. `modules/knee-goniometer/cpp/kg_mobile.c` offers it to the app with one call per chunk of bytes, per camera frame or per block of CSV rows. The state of a C object is a `Float64Array` that belongs to JavaScript, so nothing has to be freed by hand.
+
+| Where | How the C code runs |
+|---|---|
+| Android | `libkgmobile.so`, compiled by Gradle (CMake, NDK) and called through JNI |
+| `expo start --web`, Jest | WebAssembly, compiled by `npm run build:kg` |
+
+`npm install` and `npm test` run `build:kg` by themselves; it takes about 20 seconds after a change in `core/` or `cpp/` and nothing otherwise. The compiler is the npm package `@yowasp/clang` (about 100 MB, development only), so no other compiler is needed. A function added to `kg_mobile.h` also needs its line in `kg_mobile_jni.c`, `LibKg.kt`, `KneeGoniometerModule.kt` and `src/LibKg.ts`; `bridge.test.js` fails if one is missing.
+
+The web view pages cannot reach the C code. `web/`, `src/sim/retarget.ts` and `flexionAngle()` in `src/pose/kneeAngles.ts` therefore stay TypeScript.
 
 ### Web view pages
 
@@ -124,19 +139,19 @@ cd module4_mobile_app
 npm install
 ```
 
-### Run in simulation (Expo Go)
+### Run in simulation (browser)
 
 ```bash
-npx expo start
+npx expo start --web
 ```
 
-Scan the QR code with Expo Go. Expo Go cannot load the Bluetooth library, so the app runs with the mock ESP32 only. Everything else (live view, camera, 2D / 3D simulation, recording, history, settings) works.
+This runs the app in a desktop browser with the mock ESP32. The phone camera there uses the computer's webcam. The web build keeps sessions and settings in memory only (it has no file system), so CSV export works only on the phone.
 
-`npx expo start --web` runs the same app in a desktop browser, which is handy for checking the layout. The phone camera there uses the computer's webcam. The web build keeps sessions and settings in memory only (it has no file system), so CSV export works only on the phone.
+Expo Go cannot run the app: it does not contain the C library. On a phone use the APK or the development build below; both also have the mock ESP32. There is no iOS version of the C module.
 
 ### Android development build
 
-Bluetooth needs a development build that includes the native module:
+The C library and Bluetooth need a development build that includes the native modules:
 
 ```bash
 npx expo run:android
@@ -148,7 +163,7 @@ This generates the `android/` folder (gitignored), builds the app, installs it o
 npx expo start --dev-client
 ```
 
-Rebuild with `npx expo run:android` only after adding or updating a native dependency.
+Rebuild with `npx expo run:android` only after a change in `core/` or `modules/`, or after adding or updating a native dependency.
 
 ### Release APK (GitHub Actions)
 
@@ -171,6 +186,7 @@ It runs `npm run verify`, builds the release APK (arm64-v8a and armeabi-v7a) and
 | `npm run lint` | ESLint (`eslint-config-expo`) |
 | `npm test` | Run all tests |
 | `npm run build:web` | Rebuild the web view bundles (`src/generated/webBundles.ts`) |
+| `npm run build:kg` | Compile `libkg` to WebAssembly if its C code changed (also part of `npm install` and `npm test`) |
 | `npm run check:web` | Fail if the committed web bundles are out of date |
 | `npm run verify` | Bundle check, typecheck, lint and test in one go. Run before every commit. |
 | `npm run test:coverage` | Tests with a coverage report in `coverage/` (gitignored) |
@@ -234,7 +250,7 @@ These problems came up when building on Windows and are already handled in the r
 
 ### Automated tests
 
-`npm run verify` runs about 280 tests. They cover the protocol (CRC, packet decode, chunked and corrupted streams, line commands), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage (including index recovery and validation), settings, permissions, config plugins, knee and ankle angles, filters, camera pairing and agreement statistics, the 2D figure geometry, 3D retargeting on a test skeleton, and every screen.
+`npm run verify` runs about 300 tests. The calculations in them are the real C code, as WebAssembly. They cover the protocol (packet decode, chunked and corrupted streams, line commands), the mock and Bluetooth sources (with a fake Bluetooth source), reconnect, recording and CSV round trips, storage (including index recovery and validation), settings, permissions, config plugins, knee and ankle angles, filters, camera pairing and agreement statistics, the 2D figure geometry, 3D retargeting on a test skeleton, and every screen.
 
 ### Real-device checklist
 

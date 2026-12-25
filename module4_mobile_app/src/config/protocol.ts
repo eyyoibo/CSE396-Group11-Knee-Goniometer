@@ -8,31 +8,8 @@
  * decision changes, only this file needs to be updated.
  */
 
-/** Packet header bytes (0xAA 0x55). */
-export const PACKET_HEADER_0 = 0xaa;
-export const PACKET_HEADER_1 = 0x55;
-
 /** Packet size in bytes. */
 export const PACKET_SIZE = 28;
-
-/** Number of bytes covered by the CRC (everything except the CRC field). */
-export const CRC_PAYLOAD_SIZE = PACKET_SIZE - 2;
-
-/** CRC-16/CCITT parameters (init 0xFFFF, polynomial 0x1021). */
-export const CRC16_INIT = 0xffff;
-export const CRC16_POLY = 0x1021;
-
-/** Byte offsets of the packet fields (little-endian, packed struct). */
-export const PacketOffset = {
-  header: 0,
-  seq: 2,
-  timestampMs: 6,
-  leftCount: 10,
-  rightCount: 14,
-  leftAngle: 18,
-  rightAngle: 22,
-  crc16: 26,
-} as const;
 
 /**
  * Encoder parameters: 5000 PPR with 4x quadrature -> 20000 counts per revolution.

@@ -2,7 +2,6 @@
  * @file deviceCommands.ts
  * @brief Line commands that change the firmware's encoder settings live.
  *
- * Mirrors shared/device_commands.py, which the desktop app (Module 2) uses.
  * One ASCII letter plus a value, terminated by '\n':
  *
  *   R<hz>    stream rate, 1-200 Hz            (TX_FREQ_HZ)
@@ -12,11 +11,12 @@
  *   C<0|1>   clamp the transmitted angle to [0, 180] degrees
  *
  * Nothing is written to flash: a power cycle returns to the config.h defaults.
- * Values outside these limits are refused here, before anything reaches the
- * link, with the same limits the firmware enforces.
+ * libkg (core/src/commands.c) writes, reads and checks the lines, so a value
+ * the firmware would refuse never reaches the link. The limits below are for
+ * the form and the messages.
  */
 
-export const LINE_TERMINATOR = '\n';
+import { libkg, Status } from '../../modules/knee-goniometer';
 
 export const RATE_MIN_HZ = 1;
 export const RATE_MAX_HZ = 200;
@@ -49,49 +49,44 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
 
 export class DeviceCommandError extends Error {}
 
-function checkRange(name: string, value: number, low: number, high: number): void {
-  if (!Number.isFinite(value) || value < low || value > high) {
-    throw new DeviceCommandError(`${name} must be between ${low} and ${high}, got ${value}`);
+const LINE_CAPACITY = 32;
+
+/** Builds one line, or throws with the reason in plain words. */
+function build(letter: string, name: string, limits: string, a: number, b = 0): string {
+  const line = new Uint8Array(LINE_CAPACITY);
+  const length = libkg.commandBuild(letter.charCodeAt(0), a, b, line, LINE_CAPACITY);
+  if (length === Status.format) {
+    throw new DeviceCommandError(`${name} must be a whole number, got ${a}`);
   }
+  if (length < 0) {
+    throw new DeviceCommandError(`${name} must be ${limits}, got ${letter === 'D' ? `${a}, ${b}` : a}`);
+  }
+  return String.fromCharCode(...line.subarray(0, length));
 }
 
-function checkInteger(name: string, value: number): void {
-  if (!Number.isInteger(value)) {
-    throw new DeviceCommandError(`${name} must be a whole number, got ${value}`);
-  }
-}
-
-/** Formats a number like Python's '%g' for the values used here (no trailing zeros). */
+/** The ratio as text for the status line (no trailing zeros). */
 function formatRatio(value: number): string {
   return String(Number(value.toPrecision(6)));
 }
 
 export function buildRate(hz: number): string {
-  checkInteger('Stream rate', hz);
-  checkRange('Stream rate', hz, RATE_MIN_HZ, RATE_MAX_HZ);
-  return `R${hz}${LINE_TERMINATOR}`;
+  return build('R', 'Stream rate', `between ${RATE_MIN_HZ} and ${RATE_MAX_HZ}`, hz);
 }
 
 export function buildFilter(nanoseconds: number): string {
-  checkInteger('Glitch filter', nanoseconds);
-  checkRange('Glitch filter', nanoseconds, FILTER_MIN_NS, FILTER_MAX_NS);
-  return `F${nanoseconds}${LINE_TERMINATOR}`;
+  return build('F', 'Glitch filter', `between ${FILTER_MIN_NS} and ${FILTER_MAX_NS}`, nanoseconds);
 }
 
 export function buildRatio(ratio: number): string {
-  checkRange('Brace ratio', ratio, RATIO_MIN, RATIO_MAX);
-  return `G${formatRatio(ratio)}${LINE_TERMINATOR}`;
+  return build('G', 'Brace ratio', `between ${RATIO_MIN} and ${RATIO_MAX}`, ratio);
 }
 
 export function buildDirection(left: number, right: number): string {
-  if ((left !== 1 && left !== -1) || (right !== 1 && right !== -1)) {
-    throw new DeviceCommandError(`Directions must be +1 or -1, got ${left}, ${right}`);
-  }
-  return `D${left},${right}${LINE_TERMINATOR}`;
+  return build('D', 'Directions', '+1 or -1', left, right);
 }
 
 export function buildClamp(enabled: boolean): string {
-  return `C${enabled ? 1 : 0}${LINE_TERMINATOR}`;
+  return build('C', 'Clamp', 'on or off', enabled ? 1 : 0);
 }
 
 /**
@@ -115,53 +110,31 @@ export type ParsedLine =
   | { letter: 'D'; value: [Direction, Direction] }
   | { letter: 'C'; value: boolean };
 
-const INTEGER = /^[+-]?\d+$/;
-const DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
-
 /**
  * Parses one command line without its terminator, e.g. "R50".
  * Returns null for an empty, unknown, malformed or out-of-range line.
  * Used by the simulator, which must obey the same commands as the firmware.
  */
 export function parseLine(line: string): ParsedLine | null {
-  const text = line.trim();
-  if (text.length < 2) {
+  const out = new Float64Array(5);
+  const text = Uint8Array.from(line, (ch) => ch.charCodeAt(0));
+  if (text.length === 0 || libkg.commandParse(text, text.length, out) !== Status.ok) {
     return null;
   }
-  const letter = text[0].toUpperCase();
-  const rest = text.slice(1).trim();
+  const [code, value, left, right, ratio] = out;
+  const letter = String.fromCharCode(code);
   switch (letter) {
     case 'R':
-    case 'F': {
-      if (!INTEGER.test(rest)) {
-        return null;
-      }
-      const value = Number(rest);
-      const [low, high] = letter === 'R' ? [RATE_MIN_HZ, RATE_MAX_HZ] : [FILTER_MIN_NS, FILTER_MAX_NS];
-      return value >= low && value <= high ? { letter, value } : null;
-    }
-    case 'G': {
-      if (!DECIMAL.test(rest)) {
-        return null;
-      }
-      const value = Number(rest);
-      return value >= RATIO_MIN && value <= RATIO_MAX ? { letter, value } : null;
-    }
-    case 'D': {
-      const parts = rest.split(',');
-      if (parts.length !== 2 || !parts.every((p) => INTEGER.test(p.trim()))) {
-        return null;
-      }
-      const [l, r] = parts.map((p) => Number(p.trim()));
-      if ((l !== 1 && l !== -1) || (r !== 1 && r !== -1)) {
-        return null;
-      }
-      return { letter, value: [l as Direction, r as Direction] };
-    }
+    case 'F':
+      return { letter, value };
+    case 'G':
+      return { letter, value: ratio };
+    case 'D':
+      return { letter, value: [left as Direction, right as Direction] };
     case 'C':
-      return rest === '0' || rest === '1' ? { letter, value: rest === '1' } : null;
+      return { letter, value: value === 1 };
     default:
-      return null;
+      return null; // Z, S and P are single bytes, not lines
   }
 }
 

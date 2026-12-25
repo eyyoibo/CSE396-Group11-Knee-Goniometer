@@ -9,6 +9,10 @@ name: Mobile APK (Module 4)
 # - Run it by hand (Actions > Mobile APK > Run workflow): builds the APK and
 #   keeps it as a workflow artifact only.
 #
+# The calculations are the C library core/ (libkg), which Gradle compiles for
+# the phone through modules/knee-goniometer. The app's tests run the same C code
+# as WebAssembly, so the connection to Java is checked in a step of its own.
+#
 # The APK is signed with the debug key that Expo's Android template uses for
 # release builds: it installs on any phone (allow installing from unknown
 # sources), but it is not a Play Store upload.
@@ -51,12 +55,30 @@ jobs:
       - name: Check the code (web bundles, types, lint, tests)
         run: npm run verify
 
+      - name: Call every C function from the JVM
+        working-directory: module4_mobile_app/modules/knee-goniometer/android
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/kgmobile" \
+            -DCMAKE_C_FLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux"
+          cmake --build "$RUNNER_TEMP/kgmobile"
+          kotlinc src/main/java/expo/modules/kneegoniometer/LibKg.kt check/JniCheck.kt \
+            -include-runtime -d "$RUNNER_TEMP/check.jar"
+          java -Xcheck:jni -Djava.library.path="$RUNNER_TEMP/kgmobile" \
+            -cp "$RUNNER_TEMP/check.jar" expo.modules.kneegoniometer.JniCheckKt
+
       - name: Generate the Android project
         run: npx expo prebuild --platform android --no-install
 
       - name: Build the release APK
         working-directory: module4_mobile_app/android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Check that the C library is in the APK
+        working-directory: module4_mobile_app/android/app/build/outputs/apk/release
+        run: |
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -l app-release.apk | grep "lib/$abi/libkgmobile.so"
+          done
 
       - name: Name the APK
         id: apk

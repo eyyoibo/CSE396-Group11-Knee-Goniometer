@@ -9,7 +9,8 @@
  * source that follows the same rules as the firmware's C struct.
  */
 
-import { encodePacket, parsePacket, TelemetryData } from '../packet';
+import { encodePacket, TelemetryData } from '../packet';
+import { PacketStreamParser } from '../PacketStreamParser';
 
 const GOLDEN_PACKET = Uint8Array.from([
   0xaa, 0x55, 0xd2, 0x04, 0x00, 0x00, 0xd5, 0xdd, 0x00, 0x00, 0xc4, 0x09, 0x00, 0x00,
@@ -25,37 +26,48 @@ const GOLDEN_DATA: TelemetryData = {
   rightAngle: -18.0,
 };
 
-describe('parsePacket', () => {
+/** Decodes bytes with a new parser. */
+const decode = (bytes: Uint8Array) => {
+  const parser = new PacketStreamParser();
+  return { packets: parser.push(bytes), stats: parser.getStats() };
+};
+
+describe('decoding', () => {
   it('decodes the golden packet generated with Python', () => {
-    expect(parsePacket(GOLDEN_PACKET)).toEqual({ ok: true, packet: GOLDEN_DATA });
+    expect(decode(GOLDEN_PACKET).packets).toEqual([GOLDEN_DATA]);
   });
 
-  it('rejects a wrong length', () => {
-    expect(parsePacket(GOLDEN_PACKET.subarray(0, 27))).toEqual({ ok: false, error: 'length' });
+  it('waits for a packet that is not complete', () => {
+    expect(decode(GOLDEN_PACKET.subarray(0, 27))).toEqual({
+      packets: [], stats: { validPackets: 0, crcErrors: 0, discardedBytes: 0, lostPackets: 0 },
+    });
   });
 
   it('rejects a wrong header', () => {
     const bytes = GOLDEN_PACKET.slice();
     bytes[1] = 0x56;
-    expect(parsePacket(bytes)).toEqual({ ok: false, error: 'header' });
+    const { packets, stats } = decode(bytes);
+    expect(packets).toEqual([]);
+    expect(stats).toMatchObject({ validPackets: 0, crcErrors: 0 });
+    expect(stats.discardedBytes).toBeGreaterThan(0);
   });
 
   it('detects corrupted data via the CRC', () => {
     const bytes = GOLDEN_PACKET.slice();
     bytes[20] ^= 0x10; // touch the left angle field
-    expect(parsePacket(bytes)).toEqual({ ok: false, error: 'crc' });
+    expect(decode(bytes)).toMatchObject({ packets: [], stats: { crcErrors: 1 } });
   });
 
   it('detects a corrupted CRC field', () => {
     const bytes = GOLDEN_PACKET.slice();
     bytes[27] ^= 0xff;
-    expect(parsePacket(bytes)).toEqual({ ok: false, error: 'crc' });
+    expect(decode(bytes)).toMatchObject({ packets: [], stats: { crcErrors: 1 } });
   });
 
   it('decodes correctly when given a subarray of a larger buffer', () => {
     const big = new Uint8Array(40);
     big.set(GOLDEN_PACKET, 7);
-    expect(parsePacket(big.subarray(7, 35))).toEqual({ ok: true, packet: GOLDEN_DATA });
+    expect(decode(big.subarray(7, 35)).packets).toEqual([GOLDEN_DATA]);
   });
 });
 
@@ -73,15 +85,11 @@ describe('encodePacket', () => {
       leftAngle: 87.3,
       rightAngle: -0.25,
     };
-    const result = parsePacket(encodePacket(data));
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.packet).toEqual({
-        ...data,
-        // values rounded to float32 precision
-        leftAngle: Math.fround(87.3),
-        rightAngle: -0.25,
-      });
-    }
+    expect(decode(encodePacket(data)).packets).toEqual([{
+      ...data,
+      // values rounded to float32 precision
+      leftAngle: Math.fround(87.3),
+      rightAngle: -0.25,
+    }]);
   });
 });

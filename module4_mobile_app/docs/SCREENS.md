@@ -22,7 +22,7 @@ Choose the data source, connect to the ESP32, change the encoder settings at run
 
 ### Elements
 - **Connection:**
-  - Source: *Simulator* (built-in mock ESP32, the default) or *Bluetooth*. Bluetooth is disabled in Expo Go, where the native module is not available.
+  - Source: *Simulator* (built-in mock ESP32, the default) or *Bluetooth*. Bluetooth is disabled in the browser version, where the native module is not available.
   - Permissions: Android 12+ asks for `BLUETOOTH_CONNECT` and `BLUETOOTH_SCAN`; older versions ask for location. If permission was refused, the notice offers "Open settings".
   - Bluetooth off: a notice with "Turn on".
   - Devices: the paired devices when the screen opens; "Scan" replaces them with the devices found nearby, with RSSI. `ESP32_GONIOMETER` is tagged "Goniometer" and sorted to the top, then devices by signal strength; paired devices are tagged "Paired".

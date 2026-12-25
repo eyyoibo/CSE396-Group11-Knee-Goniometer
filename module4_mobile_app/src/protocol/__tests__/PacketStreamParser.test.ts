@@ -107,4 +107,21 @@ describe('PacketStreamParser', () => {
     expect(parser.push(encodePacket(makeData(2)))).toHaveLength(1);
     expect(parser.getStats().validPackets).toBe(1);
   });
+
+  it('takes a chunk with more packets than one call returns', () => {
+    const parser = new PacketStreamParser();
+    const all = Array.from({ length: 150 }, (_, i) => i);
+    expect(seqs(parser.push(concat(...all.map((i) => encodePacket(makeData(i))))))).toEqual(all);
+    expect(parser.getStats()).toEqual({ validPackets: 150, crcErrors: 0, discardedBytes: 0, lostPackets: 0 });
+  });
+
+  it('enters each packet into the link statistics and the encoder history', () => {
+    const parser = new PacketStreamParser();
+    [1, 2, 4].forEach((seq) => parser.push(encodePacket(makeData(seq)), 5000 + seq * 20));
+    expect(parser.link.snapshot(5080)).toMatchObject({ received: 3, lost: 1, restarts: 0, deviceDtMeanMs: 20 });
+    expect(parser.history.latestTime).toBe(5080);
+    expect(parser.history.valueAt(5060, 'left')).toBeCloseTo(1.5, 9);
+    parser.reset(); // a new connection keeps the history, which finds restarts itself
+    expect(parser.history.latestTime).toBe(5080);
+  });
 });

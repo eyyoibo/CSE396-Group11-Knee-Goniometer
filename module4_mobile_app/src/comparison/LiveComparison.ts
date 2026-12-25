@@ -1,7 +1,7 @@
 /**
  * @file LiveComparison.ts
  * @brief Pairs camera knee angles with the encoder angle of the same leg at
- *        the same moment (port of module2_interface_rmse/src/comparison.py).
+ *        the same moment (libkg, core/src/comparison.c).
  *
  * Timing:
  * - Encoder packets carry the ESP32 timestamp. Bluetooth adds a variable
@@ -17,107 +17,43 @@
  *   encoder data covers it (or gives up after `maxWaitMs`).
  */
 
+import {
+  Kind, libkg, newState, PAIR_VALUES, PAIRER_CAPACITY, SideIndex, sideName,
+} from '../../modules/knee-goniometer';
 import { Side } from '../pose/landmarks';
-import { BlandAltman, blandAltman, PairStats, pairStats, PeakDiscrepancy, peakDiscrepancy } from './agreement';
-
-const SEQ_MOD = 2 ** 32;
+import { CameraAgreement } from '../recording/types';
+import { agreement, AGREEMENT_VALUES, toAgreement } from './agreement';
 
 export class EncoderHistory {
-  private t: number[] = [];
+  /** Memory of the C object; PacketStreamParser and CameraPairer pass it to libkg. */
+  readonly state = newState(Kind.history);
 
-  private left: number[] = [];
-
-  private right: number[] = [];
-
-  private offsets: number[] = [];
-
-  private lastDeviceMs: number | null = null;
-
-  private deviceBaseMs = 0;
-
+  /** `offsetWindow`: packets the smallest delay is taken from, at most 500. */
   constructor(
     private readonly keepMs = 15_000,
     private readonly offsetWindow = 500,
     private readonly maxGapMs = 60,
-  ) {}
+  ) {
+    this.reset();
+  }
 
   reset(): void {
-    this.t = [];
-    this.left = [];
-    this.right = [];
-    this.offsets = [];
-    this.lastDeviceMs = null;
-    this.deviceBaseMs = 0;
+    libkg.historyInit(this.state, this.keepMs, this.offsetWindow, this.maxGapMs);
   }
 
   /** Stores one packet; returns its estimated measurement time on the phone clock (ms). */
   add(hostMs: number, deviceMs: number, leftDeg: number, rightDeg: number): number {
-    if (this.lastDeviceMs !== null) {
-      const step = (((deviceMs - this.lastDeviceMs) % SEQ_MOD) + SEQ_MOD) % SEQ_MOD;
-      if (step > SEQ_MOD / 2) {
-        this.reset(); // the timestamp went backwards: the ESP32 restarted
-      } else if (deviceMs < this.lastDeviceMs) {
-        this.deviceBaseMs += SEQ_MOD; // uint32 wrap
-      }
-    }
-    this.lastDeviceMs = deviceMs;
-    const device = this.deviceBaseMs + deviceMs;
-    this.offsets.push(hostMs - device);
-    if (this.offsets.length > this.offsetWindow) {
-      this.offsets.shift();
-    }
-    let t = device + Math.min(...this.offsets);
-    const last = this.t[this.t.length - 1];
-    if (last !== undefined && t <= last) {
-      t = last + 0.001;
-    }
-    this.t.push(t);
-    this.left.push(leftDeg);
-    this.right.push(rightDeg);
-    let drop = 0;
-    while (drop < this.t.length && t - this.t[drop] > this.keepMs) {
-      drop += 1;
-    }
-    if (drop > 0) {
-      this.t.splice(0, drop);
-      this.left.splice(0, drop);
-      this.right.splice(0, drop);
-    }
-    return t;
+    return libkg.historyAdd(this.state, hostMs, deviceMs, leftDeg, rightDeg);
   }
 
   get latestTime(): number | null {
-    return this.t.length === 0 ? null : this.t[this.t.length - 1];
+    const t = libkg.historyLatest(this.state);
+    return Number.isNaN(t) ? null : t;
   }
 
   /** Encoder angle of `side` at phone time `t`; NaN outside the data or across a gap. */
   valueAt(t: number, side: Side): number {
-    const values = side === 'left' ? this.left : this.right;
-    const times = this.t;
-    let lo = 0;
-    let hi = times.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (times[mid] < t) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    const i = lo;
-    if (i < times.length && Math.abs(times[i] - t) < 1e-6) {
-      return values[i];
-    }
-    if (i === 0 || i >= times.length) {
-      return Number.NaN;
-    }
-    const t0 = times[i - 1];
-    const t1 = times[i];
-    if (t1 - t0 > this.maxGapMs) {
-      return Number.NaN;
-    }
-    const w = (t - t0) / (t1 - t0);
-    return values[i - 1] + w * (values[i] - values[i - 1]);
+    return libkg.historyValueAt(this.state, t, SideIndex[side]);
   }
 }
 
@@ -130,105 +66,120 @@ export interface PairedSample {
   diff: number;
 }
 
-export interface WindowStats extends PairStats {
+export interface WindowStats {
+  n: number;
+  mae: number;
+  rmse: number;
+  bias: number;
   /** Valid pairs / all camera samples in the window. */
   validFraction: number;
 }
 
-export interface SessionStats extends BlandAltman, PeakDiscrepancy {
-  mae: number;
-  rmse: number;
-}
-
 /** Sliding-window (5 s) and whole-session statistics of camera - encoder. */
 export class LiveComparison {
-  private recent: PairedSample[] = [];
+  /** Memory of the sliding window; CameraPairer passes it to libkg. */
+  readonly window = newState(Kind.window);
 
-  private sessionEncoder: number[] = [];
+  /** Valid pairs of the session; the arrays grow, `count` of them are in use. */
+  private encoder = new Float64Array(1024);
 
-  private sessionCamera: number[] = [];
+  private camera = new Float64Array(1024);
 
-  constructor(private readonly windowMs = 5000, private readonly maxSessionPairs = 200_000) {}
+  private count = 0;
+
+  constructor(private readonly windowMs = 5000, private readonly maxSessionPairs = 200_000) {
+    this.reset();
+  }
 
   reset(): void {
-    this.recent = [];
-    this.sessionEncoder = [];
-    this.sessionCamera = [];
+    libkg.windowInit(this.window, this.windowMs);
+    this.encoder = new Float64Array(1024);
+    this.camera = new Float64Array(1024);
+    this.count = 0;
   }
 
   add(t: number, side: Side, encoder: number, camera: number): PairedSample {
-    const valid = Number.isFinite(encoder) && Number.isFinite(camera);
-    const sample = { t, side, encoder, camera, diff: valid ? camera - encoder : Number.NaN };
-    this.recent.push(sample);
-    let drop = 0;
-    while (drop < this.recent.length && t - this.recent[drop].t > this.windowMs) {
-      drop += 1;
+    libkg.windowAdd(this.window, t, encoder, camera);
+    return this.addToSession(t, side, encoder, camera);
+  }
+
+  /** The session part of add(), for a pair that is already in the window. */
+  addToSession(t: number, side: Side, encoder: number, camera: number): PairedSample {
+    const diff = camera - encoder;
+    const valid = Number.isFinite(diff);
+    if (valid && this.count < this.maxSessionPairs) {
+      if (this.count === this.encoder.length) {
+        this.encoder = grown(this.encoder);
+        this.camera = grown(this.camera);
+      }
+      this.encoder[this.count] = encoder;
+      this.camera[this.count] = camera;
+      this.count += 1;
     }
-    if (drop > 0) {
-      this.recent.splice(0, drop);
-    }
-    if (valid && this.sessionEncoder.length < this.maxSessionPairs) {
-      this.sessionEncoder.push(encoder);
-      this.sessionCamera.push(camera);
-    }
-    return sample;
+    return { t, side, encoder, camera, diff: valid ? diff : Number.NaN };
   }
 
   windowStats(): WindowStats {
-    const enc = this.recent.map((r) => r.encoder);
-    const cam = this.recent.map((r) => r.camera);
-    const stats = pairStats(enc, cam);
-    return { ...stats, validFraction: this.recent.length === 0 ? 0 : stats.n / this.recent.length };
+    const out = new Float64Array(AGREEMENT_VALUES);
+    const validFraction = libkg.windowStats(this.window, out);
+    const { n, mae, rmse, bias } = toAgreement(out);
+    return { n, mae, rmse, bias, validFraction };
   }
 
-  sessionStats(): SessionStats {
-    const enc = this.sessionEncoder;
-    const cam = this.sessionCamera;
-    const pairs = pairStats(enc, cam);
-    return { ...blandAltman(enc, cam), ...peakDiscrepancy(enc, cam), mae: pairs.mae, rmse: pairs.rmse };
+  sessionStats(): CameraAgreement {
+    const { encoder, camera } = this.sessionPairs();
+    return agreement(encoder, camera);
   }
 
   /**
-   * All valid session pairs, for the Bland-Altman scatter. New arrays every
+   * All valid session pairs, for the Bland-Altman scatter. New views every
    * time: the plot is only drawn again when it gets other arrays.
    */
-  sessionPairs(): { encoder: readonly number[]; camera: readonly number[] } {
-    return { encoder: this.sessionEncoder.slice(), camera: this.sessionCamera.slice() };
+  sessionPairs(): { encoder: Float64Array; camera: Float64Array } {
+    return { encoder: this.encoder.subarray(0, this.count), camera: this.camera.subarray(0, this.count) };
   }
 }
 
-/** Holds camera samples until the encoder history covers their time, then pairs them. */
+function grown(values: Float64Array<ArrayBuffer>): Float64Array<ArrayBuffer> {
+  const larger = new Float64Array(2 * values.length);
+  larger.set(values);
+  return larger;
+}
+
+/**
+ * Holds camera samples until the encoder history covers their time, then
+ * pairs them. At most 256 wait at a time.
+ */
 export class CameraPairer {
-  private queue: { t: number; side: Side; camera: number }[] = [];
+  /** Memory of the C object; LegTracker passes it to libkg. */
+  readonly state = newState(Kind.pairer);
+
+  private readonly out = new Float64Array(PAIRER_CAPACITY * PAIR_VALUES);
 
   constructor(
-    private readonly history: EncoderHistory,
+    /** The packets to pair with; another one after a change of the data source. */
+    public history: EncoderHistory,
     private readonly comparison: LiveComparison,
     private readonly maxWaitMs = 500,
-  ) {}
+  ) {
+    this.reset();
+  }
 
   reset(): void {
-    this.queue = [];
+    libkg.pairerInit(this.state, this.maxWaitMs);
   }
 
   push(t: number, side: Side, camera: number): void {
-    this.queue.push({ t, side, camera });
+    libkg.pairerPush(this.state, t, SideIndex[side], camera);
   }
 
   /** Pairs every queued sample that can be paired at phone time `now`. */
   process(now: number): PairedSample[] {
-    const out: PairedSample[] = [];
-    const latest = this.history.latestTime;
-    while (this.queue.length > 0) {
-      const { t, side, camera } = this.queue[0];
-      const covered = latest !== null && t <= latest;
-      if (!covered && now - t < this.maxWaitMs) {
-        break;
-      }
-      this.queue.shift();
-      const encoder = covered ? this.history.valueAt(t, side) : Number.NaN;
-      out.push(this.comparison.add(t, side, encoder, camera));
-    }
-    return out;
+    const { out } = this;
+    const count = libkg.pair(this.state, this.history.state, this.comparison.window, now, out);
+    return Array.from({ length: count }, (_, i) => {
+      const [t, side, encoder, camera] = out.subarray(i * PAIR_VALUES);
+      return this.comparison.addToSession(t, sideName(side), encoder, camera);
+    });
   }
 }

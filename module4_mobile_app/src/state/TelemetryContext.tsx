@@ -185,7 +185,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
 
   const refresh = useCallback(() => {
     const now = Date.now();
-    const snapshot = trackerRef.current.snapshot(now, client.getStats());
+    const snapshot = trackerRef.current.snapshot(now, client.getStats(), client.getLink(now));
     setMetrics(snapshot);
     setSessionElapsedMs(clockRef.current.elapsedMs(now));
     setRecordedSamples(recorderRef.current.sampleCount);

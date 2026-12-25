@@ -11,10 +11,10 @@
  * processed as they arrive and React only sees periodic snapshots.
  */
 
-import { CameraPairer, EncoderHistory, LiveComparison, PairedSample, SessionStats, WindowStats } from '../comparison/LiveComparison';
-import { DisplaySmoother, Smoothing } from '../pose/filters';
-import { measureLeg, SideSelector } from '../pose/kneeAngles';
+import { CameraPairer, EncoderHistory, LiveComparison, PairedSample, WindowStats } from '../comparison/LiveComparison';
+import { Smoothing } from '../pose/filters';
 import { PoseFrame, Side } from '../pose/landmarks';
+import { LegTracker } from '../pose/LegTracker';
 import { CameraColumns } from '../recording/SessionRecorder';
 import { CameraAgreement } from '../recording/types';
 import { CameraSettings } from '../settings/settings';
@@ -36,15 +36,14 @@ export interface CameraSample {
 
 export const EMPTY_WINDOW: WindowStats = { n: 0, mae: Number.NaN, rmse: Number.NaN, bias: Number.NaN, validFraction: 0 };
 
-export const EMPTY_SESSION: SessionStats = {
+export const EMPTY_SESSION: CameraAgreement = {
   n: 0,
   bias: Number.NaN,
   sd: Number.NaN,
   upperLoa: Number.NaN,
   lowerLoa: Number.NaN,
   peakFlexion: Number.NaN,
-  discrepancy: Number.NaN,
-  absDiscrepancy: Number.NaN,
+  peakDiscrepancy: Number.NaN,
   mae: Number.NaN,
   rmse: Number.NaN,
 };
@@ -53,23 +52,15 @@ export const EMPTY_SESSION: SessionStats = {
 const FPS_FRAMES = 30;
 
 export class MotionPipeline {
-  readonly history = new EncoderHistory();
-
   readonly comparison = new LiveComparison();
 
-  private readonly selector = new SideSelector();
+  private readonly pairer = new CameraPairer(new EncoderHistory(), this.comparison);
 
-  private readonly pairer = new CameraPairer(this.history, this.comparison);
+  private readonly legs = new LegTracker(this.pairer);
 
   private level: Smoothing = 'medium';
 
-  private knee = new DisplaySmoother('medium', 30);
-
-  private ankle = new DisplaySmoother('light', 30);
-
   private designedHz = 30;
-
-  private lastSide: Side | null = null;
 
   private frameTimes: number[] = [];
 
@@ -88,7 +79,20 @@ export class MotionPipeline {
   /** Pose estimation time of the latest camera frame (ms), as the camera page reports it. */
   inferenceMs = Number.NaN;
 
-  constructor(private readonly series: SeriesStore) {}
+  constructor(private readonly series: SeriesStore) {
+    this.setSmoothing(this.level);
+  }
+
+  /** The encoder packets the camera is compared with. */
+  get history(): EncoderHistory {
+    return this.pairer.history;
+  }
+
+  /** Compares with the packets of another data source from now on. */
+  useHistory(history: EncoderHistory): void {
+    history.reset();
+    this.pairer.history = history;
+  }
 
   /** Measured camera frame rate (frames per second). */
   fps(): number {
@@ -103,15 +107,13 @@ export class MotionPipeline {
   setSmoothing(level: Smoothing, hz = this.designedHz): void {
     const rate = Math.max(8, Math.min(60, hz));
     this.level = level;
-    this.knee = new DisplaySmoother(level, rate);
-    this.ankle = new DisplaySmoother(level === 'off' ? 'off' : 'light', rate);
+    this.legs.setSmoothing(level, rate);
     this.designedHz = rate;
   }
 
   /** Forgets the measured leg (the leg mode changed). */
   resetSide(): void {
-    this.selector.reset();
-    this.lastSide = null;
+    this.legs.reset();
   }
 
   /** Starts over for a new camera source. */
@@ -122,8 +124,6 @@ export class MotionPipeline {
     this.lastPair = null;
     this.frameTimes = [];
     this.pairer.reset();
-    this.knee.reset();
-    this.ankle.reset();
     this.series.breakLine('cameraAngle', now);
     this.series.breakLine('difference', now);
   }
@@ -134,11 +134,6 @@ export class MotionPipeline {
     this.comparison.reset();
     this.pairer.reset();
     this.series.clear('difference');
-  }
-
-  /** Stores one encoder packet (phone arrival time, ESP32 time, angles). */
-  addEncoder(hostMs: number, deviceMs: number, left: number, right: number): void {
-    this.history.add(hostMs, deviceMs, left, right);
   }
 
   setInferenceMs(ms: number): void {
@@ -155,34 +150,27 @@ export class MotionPipeline {
     if (this.frameTimes.length >= FPS_FRAMES && Math.abs(rate - this.designedHz) / this.designedHz > 0.25) {
       this.setSmoothing(this.level, rate);
     }
-    const side: Side = cfg.legMode === 'auto' ? this.selector.update(frame) : cfg.legMode;
-    if (side !== this.lastSide) {
-      // Never mix the two knees in one filter or one plotted line.
-      this.knee.reset();
-      this.ankle.reset();
+    const { side, changed, knee, kneeSmooth, ankle, visibility, valid } = this.legs.process(frame, cfg);
+    if (changed) {
+      // Never mix the two knees in one plotted line.
       this.series.breakLine('cameraAngle', frame.timestampMs);
       this.series.breakLine('cameraAnkle', frame.timestampMs);
       this.series.breakLine('difference', frame.timestampMs);
-      this.lastSide = side;
     }
-    const leg = measureLeg(frame, side);
-    const kneeSmooth = this.knee.update(leg.knee);
-    const ankle = this.ankle.update(leg.ankle);
     const sample: CameraSample = {
       t: frame.timestampMs,
       receivedAt: now,
       side,
-      kneeRaw: leg.knee,
+      kneeRaw: knee,
       kneeSmooth,
       ankle,
-      visibility: leg.visibility,
-      valid: leg.valid,
+      visibility,
+      valid,
     };
     this.latest = sample;
     this.lastFrame = { frame, receivedAt: now };
     this.series.push('cameraAngle', frame.timestampMs, kneeSmooth);
     this.series.push('cameraAnkle', frame.timestampMs, ankle);
-    this.pairer.push(frame.timestampMs - cfg.latencyMs, side, cfg.metricsOn === 'raw' ? leg.knee : kneeSmooth);
     return sample;
   }
 
@@ -229,17 +217,7 @@ export class MotionPipeline {
 
   /** Session agreement for the saved summary, or null without pairs. */
   agreement(): CameraAgreement | null {
-    const st = this.comparison.sessionStats();
-    return st.n === 0 ? null : {
-      n: st.n,
-      mae: st.mae,
-      rmse: st.rmse,
-      bias: st.bias,
-      sd: st.sd,
-      upperLoa: st.upperLoa,
-      lowerLoa: st.lowerLoa,
-      peakFlexion: st.peakFlexion,
-      peakDiscrepancy: st.discrepancy,
-    };
+    const stats = this.comparison.sessionStats();
+    return stats.n === 0 ? null : stats;
   }
 }

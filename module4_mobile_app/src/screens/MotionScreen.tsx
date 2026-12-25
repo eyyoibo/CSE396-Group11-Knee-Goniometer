@@ -132,7 +132,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
         </View>
         <View style={styles.compareRow}>
           <Stat label="Peak flexion" value={deg(session.peakFlexion)} />
-          <Stat label="Difference at peak" value={deg(session.discrepancy, true)} color={GRADE_COLOR[errorGrade(session.discrepancy)]} />
+          <Stat label="Difference at peak" value={deg(session.peakDiscrepancy, true)} color={GRADE_COLOR[errorGrade(session.peakDiscrepancy)]} />
         </View>
         <Text style={[type.small, styles.subhead]}>
           Green under 3°, amber 3–6°, red over 6°. Metrics use the

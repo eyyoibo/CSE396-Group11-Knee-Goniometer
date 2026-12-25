@@ -10,7 +10,7 @@
 import { RATE_WINDOW_MS } from '../config/ui';
 import { TelemetryData } from '../protocol/packet';
 import { StreamStats } from '../protocol/PacketStreamParser';
-import { EMPTY_LINK, LinkSnapshot, LinkStats } from './LinkStats';
+import { EMPTY_LINK, LinkSnapshot } from './LinkStats';
 
 export interface AngleRange {
   min: number;
@@ -103,8 +103,6 @@ export class LiveMetricsTracker {
 
   private deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
 
-  private readonly link = new LinkStats();
-
   constructor(private readonly rateWindowMs: number = RATE_WINDOW_MS) {}
 
   addPacket(packet: TelemetryData, nowMs: number): void {
@@ -121,7 +119,6 @@ export class LiveMetricsTracker {
       this.deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
     }
     this.last = packet;
-    this.link.update(packet.sequenceNumber, packet.timestampMs, nowMs);
     this.leftAngle = packet.leftAngle;
     this.rightAngle = packet.rightAngle;
     this.leftRange = extendRange(this.leftRange, packet.leftAngle);
@@ -130,7 +127,8 @@ export class LiveMetricsTracker {
     this.pruneArrivals(nowMs);
   }
 
-  snapshot(nowMs: number, stats: StreamStats): LiveMetrics {
+  /** `stats` and `link` come from the parser, which sees every packet first. */
+  snapshot(nowMs: number, stats: StreamStats, link: LinkSnapshot = EMPTY_LINK): LiveMetrics {
     this.pruneArrivals(nowMs);
     return {
       leftAngle: this.leftAngle,
@@ -148,7 +146,7 @@ export class LiveMetricsTracker {
       rightVelocity: this.deltas.rightVel,
       crcErrors: stats.crcErrors,
       discardedBytes: stats.discardedBytes,
-      link: this.link.snapshot(nowMs),
+      link,
     };
   }
 
@@ -171,7 +169,6 @@ export class LiveMetricsTracker {
     this.arrivals = [];
     this.last = null;
     this.deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
-    this.link.reset();
   }
 
   private pruneArrivals(nowMs: number): void {

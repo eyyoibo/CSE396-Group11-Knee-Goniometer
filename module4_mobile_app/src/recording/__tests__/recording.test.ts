@@ -55,6 +55,14 @@ describe('session CSV', () => {
     expect(csvToSamples(csv)).toEqual([{ ...withCamera, cameraAngle: 32.457 }]);
   });
 
+  it('writes a long session in time order, a negative zero as 0.000 and no value as an empty cell', () => {
+    const samples = Array.from({ length: 1300 }, (_, i) => sample(i, -0, Number.NaN));
+    const lines = samplesToCsv(samples).split('\n');
+    expect(lines).toHaveLength(1302);
+    expect(lines[1300]).toBe(`${1299 * 20},1299,0,${samples[1299].rightCount | 0},0.000,,,,,,0`);
+    expect(csvToSamples(lines.join('\n')).map((s) => s.seq)).toEqual(samples.map((s) => s.seq));
+  });
+
   it('still reads encoder-only files from older app versions', () => {
     const old = 'timestamp_ms,seq,left_count,right_count,left_angle,right_angle\n0,0,0,0,1.500,2.500\n';
     expect(csvToSamples(old)).toEqual([

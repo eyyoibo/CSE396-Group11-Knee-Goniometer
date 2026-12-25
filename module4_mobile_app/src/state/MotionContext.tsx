@@ -26,9 +26,10 @@ import React, {
   useState,
 } from 'react';
 
-import { SessionStats, WindowStats } from '../comparison/LiveComparison';
+import { WindowStats } from '../comparison/LiveComparison';
 import { decodeFrame, PoseFrame, Side } from '../pose/landmarks';
 import { gaussian, SIMULATED_CAMERA, syntheticPose } from '../pose/syntheticPose';
+import { CameraAgreement } from '../recording/types';
 import { CameraSettings } from '../settings/settings';
 import { Emitter, Unsubscribe } from '../utils/Emitter';
 import { CameraSample, EMPTY_SESSION, EMPTY_WINDOW, MotionPipeline } from './motionPipeline';
@@ -69,7 +70,7 @@ export interface MotionSnapshot {
    */
   pairedDiff: number;
   window: WindowStats;
-  session: SessionStats;
+  session: CameraAgreement;
   fps: number;
   inferenceMs: number;
   /** The camera runs but sees nobody (or not the legs). */
@@ -88,7 +89,7 @@ export interface MotionContextValue {
   /** Clears the session agreement statistics (also done when a recording starts). */
   resetComparison: () => void;
   /** Valid (encoder, camera) pairs of the session, for the Bland-Altman scatter. */
-  sessionPairs: () => { encoder: readonly number[]; camera: readonly number[] };
+  sessionPairs: () => { encoder: Float64Array; camera: Float64Array };
   camera: CameraSettings;
   updateCamera: (patch: Partial<CameraSettings>) => void;
 }
@@ -174,12 +175,9 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
     }
   }, [pipeline]);
 
-  /* Encoder packets feed the comparison history. */
+  /* The parser of the client enters every encoder packet into this history. */
   useEffect(() => {
-    pipeline.history.reset();
-    return client.onPacket((packet) => {
-      pipeline.addEncoder(Date.now(), packet.timestampMs, packet.leftAngle, packet.rightAngle);
-    });
+    pipeline.useHistory(client.history);
   }, [client, pipeline]);
 
   const resetComparison = useCallback(() => pipeline.resetComparison(), [pipeline]);

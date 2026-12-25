@@ -10,11 +10,10 @@ are finished.
 - [x] 1. MediaPipe C API trial (outside the repository)
 - [x] 2. Skeleton taken over, MediaPipe loader and download script
 - [x] 3. Camera part of libkg
-- [x] 4. Module 3 in C++ with OpenCV (open: speed on a quiet computer, real cameras; see
-  "Not verified")
+- [x] 4. Module 3 in C++ with OpenCV (open: real cameras, see "Not verified")
 - [x] 5. Analysis tools
-- [ ] 6. Module 4 calculations through JNI
-- [ ] 7. Hand-over
+- [x] 6. Module 4 calculations through JNI (open: a phone, see "Not verified")
+- [x] 7. Hand-over
 
 ## Modules
 
@@ -51,6 +50,30 @@ calls in the same order.
 The golden files are written by `python tests/golden/generate_vision.py`. Their records
 are longer than the line reader of `kg_test.h` allows, so the tests read them token by
 token (`tests/core/golden_tokens.h`).
+
+### Mobile app
+
+`module4_mobile_app/modules/knee-goniometer` is a local Expo module. `cpp/kg_mobile.c` is
+a thin layer over libkg with one call per chunk of bytes, camera frame or block of CSV
+rows. On the phone it is reached through Kotlin and JNI, in the browser and in Jest as
+WebAssembly.
+
+| TypeScript | C |
+|---|---|
+| `protocol/crc16.ts` (removed), `packet.ts`, `PacketStreamParser.ts` | `core/src/packet_core.c`, `protocol.c` |
+| `protocol/deviceCommands.ts`: building and reading a line | `core/src/commands.c` |
+| `telemetry/LinkStats.ts` | `core/src/link_stats.c` |
+| `comparison/agreement.ts`, `LiveComparison.ts` | `core/src/agreement.c`, `comparison.c` |
+| `pose/filters.ts`, `kneeAngles.ts` (now `LegTracker.ts`) | `core/src/angles.c`, `filters.c`, `visibility.c` |
+| `recording/csv.ts`: writing rows | `core/src/session_csv.c` |
+
+These files keep their classes, so the screens did not change; inside they call C.
+Still TypeScript:
+
+- `web/*.ts`, `sim/retarget.ts` and `flexionAngle()` in `kneeAngles.ts`: they run in a web
+  view, which cannot reach JNI
+- what libkg has no function for: chart series, session clock, reading a CSV back,
+  statistics of a recording, session names, the synthetic pose, the error messages
 
 ### Python tests on the C code
 
@@ -130,6 +153,16 @@ needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell 
 | `scripts/test_analyze_camera_run.py` | `module3_vision/test_camera_run.c` |
 | ... `test_quality_from_recorded_video` | `module3_vision/test_live_loop.cpp`: `test_recorder`; the output was also compared with Python on two made-up videos and three recorded runs and is the same |
 
+| Mobile test (`module4_mobile_app/src`) | Now |
+|---|---|
+| packets, stream parser, commands, link health, pairing, agreement, CSV | the same Jest tests, which run the C code |
+| `crc16.test.ts` | `module1_hardware_encoder/test_packet_core.c`: reference vector, empty input, single bit |
+| `packet.test.ts`: the reason a packet is refused | `core/test_protocol.c`: `test_each_defect_has_its_own_status` |
+| `pose.test.ts`: filter coefficients, limits, constant input, gaps, median | `core/test_filters.c`: `test_design_limits`, `test_constant_input_is_unchanged`, `test_nan_passes_and_resets_after_the_gap`, `test_median`, `test_golden` |
+| `pose.test.ts`: sign of the ankle angle | `core/test_angles.c`: `test_ankle_sign` |
+| ... leg selection, visibility, smoothing | `pose.test.ts` on `LegTracker`, which runs the C code |
+| new | `bridge.test.js`: the C, JNI, Kotlin and TypeScript lists of functions agree; `android/check/JniCheck.kt`: calls every function from a JVM (in `mobile-apk.yml`) |
+
 ## Differences from the Python code
 
 | What | Python | C | Why |
@@ -144,7 +177,21 @@ needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell 
 | Camera driver that does not return when the stream is closed | the program goes on after 2 s and uses the camera from two threads | goes on after 2 s; the camera is released when the driver returns | no access from two threads |
 | `PoseStream` with a wrong setting | `ValueError` | `std::runtime_error` | what `pose_stream.hpp` promises |
 
-No bug was found in the Python code ported so far. While comparing `pose_stream.py` with
+### Mobile app
+
+| What | TypeScript | C | Why |
+|---|---|---|---|
+| CSV value exactly between two decimals (`0.0625`) | `0.063` | `0.062` | rounding of the C library, see `desktop.md` |
+| Angle between two packets | from milliseconds since 1970 | from a nearer origin | up to 1e-5 degrees apart; the old one lost digits |
+| Pair of a camera frame and the newest packet | - | may come one packet later | the same pair; the old times were rounded to 0.0002 ms |
+| Camera samples that wait for a packet | no limit | 256, then new ones are refused | no hidden allocation |
+| Link health after a change of the data source | that of the old source until connecting | empty at once | the state belongs to the new parser |
+| Expo Go | ran the app with the mock ESP32 | cannot run it | it has no way to load C code. Use the APK, a development build or `npx expo start --web` |
+
+One bug was found in the app and fixed in its own commit: the live Bland-Altman plot kept
+showing the pairs of the moment it was opened.
+
+No bug was found in the Python code of the first stages. While comparing `pose_stream.py` with
 the camera contract one was found and fixed in Python: after a camera was unplugged,
 `PoseStream.read()` returned None at once, forever. It now raises an error, as
 `pose_stream.hpp` asks for.
@@ -177,6 +224,28 @@ Trial with OpenCV 5.1.0 and MSYS2 UCRT64:
   exactly as in Python (see the Module 3 README); with DirectShow both give 15 FPS in the
   same light. The time limit and the change to DirectShow are therefore needed in C++ too
 
+**Mobile: WebAssembly for the tests.** Jest has to run the real C code. A Node add-on needs a
+C compiler on every computer and would not help the browser version. WebAssembly runs in
+both, and its compiler comes from npm (`@yowasp/clang`, pinned), so `npm install` is still
+the only step. The price is a development dependency of about 100 MB; nothing of it gets
+into the app.
+
+**Mobile: memory.** The state of a C object is a `Float64Array` of JavaScript. On the phone C
+works in that memory directly. There is nothing to free, and libkg needs no `malloc`.
+
+## Comparison of stage 6 with TypeScript
+
+One run of the old TypeScript files next to the C code, on random data (not in the
+repository, because the old files are gone):
+
+| What | Result |
+|---|---|
+| 3 streams of 20 000 packets with damaged, missing and noise bytes, in random chunks, once with a restart of the board | the same packets, counters and link health |
+| 3 x about 8 300 camera and encoder pairs | the same times, legs and camera angles; encoder angles within 1e-5 degrees, session statistics within 1e-7 |
+| 19 200 camera frames, 4 smoothing levels, 4 frame rates | side and validity the same, angles within 1e-10 degrees |
+| 300 agreement statistics, 3 000 built and 34 read commands | the same |
+| 5 000 CSV rows | the same text except values exactly between two decimals |
+
 ## Comparison of stage 4 with Python
 
 Same computer, OpenCV 5.1.0 and MediaPipe 0.10.35 in both:
@@ -186,6 +255,7 @@ Same computer, OpenCV 5.1.0 and MediaPipe 0.10.35 in both:
 | `live_pipeline` on `squat_cam1_01.mp4` with its recorded times, 1177 frames | every CSV column except the timings is identical text; run info identical except `versions` |
 | Window picture (overlay, hint, side panel), 3 sizes x 120 made-up frames | no pixel differs |
 | `PoseStream` on 3 x 60 frames of two recordings, once rotated by 90 degrees | landmarks and raw angles bit-identical, smoothed angles within 6e-14 degrees; preview identical outside the box with the frame rate |
+| Speed, 6 runs of 24 s in turns, quiet computer | C++ 33.3 to 34.3 FPS (median of a run), pose detection 28.0 to 28.9 ms; Python 32.4 to 32.7 FPS, 28.7 to 28.9 ms. The detection is the same compiled library in both and takes most of the time |
 | Live camera 0 (`--rotate 180 --no-display`, 12 s) | Media Foundation hangs, DirectShow opens it after the time limit, 15 FPS, the program ends normally. The lens was dark, so exposure and white balance were not locked |
 
 ## Third-party code
@@ -197,6 +267,7 @@ Nothing is copied into the repository.
 | MediaPipe 0.10.35 library and pose model | Apache 2.0 | downloaded by a script, SHA-256 checked (stage 2) |
 | OpenCV 5.1 | Apache 2.0 | MSYS2 / Ubuntu package |
 | OpenCV `cap_msmf.cpp` | Apache 2.0; its header says that it is based on videoInput code first published under CPOL 1.02 | plugin built from the downloaded source (stage 4) |
+| `@yowasp/clang` 22 (npm) | ISC, contains LLVM (Apache 2.0 with LLVM exceptions) | compiles libkg to WebAssembly for Jest and the browser; development only (stage 6) |
 
 ## Not verified
 
@@ -204,17 +275,13 @@ Nothing is copied into the repository.
   camera was not connected).
 - The camera control decisions ran in C only on simulated drivers and on a dark picture of
   camera 0. They have to be repeated on the real cameras.
-- Speed. In the first full run the C++ program was faster (median 33.2 against 28.1 FPS,
-  1177 frames, no window), and the drawing steps measured one by one take 4.7 against
-  5.7 ms per frame. Later runs were not usable: the pose detection of both versions
-  varied between 28 and more than 100 ms because the computer was busy, and in short
-  runs C++ was the slower one (about 47 against 30 ms, the first 6 s after its start).
-  To be repeated on a quiet computer.
 - Linux: the C and C++ code was built and tested on Debian 13 (gcc 14.2, also with the
   address and undefined-behaviour sanitizers), by hand and without OpenCV. The CMake
   presets run in CI, without OpenCV. The OpenCV part has not been built on Linux, nor with
   OpenCV 4.6, the version of Ubuntu 24.04.
 - The unplugged camera was tested with a simulated driver only.
+- The mobile app with the C library on a phone, and with the ESP32 over Bluetooth. CI builds the
+  APK and calls every C function from a JVM on a computer.
 
 ### To test by hand
 
@@ -224,4 +291,9 @@ Nothing is copied into the repository.
 3. Pull the camera's plug during a run: the program ends within a few seconds and the CSV
    is complete.
 4. `--record a.mp4`, then `--video a.mp4 --timestamps a.csv`: no warning at the end.
-5. Close all other programs and compare the `fps` column with the Python version.
+5. Desktop application with the encoders and a camera at once: both angles follow the knee
+   and the error values are plausible.
+6. APK on the phone with the simulator: Dashboard, Camera (simulated and real), 2D and 3D,
+   a recording and its export.
+7. The same with the ESP32 over Bluetooth: connect, Zero, Start, Pause, the line commands
+   (`R`, `F`, `G`, `D`, `C`), no lost packets while the phone is near.
