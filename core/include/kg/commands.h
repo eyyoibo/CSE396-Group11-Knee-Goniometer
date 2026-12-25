@@ -13,6 +13,7 @@
  *
  * The letters are command_t and config_command_t in kg/telemetry_packet.h; the
  * firmware's own parser is handle_config_line() in main.c.
+ * The letters L B E Q X T belong to the recordings on the board (kg/board_log.h).
  *
  * Numbers always use '.' as the decimal point, whatever the C locale is.
  *
