@@ -8,7 +8,7 @@
  *   material  char name[16], f32 r, g, b (sRGB), f32 roughness
  *   joint     char name[24], i32 parent (-1 = root), f32 x, y, z
  *   vertex    f32 position[3], f32 normal[3], u8 joint[4], u8 weight[4],
- *             u8 material, u8 occlusion, u8 zero[2]
+ *             u8 material, u8 occlusion, u8 muscle, u8 swell
  *   index     u32, three per triangle, counter-clockwise = front
  *
  * Metres, y up, soles on y = 0, looking towards +z, the person's left is +x.
@@ -57,10 +57,25 @@ enum {
     KG_JOINT_COUNT
 };
 
+/**
+ * Muscles that change their shape with the pose; a vertex with x > 0 belongs to the left one.
+ */
+enum {
+    KG_MUSCLE_NONE,
+    KG_MUSCLE_QUADRICEPS,
+    KG_MUSCLE_HAMSTRINGS,
+    KG_MUSCLE_CALF,
+    KG_MUSCLE_GLUTEUS,
+    KG_MUSCLE_BICEPS,
+    KG_MUSCLE_DELTOID,
+    KG_MUSCLE_COUNT
+};
+
 #define KG_MODEL_MAX_MATERIALS 16
 #define KG_MODEL_MAX_VERTICES 100000
 #define KG_MODEL_MAX_INDICES 360000 /* 120,000 triangles */
 #define KG_MODEL_MAX_BYTES (6 * 1024 * 1024)
+#define KG_MODEL_SWELL 0.020 /* metres */
 
 typedef struct {
     char name[17];
@@ -76,7 +91,8 @@ typedef struct {
     uint8_t weight[4]; /**< The sum is 255 */
     uint8_t material;
     uint8_t occlusion; /**< 0 dark to 255 open */
-    uint8_t zero[2];
+    uint8_t muscle;    /**< KG_MUSCLE_...        */
+    uint8_t swell;     /**< How far a tense muscle moves it outwards; 255 = KG_MODEL_SWELL */
 } kg_model_vertex_t;
 
 typedef struct {

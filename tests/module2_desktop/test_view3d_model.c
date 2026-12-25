@@ -149,7 +149,7 @@ static void test_wrong_content(void)
     CHECK(refused_with(vertex + 24, "\x13", 1) && refused_with(vertex + 27, "\xFF", 1));
     CHECK(refused_with(vertex + 28, "\x01\x01\x01\x01", 4));
     CHECK(refused_with(vertex + 28, "\xFF\xFF\xFF\xFF", 4));
-    CHECK(refused_with(vertex + 32, "\x05", 1) && refused_with(vertex + 35, "\x01", 1));
+    CHECK(refused_with(vertex + 32, "\x05", 1) && refused_with(vertex + 34, "\x07", 1));
 
     CHECK(refused_u32(person.indices + 40, (uint32_t)person.vertex_count));
     CHECK(refused_u32(person.size - 4, 0xFFFFFFFFu));

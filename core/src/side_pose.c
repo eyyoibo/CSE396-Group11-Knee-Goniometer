@@ -40,6 +40,9 @@
 #define L_PINKY 17
 #define L_INDEX 19
 
+/* Nobody lets the arms hang completely straight. */
+#define RELAXED_ELBOW 12.0
+
 /* A knee that bends the wrong way by more than this: the leg is not understood. */
 #define WRONG_WAY_DEG 20.0
 
@@ -270,7 +273,7 @@ kg_side_angles_t kg_side_pose_from_knees(const double knee_deg[2], bool sitting)
         angles.ankle[s] = 40.0 * tanh(angles.knee[s] / 100.0);
         angles.hip[s] = angles.knee[s] - angles.ankle[s];
         angles.shoulder[s] = 0.7 * fmin(support, 120.0);
-        angles.elbow[s] = 0.15 * fmin(support, 120.0);
+        angles.elbow[s] = RELAXED_ELBOW + 0.08 * fmin(support, 120.0);
     }
     return angles;
 }

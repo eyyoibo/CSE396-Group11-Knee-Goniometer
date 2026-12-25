@@ -17,15 +17,23 @@ layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in uvec4 a_joint;
 layout(location = 3) in vec4 a_weight;
-layout(location = 4) in uvec2 a_surface; // material, occlusion
+layout(location = 4) in uvec4 a_surface; // material, occlusion, muscle, swell
 
-uniform vec4 u_skin[JOINTS]; // cos, sin, y, z
+uniform vec4 u_skin[JOINTS];     // cos, sin, y, z
+uniform float u_tension[TENSIONS]; // of each muscle, left and right
 uniform mat4 u_view;
 
 vec4 joint_mix()
 {
     return a_weight.x * u_skin[a_joint.x] + a_weight.y * u_skin[a_joint.y]
          + a_weight.z * u_skin[a_joint.z] + a_weight.w * u_skin[a_joint.w];
+}
+
+/** The place in the bind pose, moved outwards if its muscle is tense. */
+vec3 shaped()
+{
+    int muscle = 2 * int(a_surface.z) + (a_position.x > 0.0 ? 0 : 1);
+    return a_position + float(a_surface.w) / 255.0 * SWELL * u_tension[muscle] * a_normal;
 }
 
 vec3 moved(vec4 m, vec3 p)
@@ -37,7 +45,7 @@ vec3 moved(vec4 m, vec3 p)
 inline constexpr char kShadowVertex[] = R"(
 void main()
 {
-    gl_Position = u_view * vec4(moved(joint_mix(), a_position), 1.0);
+    gl_Position = u_view * vec4(moved(joint_mix(), shaped()), 1.0);
 }
 )";
 
@@ -63,7 +71,7 @@ void main()
     float value = a_weight.x * u_joint_value[a_joint.x] + a_weight.y * u_joint_value[a_joint.y]
                 + a_weight.z * u_joint_value[a_joint.z] + a_weight.w * u_joint_value[a_joint.w];
 
-    v_position = moved(m, a_position);
+    v_position = moved(m, shaped());
     v_normal = vec3(a_normal.x * dot(m.xy, m.xy), m.x * a_normal.y - m.y * a_normal.z,
                     m.y * a_normal.y + m.x * a_normal.z);
     v_material = u_material[material];

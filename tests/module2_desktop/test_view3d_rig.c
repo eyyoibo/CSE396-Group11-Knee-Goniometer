@@ -26,12 +26,23 @@ static double knee_deg(const kg_rig_pose_t *pose, int side)
                           pose->joint[KG_JOINT_FOOT_L + side]);
 }
 
-static double back_deg(const kg_vec3_t *joint)
+/** Lean of the line from the hips to where the shoulders are with hanging arms. */
+static double back_deg(const kg_vec3_t *joint, double chest_turn)
 {
     const kg_vec3_t hips = kg_vec3_add(joint[KG_JOINT_THIGH_L], joint[KG_JOINT_THIGH_R]);
-    const kg_vec3_t top = kg_vec3_add(joint[KG_JOINT_UPPER_ARM_L], joint[KG_JOINT_UPPER_ARM_R]);
+    const kg_vec3_t arm = kg_vec3_sub(rig.bind[KG_JOINT_UPPER_ARM_L], rig.bind[KG_JOINT_CHEST]);
+    const double y = joint[KG_JOINT_CHEST].y + cos(chest_turn) * arm.y - sin(chest_turn) * arm.z;
+    const double z = joint[KG_JOINT_CHEST].z + sin(chest_turn) * arm.y + cos(chest_turn) * arm.z;
 
-    return atan2(top.z - hips.z, top.y - hips.y) * KG_DEG_PER_RAD;
+    return atan2(z - hips.z / 2.0, y - hips.y / 2.0) * KG_DEG_PER_RAD;
+}
+
+static kg_vec3_t drawn(const kg_rig_pose_t *pose, const kg_model_vertex_t *vertex)
+{
+    float skin[KG_JOINT_COUNT][4];
+
+    kg_rig_skin(&rig, pose, skin);
+    return kg_rig_vertex((const float(*)[4])skin, (const float(*)[2])pose->tension, vertex);
 }
 
 /** Lowest point of the drawn surface that belongs to the legs. */
@@ -45,7 +56,8 @@ static double lowest_leg(const kg_rig_pose_t *pose)
         const int joint = model.vertex[i].joint[0];
 
         if (joint >= KG_JOINT_THIGH_L && joint <= KG_JOINT_TOE_R) {
-            low = fmin(low, kg_rig_vertex((const float(*)[4])skin, &model.vertex[i]).y);
+            low = fmin(low, kg_rig_vertex((const float(*)[4])skin, (const float(*)[2])pose->tension,
+                                          &model.vertex[i]).y);
         }
     }
     return low;
@@ -61,6 +73,7 @@ static double outside(const kg_rig_pose_t *pose, const kg_side_camera_t *camera)
     for (int i = 0; i < model.vertex_count; i++) {
         const kg_picture_point_t p =
             kg_side_camera_project(camera, kg_rig_vertex((const float(*)[4])skin,
+                                                         (const float(*)[2])pose->tension,
                                                          &model.vertex[i]));
 
         worst = fmax(worst, fmax(fmax(-p.x, p.x - camera->width),
@@ -128,7 +141,8 @@ static void test_angles(void)
                        kg_vec3_length(kg_vec3_sub(rig.bind[KG_JOINT_SHANK_L + side],
                                                   rig.bind[KG_JOINT_THIGH_L + side])), 1e-9);
         }
-        worst = fmax(worst, fabs(back_deg(pose.joint) - back_deg(rig.bind) - angles.trunk));
+        worst = fmax(worst, fabs(back_deg(pose.joint, pose.turn[KG_JOINT_CHEST])
+                                 - back_deg(rig.bind, 0.0) - angles.trunk));
     }
     printf("  largest error of an angle: %.2g degrees\n", worst);
     CHECK(worst < 0.01);
@@ -154,7 +168,6 @@ static void test_angles(void)
  */
 static double drawn_turn(const kg_rig_pose_t *pose, int joint)
 {
-    float skin[KG_JOINT_COUNT][4];
     kg_model_vertex_t vertex;
     kg_vec3_t a;
     kg_vec3_t b;
@@ -164,12 +177,11 @@ static double drawn_turn(const kg_rig_pose_t *pose, int joint)
     vertex.weight[0] = 255;
     vertex.position[1] = (float)rig.bind[joint].y;
     vertex.position[2] = (float)rig.bind[joint].z;
-    kg_rig_skin(&rig, pose, skin);
-    a = kg_rig_vertex((const float(*)[4])skin, &vertex);
+    a = drawn(pose, &vertex);
     CHECK_NEAR(kg_vec3_length(kg_vec3_sub(a, kg_vec3(0.0, pose->joint[joint].y,
                                                      pose->joint[joint].z))), 0.0, 1e-5);
     vertex.position[1] += 1.0f;
-    b = kg_rig_vertex((const float(*)[4])skin, &vertex);
+    b = drawn(pose, &vertex);
     return atan2(b.z - a.z, b.y - a.y) * KG_DEG_PER_RAD;
 }
 
@@ -489,6 +501,93 @@ static void test_labels(void)
     }
 }
 
+static float tension(const kg_side_angles_t *angles, double sitting, int muscle)
+{
+    kg_rig_pose_t pose;
+
+    kg_rig_pose(&rig, angles, sitting, &pose);
+    for (int i = 0; i < KG_MUSCLE_COUNT; i++) {
+        CHECK(pose.tension[i][0] >= -0.5f && pose.tension[i][0] <= 1.0f);
+        CHECK(pose.tension[i][1] >= -0.5f && pose.tension[i][1] <= 1.0f);
+    }
+    return pose.tension[muscle][KG_LEFT];
+}
+
+/** The muscles that would work in a real leg are the ones that swell. */
+static void test_muscles(void)
+{
+    kg_side_angles_t angles = squat(0.0);
+    kg_model_vertex_t vertex = { 0 };
+    kg_rig_pose_t pose;
+    kg_vec3_t flat;
+    float last;
+
+    CHECK_NEAR(tension(&angles, 0.0, KG_MUSCLE_QUADRICEPS), 0.0, 0.05);
+    CHECK_NEAR(tension(&angles, 0.0, KG_MUSCLE_BICEPS), 0.0, 0.05);
+    angles = squat(0.6);
+    CHECK(tension(&angles, 0.0, KG_MUSCLE_QUADRICEPS) > 0.6f);
+    CHECK(tension(&angles, 0.0, KG_MUSCLE_GLUTEUS) < -0.1f);
+
+    /* sitting: nothing to hold until the shank is lifted */
+    memset(&angles, 0, sizeof(angles));
+    for (int side = 0; side < 2; side++) {
+        angles.hip[side] = 90.0;
+        angles.knee[side] = 90.0;
+    }
+    CHECK_NEAR(tension(&angles, 1.0, KG_MUSCLE_QUADRICEPS), 0.0, 0.1);
+    angles.knee[KG_LEFT] = 5.0;
+    CHECK(tension(&angles, 1.0, KG_MUSCLE_QUADRICEPS) > 0.7f);
+    CHECK(tension(&angles, 1.0, KG_MUSCLE_HAMSTRINGS) < -0.2f);
+
+    /* standing on the right leg, the left heel lifted backwards */
+    memset(&angles, 0, sizeof(angles));
+    angles.knee[KG_LEFT] = 80.0;
+    CHECK(tension(&angles, 0.0, KG_MUSCLE_HAMSTRINGS) > 0.7f);
+    CHECK(tension(&angles, 0.0, KG_MUSCLE_QUADRICEPS) < 0.2f);
+
+    /* small steps of an angle never make a jump */
+    last = tension(&angles, 0.0, KG_MUSCLE_HAMSTRINGS);
+    for (double knee = 80.0; knee >= 0.0; knee -= 0.5) {
+        angles.knee[KG_LEFT] = knee;
+        CHECK_NEAR(tension(&angles, 0.0, KG_MUSCLE_HAMSTRINGS), last, 0.05);
+        last = tension(&angles, 0.0, KG_MUSCLE_HAMSTRINGS);
+    }
+
+    /* a tense muscle moves its own side outwards, by as much as the file says */
+    angles.elbow[KG_LEFT] = 120.0;
+    kg_rig_pose(&rig, &angles, 0.0, &pose);
+    vertex.weight[0] = 255; /* pelvis, which does not turn here */
+    vertex.position[0] = 0.1f;
+    vertex.normal[0] = 1.0f;
+    flat = drawn(&pose, &vertex);
+    vertex.muscle = KG_MUSCLE_BICEPS;
+    vertex.swell = 255;
+    CHECK_NEAR(drawn(&pose, &vertex).x - flat.x, KG_MODEL_SWELL, 1e-6);
+    vertex.position[0] = -0.1f;
+    CHECK_NEAR(drawn(&pose, &vertex).x, -0.1, 1e-6);
+}
+
+/** A raised arm takes the shoulder up; the arm keeps its length and direction. */
+static void test_shoulder(void)
+{
+    kg_side_angles_t angles = squat(0.0);
+    kg_rig_pose_t low;
+    kg_rig_pose_t high;
+
+    kg_rig_pose(&rig, &angles, 0.0, &low);
+    angles.shoulder[KG_LEFT] = 160.0;
+    kg_rig_pose(&rig, &angles, 0.0, &high);
+    CHECK_NEAR(high.joint[KG_JOINT_UPPER_ARM_L].y - low.joint[KG_JOINT_UPPER_ARM_L].y, 0.035,
+               0.002);
+    CHECK_NEAR(high.joint[KG_JOINT_UPPER_ARM_R].y, low.joint[KG_JOINT_UPPER_ARM_R].y, 1e-9);
+    CHECK_NEAR(high.joint[KG_JOINT_CHEST].y, low.joint[KG_JOINT_CHEST].y, 1e-9);
+    CHECK_NEAR(kg_vec3_length(kg_vec3_sub(high.joint[KG_JOINT_FOREARM_L],
+                                          high.joint[KG_JOINT_UPPER_ARM_L])),
+               kg_vec3_length(kg_vec3_sub(low.joint[KG_JOINT_FOREARM_L],
+                                          low.joint[KG_JOINT_UPPER_ARM_L])),
+               1e-9);
+}
+
 static void test_all(const char *name, const uint8_t *data, size_t size)
 {
     char error[200];
@@ -507,6 +606,8 @@ static void test_all(const char *name, const uint8_t *data, size_t size)
     test_not_finite();
     test_floor_and_picture();
     test_sitting();
+    test_muscles();
+    test_shoulder();
     test_camera();
     kg_character_model_free(&model);
 }

@@ -19,7 +19,7 @@
 #define ROOM_DEPTH 0.58 /* in front of and behind a standing person */
 #define SEAT_BACK 0.40
 #define SEAT_FRONT 0.95
-#define ROOM_EDGE 0.05 /* around the person in an unusual pose */
+#define ROOM_EDGE 0.03 /* around the person in an unusual pose */
 
 #define LABEL_MARGIN 6.0 /* to the edge of the picture  */
 #define LABEL_GAP 4.0    /* between the labels          */

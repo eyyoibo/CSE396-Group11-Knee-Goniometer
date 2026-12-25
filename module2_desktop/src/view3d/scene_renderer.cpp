@@ -79,6 +79,8 @@ QByteArray source(std::initializer_list<const char *> parts)
         text += part;
     }
     text.replace("JOINTS", QByteArray::number(KG_JOINT_COUNT));
+    text.replace("TENSIONS", QByteArray::number(2 * KG_MUSCLE_COUNT));
+    text.replace("SWELL", QByteArray::number(KG_MODEL_SWELL, 'f', 4));
     text.replace("MATERIALS", QByteArray::number(KG_MODEL_MAX_MATERIALS));
     text.replace("CAPSULES", QByteArray::number(kCapsules));
     return text;
@@ -254,7 +256,7 @@ void SceneRenderer::upload(Mesh &mesh, const kg_model_vertex_t *vertices, int ve
     glVertexAttribIPointer(2, 4, GL_UNSIGNED_BYTE, stride, at(offsetof(kg_model_vertex_t, joint)));
     glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
                           at(offsetof(kg_model_vertex_t, weight)));
-    glVertexAttribIPointer(4, 2, GL_UNSIGNED_BYTE, stride,
+    glVertexAttribIPointer(4, 4, GL_UNSIGNED_BYTE, stride,
                            at(offsetof(kg_model_vertex_t, material)));
     mesh.array.release();
     mesh.vertices.release();
@@ -378,6 +380,7 @@ void setSkin(QOpenGLShaderProgram &program, const kg_rig_t *rig, const kg_rig_po
 
     kg_rig_skin(rig, pose, skin);
     program.setUniformValueArray("u_skin", &skin[0][0], KG_JOINT_COUNT, 4);
+    program.setUniformValueArray("u_tension", &pose->tension[0][0], 2 * KG_MUSCLE_COUNT, 1);
 }
 
 /** The stool stands on the floor and its seat is moved to the height of the person. */

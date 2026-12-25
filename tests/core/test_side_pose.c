@@ -491,7 +491,8 @@ static void test_plausible_with_encoder_knees(void)
 static void test_body_states(void)
 {
     static const double rates[3] = { 15.0, 30.0, 60.0 };
-    const kg_side_angles_t standing = { 0 };
+    const double none[2] = { NAN, NAN };
+    const kg_side_angles_t standing = kg_side_pose_from_knees(none, false);
 
     for (int k = 0; k < 3; k++) {
         person_t person = standing_person(90.0);
@@ -505,6 +506,7 @@ static void test_body_states(void)
         run_event(&run, KG_CAMERA_NO_PERSON, 0.4);
         CHECK(run.out.state == KG_BODY_REST);
         CHECK(worst_joint(&run.out.angles, &standing) == 0.0);
+        CHECK(standing.elbow[0] > 5.0 && standing.elbow[0] < 20.0); /* relaxed arms */
 
         /* found after 0.15 s of good frames, blended in over 0.4 s */
         lost = run.t;
@@ -543,8 +545,11 @@ static void test_body_states(void)
         for (int i = 0; i < JOINTS; i++) {
             /* the same part of the way for every joint; the thighs follow the leg line */
             if (i != 2 && i != 3 && i != 6 && i != 7) {
-                CHECK_NEAR(joints(&run.out.angles)[i] / joints(&held)[i],
-                           run.out.angles.knee[0] / held.knee[0], 1e-9);
+                const double rest = joints(&standing)[i];
+
+                CHECK_NEAR(joints(&run.out.angles)[i] - rest,
+                           (joints(&held)[i] - rest) * run.out.angles.knee[0] / held.knee[0],
+                           1e-9);
             }
         }
         CHECK_NEAR(run.out.angles.knee[0], held.knee[0] / 2.0, 8.0);

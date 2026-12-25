@@ -234,11 +234,11 @@ static bool read_vertices(reader_t *reader, kg_character_model_t *model, const i
         if (vertex->material >= model->material_count) {
             return refuse(reader, "Vertex %d has an unknown material.", i);
         }
-        if (reader->next[10] != 0 || reader->next[11] != 0) {
-            return refuse(reader, "Vertex %d has data in its reserved bytes.", i);
+        vertex->muscle = reader->next[10];
+        vertex->swell = reader->next[11];
+        if (vertex->muscle >= KG_MUSCLE_COUNT) {
+            return refuse(reader, "Vertex %d belongs to an unknown muscle.", i);
         }
-        vertex->zero[0] = 0;
-        vertex->zero[1] = 0;
         reader->next += 12;
     }
     return true;

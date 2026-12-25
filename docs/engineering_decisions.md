@@ -227,3 +227,34 @@ and a teacher who compares two files would find small differences. The C code mo
 - libxlsxwriter usually writes temporary files. On the phone and the web it works in memory.
 - The first workbook on the web failed with "memory access out of bounds": the library needs more
   than the 64 KB of stack that are usual in WebAssembly. It has 1 MB now.
+
+## 17. A body that moves like one
+
+The first grey figure was made from nothing, by a script. It was clean, but too thin, and the team
+wanted an athletic body. Four ways were compared:
+
+| Way | For | Against |
+|---|---|---|
+| Our own script again | all our work | shoulders, buttocks and the back of the knee are hard to get right |
+| MPFB, the current project of the MakeHuman team | made for this, one control per muscle, data under CC0 | the look is known |
+| MHR (Meta), SOMA (NVIDIA) | newest, from body scans | an average body, no control per muscle, needs PyTorch |
+| Commercial models | finished | licence does not allow it in a public repository |
+
+We took MPFB's mesh and its muscle controls and model the rest on top. A second opinion advised
+against the strongest muscles: they look like a cartoon and hide the bones that matter when a
+goniometer is placed.
+
+What makes the movement look natural, without touching the measured angles:
+
+- **Muscles work.** Six groups on each side swell and flatten. The thigh of a leg that carries the
+  body is tense, that of a sitting person is not until the shank is lifted.
+- **The shoulder goes up with the arm**, as collar bone and shoulder blade do.
+- **Bending forwards starts at the hips**; the back stays nearly straight.
+- **Arms hang relaxed**, with slightly bent elbows.
+
+Left out on purpose:
+
+- *The knee's moving axis.* In a real knee the axis shifts by about a centimetre. Drawn like that,
+  the figure would show another angle than the encoder. The number has to agree with the picture.
+- *Breathing and swaying.* In a measuring instrument, movement that nobody made looks like noise
+  of the sensor.

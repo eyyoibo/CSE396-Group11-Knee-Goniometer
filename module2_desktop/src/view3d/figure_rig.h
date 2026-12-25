@@ -65,6 +65,7 @@ typedef struct {
     kg_vec3_t low;       /**< Box around the person */
     kg_vec3_t high;
     double stool_height; /**< Top of the seat */
+    float tension[KG_MUSCLE_COUNT][2]; /**< -0.5 stretched and flat, 0 at rest, 1 tense */
 } kg_rig_pose_t;
 
 void kg_rig_init(kg_rig_t *rig, const kg_character_model_t *model);
@@ -90,7 +91,8 @@ void kg_rig_bend_knee(const kg_rig_t *rig, kg_rig_pose_t *pose, kg_side_t side, 
 void kg_rig_skin(const kg_rig_t *rig, const kg_rig_pose_t *pose, float skin[KG_JOINT_COUNT][4]);
 
 /** Where a vertex is drawn: the same calculation as on the graphics card. */
-kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4], const kg_model_vertex_t *vertex);
+kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4],
+                        const float tension[KG_MUSCLE_COUNT][2], const kg_model_vertex_t *vertex);
 
 #ifdef __cplusplus
 }

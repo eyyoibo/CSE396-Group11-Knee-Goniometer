@@ -12,11 +12,15 @@
 
 #define FULL_TURN (360.0 * KG_RAD_PER_DEG)
 
-/* How far each part of the back leans when the trunk leans by 1: bending forwards starts at the
- * hips and the back stays nearly straight. */
-#define PELVIS_LEAN 0.5
+/* The turns of the parts of the back against the vertical, relative to each other: bending
+ * forwards starts at the hips and the back stays nearly straight. */
+#define PELVIS_LEAN 0.6
 #define SPINE_LEAN 1.0
-#define CHEST_LEAN 1.2
+#define CHEST_LEAN 1.15
+
+/* A raised arm takes the shoulder with it (collar bone and shoulder blade), metres. */
+#define GIRDLE_UP 0.035
+#define GIRDLE_FORWARD 0.015
 
 #define FOOT_LIFT 0.08   /* a foot this far above the floor carries little weight */
 #define SEAT_GAP 0.05    /* the same for the pelvis above the stool               */
@@ -27,6 +31,14 @@
 static double limited(double degrees, double low, double high)
 {
     return isfinite(degrees) ? kg_clamp(degrees, low, high) * KG_RAD_PER_DEG : 0.0;
+}
+
+/** 0 below @p low, 1 above @p high, smooth between; for angles in degrees. */
+static double rise(double degrees, double low, double high)
+{
+    const double x = isfinite(degrees) ? kg_clamp((degrees - low) / (high - low), 0.0, 1.0) : 0.0;
+
+    return x * x * (3.0 - 2.0 * x);
 }
 
 /** @p v turned about the x axis. */
@@ -291,6 +303,47 @@ static void turn_joints(const kg_rig_t *rig, const kg_side_angles_t *angles, kg_
     pose->turn[KG_JOINT_NECK] = 0.5 * (pose->turn[KG_JOINT_CHEST] + head);
     pose->turn[KG_JOINT_HEAD] = head;
     place_joints(rig, pose);
+    for (int side = 0; side < 2; side++) {
+        const double lift = rise(angles->shoulder[side], 30.0, 150.0);
+        const kg_vec3_t shift = turned(kg_vec3(0.0, GIRDLE_UP * lift, GIRDLE_FORWARD * lift),
+                                       pose->turn[KG_JOINT_CHEST]);
+
+        for (int joint = KG_JOINT_UPPER_ARM_L; joint <= KG_JOINT_HAND_L; joint += 2) {
+            pose->joint[joint + side] = kg_vec3_add(pose->joint[joint + side], shift);
+        }
+    }
+}
+
+/**
+ * Which muscles work. A leg that carries the body is held by its quadriceps, more so the
+ * deeper it bends. The shank of a free leg is held against its weight: by the quadriceps in
+ * front of the knee, by the hamstrings behind it. Only the look depends on this.
+ */
+static void tense_muscles(const kg_rig_t *rig, const kg_side_angles_t *angles, double seated,
+                          kg_rig_pose_t *pose)
+{
+    for (int side = 0; side < 2; side++) {
+        const double hip = angles->hip[side];
+        const double knee = angles->knee[side];
+        const double ankle = angles->ankle[side];
+        const double on_floor =
+            exp(-fmax(0.0, lowest(rig, pose, KG_JOINT_FOOT_L + side)) / FOOT_LIFT);
+        const double load = on_floor * (1.0 - seated);
+        const double hang = sin(pose->turn[KG_JOINT_SHANK_L + side] + rig->shank_tilt[side]);
+        const double squat = rise(knee, 10.0, 70.0) * (1.0 - 0.6 * rise(knee, 100.0, 145.0));
+        double tension[KG_MUSCLE_COUNT] = { 0.0 };
+
+        tension[KG_MUSCLE_QUADRICEPS] = load * squat + (1.0 - on_floor) * fmax(0.0, -hang);
+        tension[KG_MUSCLE_HAMSTRINGS] =
+            (1.0 - on_floor) * fmax(0.0, hang) - 0.4 * rise(hip - knee, 40.0, 100.0);
+        tension[KG_MUSCLE_CALF] = rise(-ankle, 5.0, 35.0) - 0.3 * rise(ankle, 10.0, 35.0);
+        tension[KG_MUSCLE_GLUTEUS] = 0.6 * rise(-hip, 5.0, 30.0) - 0.5 * rise(hip, 30.0, 110.0);
+        tension[KG_MUSCLE_BICEPS] = rise(angles->elbow[side], 20.0, 110.0);
+        tension[KG_MUSCLE_DELTOID] = rise(fabs(angles->shoulder[side]), 20.0, 100.0);
+        for (int i = 0; i < KG_MUSCLE_COUNT; i++) {
+            pose->tension[i][side] = (float)kg_clamp(tension[i], -0.5, 1.0);
+        }
+    }
 }
 
 void kg_rig_pose(const kg_rig_t *rig, const kg_side_angles_t *angles, double sitting,
@@ -314,6 +367,7 @@ void kg_rig_pose(const kg_rig_t *rig, const kg_side_angles_t *angles, double sit
     }
     move(pose, y + seated * (stool_y - y), z + seated * (stool_z - z));
     measure_box(rig, pose);
+    tense_muscles(rig, angles, seated, pose);
 }
 
 void kg_rig_bend_knee(const kg_rig_t *rig, kg_rig_pose_t *pose, kg_side_t side, double knee_deg)
@@ -359,7 +413,8 @@ static double measure_seat_gap(const kg_rig_t *rig, const kg_character_model_t *
     kg_rig_skin(rig, pose, skin);
     for (int i = 0; i < model->vertex_count; i++) {
         const int joint = main_joint(&model->vertex[i]);
-        const kg_vec3_t p = kg_rig_vertex((const float(*)[4])skin, &model->vertex[i]);
+        const kg_vec3_t p = kg_rig_vertex((const float(*)[4])skin,
+                                          (const float(*)[2])pose->tension, &model->vertex[i]);
 
         if ((joint == KG_JOINT_PELVIS || joint == KG_JOINT_THIGH_L || joint == KG_JOINT_THIGH_R)
             && fabs(p.z - seat_z) <= KG_STOOL_RADIUS && p.y < contact + 0.001 * STEPS) {
@@ -436,10 +491,14 @@ void kg_rig_skin(const kg_rig_t *rig, const kg_rig_pose_t *pose, float skin[KG_J
     }
 }
 
-kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4], const kg_model_vertex_t *vertex)
+kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4],
+                        const float tension[KG_MUSCLE_COUNT][2], const kg_model_vertex_t *vertex)
 {
-    const double y = vertex->position[1];
-    const double z = vertex->position[2];
+    const int side = vertex->position[0] > 0.0f ? KG_LEFT : KG_RIGHT;
+    const double swell = vertex->swell / 255.0 * KG_MODEL_SWELL * tension[vertex->muscle][side];
+    const double x = vertex->position[0] + swell * vertex->normal[0];
+    const double y = vertex->position[1] + swell * vertex->normal[1];
+    const double z = vertex->position[2] + swell * vertex->normal[2];
     double m[4] = { 0.0, 0.0, 0.0, 0.0 };
 
     for (int k = 0; k < 4; k++) {
@@ -447,5 +506,5 @@ kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4], const kg_model_vert
             m[i] += vertex->weight[k] / 255.0 * skin[vertex->joint[k]][i];
         }
     }
-    return kg_vec3(vertex->position[0], m[0] * y - m[1] * z + m[2], m[1] * y + m[0] * z + m[3]);
+    return kg_vec3(x, m[0] * y - m[1] * z + m[2], m[1] * y + m[0] * z + m[3]);
 }
