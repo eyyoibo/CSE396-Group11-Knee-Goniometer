@@ -13,10 +13,10 @@
 
 #include <signal.h>
 #include <stdatomic.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "clock.h"
+#include "tool_util.h"
 
 static atomic_bool interrupted;
 
@@ -47,10 +47,6 @@ bool console_sleep(double seconds)
 
 #ifdef _WIN32
 #include <windows.h>
-/* shellapi.h needs windows.h first */
-#include <shellapi.h>
-
-static UINT previous_code_page;
 
 static BOOL WINAPI on_control(DWORD event)
 {
@@ -61,55 +57,10 @@ static BOOL WINAPI on_control(DWORD event)
     return TRUE;
 }
 
-static void restore_code_page(void)
-{
-    SetConsoleOutputCP(previous_code_page);
-}
-
-/** argv in UTF-8; stays allocated until the program ends. */
-static char **utf8_arguments(int *count)
-{
-    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), count);
-    char **out = wide != NULL ? calloc((size_t)*count + 1, sizeof(*out)) : NULL;
-
-    for (int i = 0; out != NULL && i < *count; i++) {
-        const int size = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, NULL, 0, NULL, NULL);
-
-        out[i] = malloc((size_t)size);
-        if (out[i] == NULL) {
-            return NULL;
-        }
-        WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, out[i], size, NULL, NULL);
-    }
-    LocalFree(wide);
-    return out;
-}
-
 void console_start(int *argc, char ***argv)
 {
-    int count = 0;
-    char **arguments = utf8_arguments(&count);
-
-    if (arguments != NULL) {
-        *argc = count;
-        *argv = arguments;
-    }
-    previous_code_page = GetConsoleOutputCP();
-    if (previous_code_page != 0 && SetConsoleOutputCP(CP_UTF8)) {
-        atexit(restore_code_page);
-    }
+    tool_utf8_arguments(argc, argv);
     SetConsoleCtrlHandler(on_control, TRUE);
-}
-
-FILE *console_open_file(const char *path, const char *mode)
-{
-    wchar_t wide_path[1024], wide_mode[8];
-
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wide_path, 1024) == 0
-        || MultiByteToWideChar(CP_UTF8, 0, mode, -1, wide_mode, 8) == 0) {
-        return NULL;
-    }
-    return _wfopen(wide_path, wide_mode);
 }
 
 #else
@@ -131,11 +82,6 @@ void console_start(int *argc, char ***argv)
     action.sa_flags = (int)SA_RESETHAND; /* no SA_RESTART: a waiting read() returns */
     sigaction(SIGINT, &action, NULL);
     signal(SIGPIPE, SIG_IGN); /* a client that left is an error of send() */
-}
-
-FILE *console_open_file(const char *path, const char *mode)
-{
-    return fopen(path, mode);
 }
 #endif
 

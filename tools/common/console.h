@@ -10,7 +10,6 @@
 
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdio.h>
 
 /**
  * @brief First call of main(): Ctrl+C sets console_interrupted() instead of
@@ -33,9 +32,6 @@ bool console_sleep(double seconds);
  * on Windows Ctrl+C does not end the wait.
  */
 bool console_wait_enter(void);
-
-/** fopen() for a UTF-8 path. */
-FILE *console_open_file(const char *path, const char *mode);
 
 /** Prints received bytes as UTF-8; each invalid sequence becomes U+FFFD. */
 void console_print_bytes(const char *text, size_t length);

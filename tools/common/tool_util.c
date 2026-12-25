@@ -36,6 +36,13 @@ static wchar_t *widen(const char *text)
     return wide;
 }
 
+static UINT previous_code_page;
+
+static void restore_code_page(void)
+{
+    (void)SetConsoleOutputCP(previous_code_page);
+}
+
 void tool_utf8_arguments(int *argc, char ***argv)
 {
     int n = 0;
@@ -50,7 +57,10 @@ void tool_utf8_arguments(int *argc, char ***argv)
         (void)WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, out[i], size, NULL, NULL);
     }
     (void)LocalFree(wide);
-    (void)SetConsoleOutputCP(CP_UTF8);
+    previous_code_page = GetConsoleOutputCP();
+    if (previous_code_page != 0 && SetConsoleOutputCP(CP_UTF8)) {
+        (void)atexit(restore_code_page);
+    }
     *argc = n;
     *argv = out; /* lives as long as the program */
 }

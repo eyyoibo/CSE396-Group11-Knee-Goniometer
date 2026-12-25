@@ -20,6 +20,7 @@
 #include "kg/protocol.h"
 #include "line_buffer.h"
 #include "serial_port.h"
+#include "tool_util.h"
 
 #define BOOT_MESSAGE "Starting Knee Goniometer Firmware"
 #define READ_SIZE 512
@@ -199,7 +200,7 @@ bench_reader_t *bench_reader_open(const char *port, bool bluetooth, int baud,
         return NULL;
     }
     if (log_path != NULL) {
-        r->log = console_open_file(log_path, "wb");
+        r->log = tool_fopen(log_path, "wb");
         if (r->log == NULL) {
             snprintf(error, error_size, "cannot write '%s'", log_path);
             release(r);

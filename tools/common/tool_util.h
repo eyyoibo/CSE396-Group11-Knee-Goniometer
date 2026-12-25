@@ -28,7 +28,7 @@ void *tool_alloc(size_t count, size_t size);
 
 /**
  * @brief Replaces argv by its UTF-8 version on Windows and sets the console to
- * UTF-8, so names with non-ASCII letters work. Does nothing on other systems.
+ * UTF-8 until the program ends, so names with non-ASCII letters work. Does nothing on other systems.
  */
 void tool_utf8_arguments(int *argc, char ***argv);
 
