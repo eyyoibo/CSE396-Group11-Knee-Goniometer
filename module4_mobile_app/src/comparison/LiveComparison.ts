@@ -188,9 +188,12 @@ export class LiveComparison {
     return { ...blandAltman(enc, cam), ...peakDiscrepancy(enc, cam), mae: pairs.mae, rmse: pairs.rmse };
   }
 
-  /** All valid session pairs, for the Bland-Altman scatter. */
+  /**
+   * All valid session pairs, for the Bland-Altman scatter. New arrays every
+   * time: the plot is only drawn again when it gets other arrays.
+   */
   sessionPairs(): { encoder: readonly number[]; camera: readonly number[] } {
-    return { encoder: this.sessionEncoder, camera: this.sessionCamera };
+    return { encoder: this.sessionEncoder.slice(), camera: this.sessionCamera.slice() };
   }
 }
 

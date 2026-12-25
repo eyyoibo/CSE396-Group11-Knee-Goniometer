@@ -122,6 +122,18 @@ describe('LiveComparison', () => {
     expect(c.windowStats()).toMatchObject({ n: 0, validFraction: 0 });
   });
 
+  it('gives new lists of session pairs, so that the open plot is drawn again', () => {
+    const c = new LiveComparison();
+    c.add(0, 'left', 10, 12);
+    const before = c.sessionPairs();
+    c.add(20, 'left', 11, 12);
+    const after = c.sessionPairs();
+    expect(before.encoder).toHaveLength(1);
+    expect(after.encoder).toHaveLength(2);
+    expect(after.encoder).not.toBe(before.encoder);
+    expect(after.camera).not.toBe(before.camera);
+  });
+
   it('stops adding session pairs at the limit', () => {
     const c = new LiveComparison(5000, 2);
     [1, 2, 3].forEach((i) => c.add(i, 'right', i, i));
