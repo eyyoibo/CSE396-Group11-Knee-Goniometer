@@ -280,8 +280,10 @@ Nothing is copied into the repository.
   presets run in CI, without OpenCV. The OpenCV part has not been built on Linux, nor with
   OpenCV 4.6, the version of Ubuntu 24.04.
 - The unplugged camera was tested with a simulated driver only.
-- The mobile app with the C library on a phone, and with the ESP32 over Bluetooth. CI builds the
-  APK and calls every C function from a JVM on a computer.
+- The mobile app with the C library on a phone, and with the ESP32 over Bluetooth. CI built the
+  APK (both processor types contain `libkgmobile.so`) and called every C function from a JVM
+  on a computer; the browser version was tried with the simulator and the simulated camera.
+  `KneeGoniometerModule.kt`, which receives the arrays from JavaScript, has only been compiled.
 
 ### To test by hand
 
