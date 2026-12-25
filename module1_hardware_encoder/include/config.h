@@ -74,7 +74,7 @@ extern "C" {
 #define PCNT_GLITCH_FILTER_NS    1000
 
 /* Upper bound accepted from a runtime F command, with margin to the ~12.7 us
- * hardware limit. Must match FILTER_MAX_NS in shared/device_commands.py. */
+ * hardware limit. Must match KG_FILTER_MAX_NS in kg/commands.h. */
 #define PCNT_GLITCH_FILTER_MAX_NS 10000
 
 /* The ESP32 classic PCNT register is 16-bit signed. With accum_count
@@ -89,10 +89,35 @@ extern "C" {
 /* [runtime: R<hz>] Packet rate the device boots with. The actual constant
  * lives in telemetry_packet.h (TX_FREQ_HZ = 50 Hz) because the host and the
  * packet documentation share it; the bounds below are what a runtime R
- * command may ask for and must match RATE_MIN_HZ / RATE_MAX_HZ in
- * shared/device_commands.py. */
+ * command may ask for and must match KG_RATE_MIN_HZ / KG_RATE_MAX_HZ in
+ * kg/commands.h. */
 #define TX_FREQ_MIN_HZ           1
 #define TX_FREQ_MAX_HZ           200
+
+/* ===================== Recordings on the Board (recorder.c) ===================== */
+/* Samples per second of a recording; the R command does not change it. 50 Hz
+ * fill the 2.4 MB of partitions.csv in about 2.5 hours. */
+#define LOG_RATE_HZ              50
+
+/* Push button to GND that starts and stops a recording without a phone.
+ * GPIO0 is the BOOT button of the DevKitC: do not hold it while the board
+ * starts, that selects the download mode. -1 = no button. */
+#define LOG_BUTTON_GPIO          0
+#define LOG_BUTTON_DEBOUNCE_MS   30
+#define LOG_BUTTON_SHORT_MS      1500 /* held longer = not meant */
+
+/* LED, on at a high level. One flash per second = recording, two short ones
+ * every 2 s = memory full. GPIO2 is the blue LED of many DevKitC copies (the
+ * original has none); it must be low or open while the board starts, which an
+ * LED to GND is. -1 = no LED. */
+#define LOG_LED_GPIO             2
+
+/* Name and subtype of the partition, as in partitions.csv */
+#define LOG_PARTITION_NAME       "kg_log"
+#define LOG_PARTITION_SUBTYPE    0x40
+
+/* At least this long between two sectors erased ahead of time */
+#define LOG_ERASE_PAUSE_MS       200
 
 /* ===================== Bluetooth Classic SPP Settings ===================== */
 #define BT_DEVICE_NAME           "ESP32_GONIOMETER"

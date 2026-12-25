@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <inttypes.h>
+#include <stdatomic.h>
 
 /* ESP-IDF system headers */
 #include "freertos/FreeRTOS.h"
@@ -45,6 +46,7 @@
 #include "config.h"
 #include "kg/telemetry_packet.h"
 #include "kg/packet_core.h" /* CRC-16 / angle conversion / packet framing math */
+#include "recorder.h" /* recordings on the board itself */
 
 static const char *TAG = "GONIOMETER_FW";
 
@@ -65,7 +67,7 @@ static portMUX_TYPE s_offset_lock = portMUX_INITIALIZER_UNLOCKED;
  * ----------------------------------------------------------------
  * These start from the config.h defaults and can be changed while the
  * device is running by the host's settings commands (R / F / G / D / C,
- * see telemetry_packet.h and shared/device_commands.py). They are kept in
+ * see telemetry_packet.h and kg/commands.h). They are kept in
  * RAM only: a power cycle restores the config.h values, so whatever the
  * bench proves should be written back into config.h.
  *
@@ -92,6 +94,12 @@ static volatile bool s_client_connected = false;
  * produced meanwhile are skipped; the host detects the gap via seq_num. */
 static volatile bool s_spp_congested = false;
 static volatile uint32_t s_dropped_packets = 0;
+/* Writes the stack has accepted but not finished yet, live packets and
+ * recordings together. A recording frame is only sent when there are none,
+ * so the transfer takes what the live stream leaves over. */
+static atomic_int s_writes_pending;
+static volatile uint32_t s_last_write_ms = 0;
+#define WRITE_LOST_MS 1000 /* a write without an answer for this long is forgotten */
 
 /* ----------------------------------------------------------------
  * pcnt_setup_unit
@@ -330,6 +338,64 @@ static void self_test_signal_task(void *arg)
 #endif /* ENABLE_QUADRATURE_SELF_TEST */
 
 /* ----------------------------------------------------------------
+ * spp_write
+ * ----------------------------------------------------------------
+ * Hands bytes to the stack and counts the write until ESP_SPP_WRITE_EVT.
+ * ---------------------------------------------------------------- */
+static esp_err_t spp_write(const uint8_t *data, size_t length)
+{
+    s_last_write_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    atomic_fetch_add(&s_writes_pending, 1);
+    esp_err_t err = esp_spp_write(s_spp_handle, (int)length, (uint8_t *)data);
+    if (err != ESP_OK) {
+        atomic_fetch_sub(&s_writes_pending, 1); /* no event follows */
+    }
+    return err;
+}
+
+/* ----------------------------------------------------------------
+ * What the recorder (recorder.c) needs from this file
+ * ---------------------------------------------------------------- */
+static bool recorder_can_send(void)
+{
+    if (!s_client_connected || s_spp_congested) {
+        return false;
+    }
+    if (atomic_load(&s_writes_pending) <= 0) {
+        return true;
+    }
+    if ((uint32_t)(esp_timer_get_time() / 1000) - s_last_write_ms < WRITE_LOST_MS) {
+        return false;
+    }
+    atomic_store(&s_writes_pending, 0);
+    return true;
+}
+
+static bool recorder_send(const uint8_t *data, size_t length)
+{
+    return spp_write(data, length) == ESP_OK;
+}
+
+static bool recorder_is_streaming(void)
+{
+    return s_client_connected && g_device_state == STATE_STREAMING;
+}
+
+static void recorder_read_settings(kg_log_settings_t *out)
+{
+    taskENTER_CRITICAL(&s_offset_lock);
+    out->left_offset = g_left_offset;
+    out->right_offset = g_right_offset;
+    taskEXIT_CRITICAL(&s_offset_lock);
+    taskENTER_CRITICAL(&s_config_lock);
+    out->left_direction = (int8_t)g_left_direction;
+    out->right_direction = (int8_t)g_right_direction;
+    out->knee_per_encoder = g_knee_per_encoder;
+    out->clamp = g_angle_clamp;
+    taskEXIT_CRITICAL(&s_config_lock);
+}
+
+/* ----------------------------------------------------------------
  * send_telemetry_packet
  * ----------------------------------------------------------------
  * Writes a packet over the active SPP connection, if any client
@@ -346,7 +412,7 @@ static void send_telemetry_packet(const telemetry_packet_t *pkt)
         s_dropped_packets++;
         return;
     }
-    esp_err_t err = esp_spp_write(s_spp_handle, PACKET_SIZE, (uint8_t *)pkt);
+    esp_err_t err = spp_write((const uint8_t *)pkt, PACKET_SIZE);
     if (err != ESP_OK) {
         s_dropped_packets++;
         ESP_LOGW(TAG, "esp_spp_write failed: %s", esp_err_to_name(err));
@@ -372,6 +438,7 @@ static bool handle_command(uint8_t cmd)
                 g_left_offset = left;
                 g_right_offset = right;
                 taskEXIT_CRITICAL(&s_offset_lock);
+                recorder_settings_changed();
             }
             return true;
         case CMD_START:
@@ -403,6 +470,9 @@ static void handle_config_line(const char *line)
     const char *value = line + 1;
     char *end = NULL;
 
+    if (recorder_command(line)) {
+        return; /* L / B / E / Q / X / T, see kg/board_log.h */
+    }
     switch (line[0]) {
         case CFG_RATE: {
             long hz = strtol(value, &end, 10);
@@ -449,6 +519,7 @@ static void handle_config_line(const char *line)
             taskENTER_CRITICAL(&s_config_lock);
             g_knee_per_encoder = ratio;
             taskEXIT_CRITICAL(&s_config_lock);
+            recorder_settings_changed();
             ESP_LOGI(TAG, "Command [G]: knee angle per encoder angle %.3f", ratio);
             break;
         }
@@ -469,6 +540,7 @@ static void handle_config_line(const char *line)
             g_left_direction = (int32_t)left;
             g_right_direction = (int32_t)right;
             taskEXIT_CRITICAL(&s_config_lock);
+            recorder_settings_changed();
             ESP_LOGI(TAG, "Command [D]: direction left %+ld, right %+ld", left, right);
             break;
         }
@@ -481,6 +553,7 @@ static void handle_config_line(const char *line)
             taskENTER_CRITICAL(&s_config_lock);
             g_angle_clamp = clamp;
             taskEXIT_CRITICAL(&s_config_lock);
+            recorder_settings_changed();
             ESP_LOGI(TAG, "Command [C]: angle clamping %s", clamp ? "on" : "off");
             break;
         }
@@ -552,23 +625,32 @@ static void spp_event_handler(esp_spp_cb_event_t event, esp_spp_cb_param_t *para
             ESP_LOGI(TAG, "Client connected (handle=%" PRIu32 ")", (uint32_t)param->srv_open.handle);
             s_spp_handle = param->srv_open.handle;
             s_spp_congested = false;
+            atomic_store(&s_writes_pending, 0);
             s_client_connected = true;
             g_device_state = STATE_IDLE;
+            recorder_link_changed();
             break;
         case ESP_SPP_CLOSE_EVT:
             ESP_LOGI(TAG, "Client disconnected");
             s_client_connected = false;
             s_spp_congested = false;
             g_device_state = STATE_IDLE;
+            recorder_link_changed(); /* a running recording goes on */
             break;
         case ESP_SPP_CONG_EVT:
             s_spp_congested = param->cong.cong;
             if (param->cong.cong) {
                 ESP_LOGW(TAG, "SPP link congested, dropping packets until it clears");
+            } else {
+                recorder_wake();
             }
             break;
         case ESP_SPP_WRITE_EVT:
             s_spp_congested = param->write.cong;
+            if (atomic_load(&s_writes_pending) > 0) {
+                atomic_fetch_sub(&s_writes_pending, 1);
+            }
+            recorder_wake();
             break;
         case ESP_SPP_DATA_IND_EVT:
             for (int i = 0; i < param->data_ind.len; i++) {
@@ -729,6 +811,14 @@ void app_main(void)
     ESP_LOGI(TAG, "Starting Knee Goniometer Firmware (Group 11)...");
 
     pcnt_init_encoders();
+    recorder_init(&(recorder_config_t){
+        .left = s_pcnt_unit_left,
+        .right = s_pcnt_unit_right,
+        .read_settings = recorder_read_settings,
+        .is_streaming = recorder_is_streaming,
+        .can_send = recorder_can_send,
+        .send = recorder_send,
+    });
     bluetooth_spp_init();
 
     xTaskCreate(telemetry_task, "telemetry_task", 4096, NULL, 5, NULL);

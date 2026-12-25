@@ -98,8 +98,7 @@ The raw `left_count` / `right_count` fields are never clamped.
 | `crc16` | uint16 | 2 B | CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`) over bytes 0-25 |
 
 All multi-byte fields are little-endian. The layout is defined once in
-[`core/include/kg/telemetry_packet.h`](../core/include/kg/telemetry_packet.h) and mirrored by
-`shared/packet_parser.py` (`<2sIIiiffH`) and `module4_mobile_app/src/config/protocol.ts`.
+[`core/include/kg/telemetry_packet.h`](../core/include/kg/telemetry_packet.h) and used by the firmware and, through libkg, by all programs.
 
 ### Control Protocol
 
@@ -110,7 +109,7 @@ All multi-byte fields are little-endian. The layout is defined once in
 | **Pause** | `'P'` | Halts telemetry streaming |
 
 Settings are sent as newline-terminated lines; their limits match
-`shared/device_commands.py` and `handle_config_line()` in `src/main.c`:
+`core/include/kg/commands.h` and `handle_config_line()` in `src/main.c`:
 
 | Command | Setting | Accepted range |
 |---|---|---|
@@ -120,6 +119,16 @@ Settings are sent as newline-terminated lines; their limits match
 | `D<l>,<r>` | Counting direction for each encoder | +1 or -1 |
 | `C<0\|1>` | Clamp angle to 0°–180° | 0 or 1 |
 
+### Recordings on the Board
+
+The board can record both angles in its own flash without a host: press the BOOT button shortly, or
+send `B`. A host fetches the recordings later and the board deletes one only with the checksum of the
+complete copy. **Not tried on a board yet**; design, commands (`L B E Q X T`), LED signs and the open
+hand tests are in [docs/board_recording.md](../docs/board_recording.md).
+
+After pulling this change delete the generated `sdkconfig.esp32dev` once, because the partition table
+and some options in `sdkconfig.defaults` are new.
+
 ## Source Code Layout
 
 | File | Responsibility |
@@ -128,6 +137,9 @@ Settings are sent as newline-terminated lines; their limits match
 | `../core/include/kg/telemetry_packet.h` | Packet struct, command/state enums, resolution and angle-limit constants. Data layout only, no functions. |
 | `../core/include/kg/packet_core.h` / `../core/src/packet_core.c` | CRC-16, counts-to-angle conversion, 28-byte packet framing. The only copy: the firmware and the host library libkg both compile it. |
 | `src/main.c` | PCNT quadrature setup and driver-managed overflow accumulation, Bluetooth SPP server, `Z`/`S`/`P` and `R`/`F`/`G`/`D`/`C` handling, 50 Hz-default telemetry task, serial debug task. |
+| `src/recorder.c`, `include/recorder.h` | Recordings on the board: sampling interrupt, storage task, BOOT button, LED. |
+| `../core/src/board_log*.c` | Format, storage and transfer of the recordings; tested on the computer. |
+| `partitions.csv` | Flash layout: 1.5 MB for the app, 2.4 MB for recordings. |
 | `src/CMakeLists.txt` | ESP-IDF component registration (source list + include dirs). |
 | `sdkconfig.defaults` | Kconfig options that actually enable Bluetooth Classic + SPP. |
 
@@ -168,13 +180,13 @@ run\module1_bench_test.bat --port COM7 --side both          :: USB console
 run\module1_bench_test.bat --bluetooth COM6 --side both     :: Bluetooth SPP
 ```
 
-With `--bluetooth` (the paired ESP32's *Outgoing* COM port) the script sends
-`S` and `Z`, decodes the 28-byte packets with `shared/packet_parser.py`, also
+With `--bluetooth` (the paired ESP32's *Outgoing* COM port) the program sends
+`S` and `Z`, decodes the 28-byte packets with libkg, also
 grades the packet rate (~50 Hz), lost packets (< 1 %) and CRC errors, and
 sends `P` at the end. Close the Module 2 window or the phone app first: the
 ESP32 accepts one Bluetooth client at a time.
 
-`scripts/module1_bench_test.py` reads the same console lines and walks
+`tools/bench_test.c` reads the same console lines and walks
 through the hardware checks step by step, asking you to turn each shaft:
 
 | Step | Pass criterion |
