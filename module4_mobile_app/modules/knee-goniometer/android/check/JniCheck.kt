@@ -47,9 +47,10 @@ fun main() {
   LibKg.encodePacket(doubles(7.0, 1000.0, 11.0, -12.0, 45.5, 30.25), packet)
   check(packet.get(0) == 0xAA.toByte() && packet.get(1) == 0x55.toByte()) { "packet header" }
   check(LibKg.feed(stream, link, history, packet, 28, START_MS, out) == 1) { "feed" }
-  near("sequence number", out.at(0), 7.0)
-  near("right count", out.at(3), -12.0)
-  near("left angle", out.at(4), 45.5)
+  near("bytes used", out.at(0), 28.0)
+  near("sequence number", out.at(1), 7.0)
+  near("right count", out.at(4), -12.0)
+  near("left angle", out.at(5), 45.5)
   LibKg.streamCounters(stream, out)
   near("valid packets", out.at(0), 1.0)
   LibKg.linkUpdate(link, 9.0, 1040.0, START_MS + 40)
