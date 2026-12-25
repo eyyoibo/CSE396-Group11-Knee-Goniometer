@@ -6,10 +6,10 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#ifndef KG_DESKTOP_SESSION_XLSX_REPORT_H
-#define KG_DESKTOP_SESSION_XLSX_REPORT_H
+#ifndef KG_REPORT_XLSX_REPORT_H
+#define KG_REPORT_XLSX_REPORT_H
 
-#include "session/session_report.h"
+#include "kg_report/session_report.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,4 +36,4 @@ const char *kg_xlsx_report(const kg_session_report_t *report, const char *tempor
 }
 #endif
 
-#endif /* KG_DESKTOP_SESSION_XLSX_REPORT_H */
+#endif /* KG_REPORT_XLSX_REPORT_H */

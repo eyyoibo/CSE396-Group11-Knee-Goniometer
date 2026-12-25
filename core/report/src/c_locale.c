@@ -9,7 +9,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 
-#include "session/c_locale.h"
+#include "kg_report/c_locale.h"
 
 #include <locale.h>
 #include <stdio.h>

@@ -6,8 +6,8 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#ifndef KG_DESKTOP_SESSION_C_LOCALE_H
-#define KG_DESKTOP_SESSION_C_LOCALE_H
+#ifndef KG_REPORT_C_LOCALE_H
+#define KG_REPORT_C_LOCALE_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,4 +34,4 @@ void kg_c_locale_end(const kg_c_locale_t *saved);
 }
 #endif
 
-#endif /* KG_DESKTOP_SESSION_C_LOCALE_H */
+#endif /* KG_REPORT_C_LOCALE_H */

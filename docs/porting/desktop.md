@@ -177,6 +177,10 @@ Linux distribution:
 | Qt 6 (Core, Gui, Widgets, OpenGL) | LGPL 3, linked dynamically | the window |
 | libxlsxwriter 1.2 | BSD 2-clause | Excel files; it contains parts of zlib (zlib licence) and others, named in its licence file |
 
+The phone app and the web build compile libxlsxwriter 1.2.5 themselves (`core/report/`), the web
+build also zlib 1.3.1 (zlib licence). Both are downloaded in a fixed version with a SHA-256 by
+`module4_mobile_app/modules/session-report/` and are not in the repository.
+
 ## Not verified
 
 - Firmware: compiled with PlatformIO after `packet_core.c` moved, not run on a board.

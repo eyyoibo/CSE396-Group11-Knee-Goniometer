@@ -8,8 +8,8 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#ifndef KG_DESKTOP_SESSION_SESSION_REPORT_H
-#define KG_DESKTOP_SESSION_SESSION_REPORT_H
+#ifndef KG_REPORT_SESSION_REPORT_H
+#define KG_REPORT_SESSION_REPORT_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -70,4 +70,4 @@ bool kg_text_report(const kg_session_report_t *report, kg_text_sink_t sink, void
 }
 #endif
 
-#endif /* KG_DESKTOP_SESSION_SESSION_REPORT_H */
+#endif /* KG_REPORT_SESSION_REPORT_H */

@@ -30,6 +30,7 @@ include(KgTest)
 enable_testing()
 
 add_subdirectory(core)
+add_subdirectory(core/report)
 add_subdirectory(tools)
 add_subdirectory(module3_vision)
 add_subdirectory(module2_desktop)

@@ -11,6 +11,7 @@ tests/
 ├── module1_hardware_encoder/  calculations of the firmware, on the computer
 ├── module2_desktop/           desktop program, with a simulated board and camera
 ├── module3_vision/            camera pipeline, with fake cameras and a fake pose detection
+├── report/                    reports as text and Excel workbook (core/report)
 ├── tools/                     console tools
 ├── golden/                    reference data, see below
 └── support/                   kg_test.h (CHECK macros, golden file reader), lsan.supp
@@ -87,6 +88,7 @@ environment variable `KG_TEST_PICTURES`. Look at them after a change of the layo
 | `module3_vision/test_pose_landmarker.c` | The MediaPipe loader. |
 | `module3_vision/test_run_log.c` | The command line, the run CSV and the run info. |
 | `module3_vision/test_static_holds.c` | The static-hold analysis. Writes its files to the current directory and removes them. |
+| `report/test_csv_report.c` | From the text of a recording to the bytes of the report, unusual and damaged input. |
 | `tools/test_bench_grade.c` | Console lines, CSV rows and grades against the original bench test. |
 | `tools/test_bench_test.c` | The whole bench test with a simulated board, over USB and Bluetooth. |
 | `tools/test_options.c` | Command line options: the rules of argparse the tools rely on. |

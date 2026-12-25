@@ -5,13 +5,13 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#include "session/xlsx_report.h"
+#include "kg_report/xlsx_report.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <xlsxwriter.h>
 
-#include "session/c_locale.h"
+#include "kg_report/c_locale.h"
 
 #define COLOR_LEFT 0x1AA3D9
 #define COLOR_RIGHT 0xD9822B

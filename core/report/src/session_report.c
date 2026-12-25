@@ -5,14 +5,14 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-#include "session/session_report.h"
+#include "kg_report/session_report.h"
 
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-#include "session/c_locale.h"
+#include "kg_report/c_locale.h"
 
 #define LABEL_WIDTH 36
 #define NUMBER_WIDTH 12

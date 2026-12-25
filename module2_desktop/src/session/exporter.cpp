@@ -21,8 +21,8 @@
 #include <limits>
 
 #include "session/file_tools.hpp"
-#include "session/session_report.h"
-#include "session/xlsx_report.h"
+#include "kg_report/session_report.h"
+#include "kg_report/xlsx_report.h"
 
 namespace {
 

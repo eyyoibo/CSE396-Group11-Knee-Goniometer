@@ -8,6 +8,7 @@ Rules for AI coding assistants and for everybody else who works in this reposito
 
 ```text
 core/                       libkg: every calculation, C11, used by all programs
+core/report/                kg_report: Excel and text reports, C11, with libxlsxwriter; not for the firmware
 module1_hardware_encoder/   ESP32 firmware, C (ESP-IDF, PlatformIO)
 module2_desktop/            desktop program, C++17 with Qt 6 Widgets, C11 where no Qt is needed
 module3_vision/             camera pipeline, C++17 with OpenCV, MediaPipe through its C API
@@ -38,7 +39,7 @@ commit `94dfbca`. Do not add Python to the programs. The one Python file,
 
 ## 3. Module Boundaries & Invariants
 
-* **libkg (`core/`):** only the C standard library and libm. Every public name starts with `kg_`. The caller owns all memory: no hidden allocation, no global state, no locale. It is compiled for the ESP32, Windows, Linux, Android and WebAssembly.
+* **libkg (`core/`):** only the C standard library and libm. Every public name starts with `kg_`. The caller owns all memory: no hidden allocation, no global state, no locale. It is compiled for the ESP32, Windows, Linux, Android and WebAssembly. `core/report/` is a library of its own, because it allocates memory and needs libxlsxwriter.
 * **One calculation, one place.** An angle, filter, statistic, file format or score that two programs need belongs in `core/`, not in a copy.
 * **Packets:** the 28-byte telemetry packet (`core/include/kg/telemetry_packet.h`) and the text commands (`kg/commands.h`) are the contract between the board and the hosts. A change must reach the firmware, both programs and the tests in one pull request.
 * **Module 1:** the firmware uses `core/src/packet_core.c`. Counting happens in hardware (PCNT); nothing may block the sampling task.

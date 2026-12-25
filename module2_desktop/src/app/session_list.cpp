@@ -22,7 +22,7 @@
 #include "app/export_dialog.hpp"
 #include "plot/plot_widget.hpp"
 #include "session/exporter.hpp"
-#include "session/session_report.h"
+#include "kg_report/session_report.h"
 
 namespace {
 

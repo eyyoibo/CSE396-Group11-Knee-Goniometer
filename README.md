@@ -99,6 +99,7 @@ flowchart TD
 
 ```text
 core/                       libkg, C11: every calculation, used by all programs
+core/report/                exported reports (Excel, text), C11 with libxlsxwriter; desktop, phone, web
 module1_hardware_encoder/   ESP32 firmware, wiring and assembly guides
 module2_desktop/            desktop program, C++17 with Qt 6
 module3_vision/             camera pipeline, C++17 with OpenCV and MediaPipe

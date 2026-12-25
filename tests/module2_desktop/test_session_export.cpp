@@ -24,7 +24,7 @@
 #include <limits>
 
 #include "session/recorder.hpp"
-#include "session/xlsx_report.h"
+#include "kg_report/xlsx_report.h"
 #include "kg_test.h"
 
 namespace {
