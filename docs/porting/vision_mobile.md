@@ -291,8 +291,9 @@ Nothing is copied into the repository.
   `KneeGoniometerModule.kt`, which receives the arrays from JavaScript, has only been compiled.
 - New in the app and tried only in the browser: 3D figure (its speed on a phone is unknown),
   movements, persons, zeroing, reports. The share sheet, the file picker, the module that keeps
-  the screen on and the end of a recording in the background exist only on a phone. The Kotlin
-  code of these parts has not been compiled yet.
+  the screen on and the end of a recording in the background exist only on a phone. They compile
+  into the APK, and every C function was called from a JVM (`scripts/check-jni.sh`); nobody has
+  used them on a phone yet.
 
 ### To test by hand
 

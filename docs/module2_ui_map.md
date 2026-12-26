@@ -71,7 +71,7 @@ charts now have.
 | Persons: create, edit, delete, history, progress, backup | People |
 | Recordings of a person, without a person, and from an old folder | Recordings |
 | Export as CSV, TXT, Excel, with graphs | after a recording, and in Recordings |
-| Movements to copy, with a score out of 10 | Movements |
+| Movements to copy, with a score out of 10; open and save them as files | Movements |
 | Where the camera belongs; the page for the calibration is still empty | Camera guide, and in the panel Camera |
 
 ## Not yet done
