@@ -247,6 +247,7 @@ a board, a camera or a phone: [`tests/README.md`](tests/README.md).
 ## 📋 Project Management & Development Guidelines
 
 * **Decisions and alternatives, for the report:** [`docs/engineering_decisions.md`](docs/engineering_decisions.md)
+* **State of the work, what is open and what was not tried on hardware:** [`docs/porting/handover.md`](docs/porting/handover.md)
 * **System Architecture & Data Contracts:** [`ARCHITECTURE.md`](ARCHITECTURE.md)
 * **Contribution & Branching Rules:** [`CONTRIBUTING.md`](CONTRIBUTING.md)
 * **Agent & Developer Guidelines:** [`AGENTS.md`](AGENTS.md) and [`.github/copilot-instructions.md`](.github/copilot-instructions.md)

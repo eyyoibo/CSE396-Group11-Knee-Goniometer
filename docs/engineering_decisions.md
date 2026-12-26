@@ -147,9 +147,10 @@ Each entry: the question, the options, what was decided and why, how it turned o
 
 - **Before.** First capsules, then a low-poly model that the team also uses in the phone
   app. Both looked like toys.
-- **Decision.** An own model, built and sculpted by a Blender script in the repository, so
-  its origin and licence are clear and it can be rebuilt. It is exported to a small file
-  of our own that a C loader reads; a glTF reader would have needed a JSON library.
+- **Decision.** A model built by a Blender script in the repository, so its origin and licence are
+  clear and it can be rebuilt. The first one was entirely our own; the present one starts from an
+  open base mesh (section 17). It is exported to a small file of our own that a C loader reads; a
+  glTF reader would have needed a JSON library.
 
 ## 12. Personal data
 

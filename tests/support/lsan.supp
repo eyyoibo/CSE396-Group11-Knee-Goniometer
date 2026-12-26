@@ -5,3 +5,5 @@ leak:libGLX
 leak:libdbus
 leak:libtbb
 leak:libopencv_core
+# OpenCV looks for USB photo cameras when it cannot find a file.
+leak:libgphoto2
