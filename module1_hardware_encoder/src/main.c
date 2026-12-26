@@ -90,6 +90,8 @@ static pcnt_unit_handle_t s_pcnt_unit_right = NULL;
 /* Bluetooth SPP connection state */
 static volatile uint32_t s_spp_handle = 0;
 static volatile bool s_client_connected = false;
+/* Set by a new connection, cleared with its first byte. */
+static volatile bool s_new_client = false;
 /* True while the SPP link reports congestion (ESP_SPP_CONG_EVT). Packets
  * produced meanwhile are skipped; the host detects the gap via seq_num. */
 static volatile bool s_spp_congested = false;
@@ -581,6 +583,13 @@ static void feed_command_byte(uint8_t byte)
     static size_t length = 0;
     static bool overflow = false;
 
+    /* The rest of a line that the previous client did not finish would change
+     * the first one of this client: "R5" and "R50" would mean 5 Hz. */
+    if (s_new_client) {
+        s_new_client = false;
+        length = 0;
+        overflow = false;
+    }
     if (byte == '\n' || byte == '\r') {
         line[length] = '\0';
         if (overflow) {
@@ -626,6 +635,7 @@ static void spp_event_handler(esp_spp_cb_event_t event, esp_spp_cb_param_t *para
             s_spp_handle = param->srv_open.handle;
             s_spp_congested = false;
             atomic_store(&s_writes_pending, 0);
+            s_new_client = true;
             s_client_connected = true;
             g_device_state = STATE_IDLE;
             recorder_link_changed();
