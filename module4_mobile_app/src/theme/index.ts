@@ -2,18 +2,22 @@
  * @file index.ts
  * @brief Design tokens: colours, type scale and spacing.
  *
- * The system font throughout, as in the team's first mobile app; bold
- * weights for values, tabular figures so read-outs do not jitter.
+ * Arial throughout, as in the desktop program; bold weights for values,
+ * tabular figures so read-outs do not jitter.
  */
 
 import { Platform, TextStyle } from 'react-native';
 
-import { palette } from './palette';
+import { palette, WEB_FONT } from './palette';
 
 export { palette } from './palette';
 
-/** Font family for SVG text (the web build would otherwise fall back to a serif). */
-export const svgFont = Platform.OS === 'web' ? 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif' : undefined;
+/**
+ * Font of all texts, also in drawings (svgFont). Android has no Arial and its licence does not
+ * allow us to bundle it, so Android keeps its system font (Roboto).
+ */
+export const font = Platform.select({ web: WEB_FONT, ios: 'Arial' });
+export const svgFont = font;
 
 const tabular: TextStyle['fontVariant'] = ['tabular-nums'];
 

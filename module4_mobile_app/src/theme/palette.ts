@@ -7,6 +7,9 @@
  * the first mobile app; the camera is lilac.
  */
 
+/** Font of the web build and of the embedded pages. Arial is not on every computer: Liberation Sans has the same widths. */
+export const WEB_FONT = 'Arial, "Liberation Sans", Helvetica, sans-serif';
+
 export const palette = {
   /** Screen background. */
   base: '#121212',
@@ -23,9 +26,10 @@ export const palette = {
   /** Notes and axis labels. */
   faint: '#888888',
 
-  left: '#00B4D8',
-  right: '#FF9800',
-  camera: '#CE93D8',
+  /** The colours of the curves are those of the desktop program (plot/chart_painter.hpp). */
+  left: '#1AA3D9',
+  right: '#D9822B',
+  camera: '#E0508C',
 
   ok: '#4CAF50',
   warn: '#FFB74D',
@@ -47,13 +51,4 @@ export const palette = {
   bannerOk: '#2E7D32',
   bannerWait: '#F57C00',
   bannerBad: '#C62828',
-} as const;
-
-export type PaletteKey = keyof typeof palette;
-
-/** Colour of an encoder or camera trace by name. */
-export const seriesColor = {
-  left: palette.left,
-  right: palette.right,
-  camera: palette.camera,
 } as const;

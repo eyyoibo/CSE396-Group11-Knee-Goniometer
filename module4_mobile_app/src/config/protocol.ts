@@ -21,7 +21,6 @@ export const DEG_PER_COUNT = 360 / COUNTS_PER_REV;
 
 /** Telemetry transmission rate. */
 export const TX_FREQ_HZ = 50;
-export const TX_PERIOD_MS = 1000 / TX_FREQ_HZ;
 
 /** Control commands: Z = zero, S = start streaming, P = pause streaming. */
 export type Command = 'Z' | 'S' | 'P';

@@ -2,9 +2,8 @@
  * @file MotionScreen.tsx
  * @brief Camera, 2D / 3D simulation and the encoder-camera comparison.
  *
- * The camera picture (with the MediaPipe HUD), the 2D figure and the 3D
- * character all move from the same pose: every landmark follows the camera,
- * the knee angle is measured. Below them, Module 2's comparison panel:
+ * The camera picture, the 2D figure and the 3D figure all show the same person:
+ * the body follows the camera, the knees the encoders. Below them, Module 2's comparison panel:
  * current encoder and camera angle of the measured leg, MAE / RMSE / bias
  * over the last 5 s, session Bland-Altman bias and limits of agreement,
  * the peak discrepancy at maximum flexion and the ankle angle.
@@ -13,16 +12,19 @@
  */
 
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { CameraGuide } from '../components/camera/CameraGuide';
 import { CameraView } from '../components/camera/CameraView';
 import { BlandAltmanPlot } from '../components/charts/BlandAltmanPlot';
-import { Model3DView } from '../components/sim/Model3DView';
-import { StickFigure2D } from '../components/sim/StickFigure2D';
+import { Figure2D } from '../components/figure/Figure2D';
+import { LiveFigure3D } from '../components/figure/Figure3D';
+import { ViewSwitch } from '../components/figure/ViewSwitch';
 import { Button, Notice, Panel, Segmented, Stat, ToggleRow } from '../components/ui/primitives';
+import { Text } from '../components/ui/Text';
 import { errorGrade } from '../comparison/agreement';
 import { SMOOTHING_LABELS, Smoothing } from '../pose/filters';
-import { LATENCY_MAX_MS } from '../settings/settings';
+import { FigureKind, LATENCY_MAX_MS } from '../settings/settings';
 import { CameraSource, useMotion } from '../state/MotionContext';
 import { useTelemetry } from '../state/TelemetryContext';
 import { palette, space, type } from '../theme';
@@ -44,13 +46,17 @@ const deg = (v: number, signed = false, digits = 1) => {
 
 export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
   const { source, setSource, snapshot, camera, updateCamera, resetComparison, sessionPairs, status } = useMotion();
-  const { connectionState, isStreaming, client, setManualKnee } = useTelemetry();
-  const { width } = useWindowDimensions();
-  const [simView, setSimView] = useState<'2d' | '3d'>('3d');
+  const { connectionState, isStreaming, isRecording, client, setManualKnee, settings, updateSettings } = useTelemetry();
+  const { width, height } = useWindowDimensions();
   const [showPlot, setShowPlot] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
 
-  const stageHeight = Math.round(Math.min(420, (width - 2 * space.l) * 0.75));
+  /** A phone held sideways shows the camera beside the figure. */
+  const wide = width > height;
+  const stageHeight = Math.round(wide
+    ? Math.min(420, Math.max(220, height * 0.62))
+    : Math.min(420, (width - 2 * space.l) * 0.9));
   const { latest, window: win, session } = snapshot;
   const cameraAngle = latest?.kneeSmooth ?? Number.NaN;
   const diff = snapshot.pairedDiff;
@@ -59,21 +65,33 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <Segmented<CameraSource>
-        testID="camera-source"
-        value={source}
-        onChange={setSource}
-        options={[
-          { value: 'off', label: 'Off' },
-          { value: 'phone', label: 'Phone camera' },
-          { value: 'simulated', label: 'Simulated' },
-        ]}
-      />
+      <View style={wide && styles.sources}>
+        <View style={wide && styles.half}>
+          <Segmented<CameraSource>
+            testID="camera-source"
+            value={source}
+            onChange={setSource}
+            disabled={isRecording}
+            options={[
+              { value: 'off', label: 'Off' },
+              { value: 'phone', label: 'Phone camera' },
+              { value: 'simulated', label: 'Simulated' },
+            ]}
+          />
+        </View>
+        <Button label="Camera guide" kind="quiet" onPress={() => setShowGuide(true)} style={styles.guide}
+          testID="open-camera-guide" accessibilityHint="Where the camera has to stand" />
+      </View>
+      {isRecording && (
+        <Text style={type.small}>A recording is running: its camera and the values below stay as they are until it ends.</Text>
+      )}
+      {showGuide && <CameraGuide onClose={() => setShowGuide(false)} />}
       {source !== 'off' && !(connected && isStreaming) && (
         <Notice tone="info" text="Start the encoder stream on the Dashboard tab to compare the camera with the encoders." />
       )}
 
-      <Panel flush style={styles.stage}>
+      <View style={wide ? styles.sideBySide : styles.below}>
+      <Panel flush style={[styles.stage, wide && styles.half]}>
         {active ? <CameraView height={stageHeight} /> : <View style={{ height: stageHeight }} />}
         {source !== 'off' && (
           <View style={styles.stageFooter}>
@@ -90,25 +108,39 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
 
       <Panel
         flush
-        title="Simulation"
+        style={[styles.stage, wide && styles.half]}
+        title="Figure"
         aside={(
-          <View style={styles.simSwitch}>
-            <Segmented<'2d' | '3d'>
-              value={simView}
-              onChange={setSimView}
-              options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]}
-            />
+          <View style={styles.switches}>
+            <View style={styles.simSwitch}>
+              <Segmented<FigureKind>
+                testID="figure-kind"
+                value={settings.figure}
+                onChange={(figure) => updateSettings({ figure })}
+                options={[{ value: '2d', label: '2D' }, { value: '3d', label: '3D' }]}
+              />
+            </View>
+            <ViewSwitch />
           </View>
         )}
       >
-        {active && simView === '2d' && (
-          <StickFigure2D height={stageHeight} onDragKnee={connected && client.supportsManualKnee ? setManualKnee : undefined} />
+        {active && settings.figure === '2d' && (
+          <Figure2D height={stageHeight} onDragKnee={connected && client.supportsManualKnee ? setManualKnee : undefined} />
         )}
-        {active && simView === '3d' && <Model3DView height={stageHeight} testID="sim-3d" />}
+        {active && settings.figure === '3d' && <LiveFigure3D height={stageHeight} />}
         {!active && <View style={{ height: stageHeight }} />}
+        <View style={styles.posture}>
+          <Segmented<'standing' | 'sitting'>
+            testID="posture"
+            value={settings.sitting ? 'sitting' : 'standing'}
+            onChange={(posture) => updateSettings({ sitting: posture === 'sitting' })}
+            options={[{ value: 'standing', label: 'Standing' }, { value: 'sitting', label: 'Sitting' }]}
+          />
+        </View>
       </Panel>
+      </View>
 
-      <Panel title="Encoder and camera" aside={<Button label="Reset" kind="quiet" onPress={resetComparison} />}>
+      <Panel title="Encoder and camera" aside={<Button label="Reset" kind="quiet" onPress={resetComparison} disabled={isRecording} />}>
         <View style={styles.compareRow} testID="compare-now">
           <Stat label={`Encoder ${latest?.side ?? ''}`.trim()} value={deg(snapshot.encoderNow)}
             color={latest?.side === 'right' ? palette.right : palette.left} />
@@ -138,7 +170,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
           Green under 3°, amber 3–6°, red over 6°. Metrics use the
           {camera.metricsOn === 'raw' ? ' raw camera angle.' : ' smoothed camera angle (raise the latency by about 100 ms).'}
         </Text>
-        <Button label={showPlot ? 'Hide Bland–Altman plot' : 'Show Bland–Altman plot'} onPress={() => setShowPlot((v) => !v)}
+        <Button label={showPlot ? 'Hide Bland-Altman plot' : 'Show Bland-Altman plot'} onPress={() => setShowPlot((v) => !v)}
           style={styles.plotButton} />
         {pairs !== null && <BlandAltmanPlot encoder={pairs.encoder} camera={pairs.camera} testID="bland-altman" />}
       </Panel>
@@ -151,6 +183,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
             <Text style={type.label}>Measured leg</Text>
             <Segmented
               value={camera.legMode}
+              disabled={isRecording}
               onChange={(legMode) => updateCamera({ legMode })}
               options={[{ value: 'auto', label: 'Auto' }, { value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }]}
             />
@@ -158,6 +191,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
             <Text style={type.label}>Smoothing</Text>
             <Segmented<Smoothing>
               value={camera.smoothing}
+              disabled={isRecording}
               onChange={(smoothing) => updateCamera({ smoothing })}
               options={(Object.keys(SMOOTHING_LABELS) as Smoothing[]).map((s) => ({ value: s, label: SMOOTHING_LABELS[s].split(' ')[0] }))}
             />
@@ -165,7 +199,7 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
             <Text style={type.label}>{`Latency compensation: ${camera.latencyMs} ms`}</Text>
             <View style={styles.stepper}>
               {[-20, -5, 5, 20].map((d) => (
-                <Button key={d} label={`${d > 0 ? '+' : '−'}${Math.abs(d)}`} kind="secondary" style={styles.stepButton}
+                <Button key={d} label={`${d > 0 ? '+' : '−'}${Math.abs(d)}`} kind="secondary" style={styles.stepButton} disabled={isRecording}
                   onPress={() => updateCamera({ latencyMs: Math.max(0, Math.min(LATENCY_MAX_MS, camera.latencyMs + d)) })} />
               ))}
             </View>
@@ -173,17 +207,20 @@ export const MotionScreen: React.FC<{ active: boolean }> = ({ active }) => {
             <Text style={type.label}>Metrics on</Text>
             <Segmented
               value={camera.metricsOn}
+              disabled={isRecording}
               onChange={(metricsOn) => updateCamera({ metricsOn })}
               options={[{ value: 'raw', label: 'Raw angle' }, { value: 'smoothed', label: 'Smoothed angle' }]}
             />
             <Text style={type.label}>Phone camera</Text>
             <Segmented
               value={camera.facing}
+              disabled={isRecording}
               onChange={(facing) => updateCamera({ facing })}
-              options={[{ value: 'environment', label: 'Back' }, { value: 'user', label: 'Front' }]}
+              options={[{ value: 'environment', label: 'Back camera' }, { value: 'user', label: 'Front camera' }]}
             />
             <Segmented
               value={camera.model}
+              disabled={isRecording}
               onChange={(model) => updateCamera({ model })}
               options={[{ value: 'lite', label: 'Lite model (faster)' }, { value: 'full', label: 'Full model' }]}
             />
@@ -211,6 +248,13 @@ const styles = StyleSheet.create({
     paddingBottom: space.xxl,
     gap: space.m,
   },
+  sources: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  guide: {
+    alignSelf: 'flex-end',
+  },
   stage: {
     marginBottom: 0,
   },
@@ -220,8 +264,26 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: palette.line,
   },
+  sideBySide: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.m,
+  },
+  below: {
+    gap: space.m,
+  },
+  half: {
+    flex: 1,
+  },
+  posture: {
+    padding: space.s,
+  },
+  switches: {
+    flexDirection: 'row',
+    gap: space.s,
+  },
   simSwitch: {
-    width: 150,
+    width: 96,
   },
   compareRow: {
     flexDirection: 'row',

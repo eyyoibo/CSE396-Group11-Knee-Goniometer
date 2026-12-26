@@ -33,16 +33,20 @@ function squatPhase(timeMs: number, periodMs: number): number {
   return (1 - Math.cos((2 * Math.PI * timeMs) / periodMs)) / 2;
 }
 
-/** Left/right knee angles (true curve plus noise) at the given time. */
+/**
+ * Left/right knee angles (true curve plus noise) at the given time. Each leg
+ * stops at `standFromMs`, a time at which the squat ends.
+ */
 export function simulateKneeAngles(
   timeMs: number,
   profile: MotionProfile = DEFAULT_MOTION,
   random: () => number = Math.random,
+  standFromMs = Number.POSITIVE_INFINITY,
 ): { left: number; right: number } {
   const noise = () => (random() * 2 - 1) * profile.noiseDeg;
-  const left = profile.maxFlexionDeg * squatPhase(timeMs, profile.periodMs);
+  const left = profile.maxFlexionDeg * squatPhase(Math.min(timeMs, standFromMs), profile.periodMs);
   const right = profile.maxFlexionDeg
     * profile.rightAmplitudeRatio
-    * squatPhase(timeMs - profile.rightLagMs, profile.periodMs);
+    * squatPhase(Math.min(timeMs - profile.rightLagMs, standFromMs), profile.periodMs);
   return { left: left + noise(), right: right + noise() };
 }

@@ -45,6 +45,11 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings([1, 2])).toEqual(DEFAULT_SETTINGS);
   });
 
+  it('keeps how the figures are looked at', () => {
+    expect(sanitizeSettings({ figure: '2d', fromFront: true })).toEqual({ ...DEFAULT_SETTINGS, figure: '2d', fromFront: true });
+    expect(sanitizeSettings({ figure: '4d', fromFront: 'yes' })).toEqual(DEFAULT_SETTINGS);
+  });
+
   it('keeps valid fields and replaces invalid ones', () => {
     expect(sanitizeSettings({
       autoConnect: true,

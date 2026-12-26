@@ -67,14 +67,18 @@ WebAssembly.
 | `comparison/agreement.ts`, `LiveComparison.ts` | `core/src/agreement.c`, `comparison.c` |
 | `pose/filters.ts`, `kneeAngles.ts` (now `LegTracker.ts`) | `core/src/angles.c`, `filters.c`, `visibility.c` |
 | `recording/csv.ts`: writing rows | `core/src/session_csv.c` |
+| `sim/figure2d.ts` (removed) | `core/src/side_pose.c`, `figure2d.c`: the same pose and drawing as the desktop |
+| `sim/retarget.ts`, `web/sim3d.ts` with three.js (removed) | `module2_desktop/src/view3d/*.c` and its shaders, as WebAssembly in the page |
+| `pose/syntheticPose.ts` (removed) | `core/src/synthetic.c` |
+| new: `telemetry/Zeroing.ts`, `movement/`, `recording/report.ts` | `core/src/zeroing.c`, `movement*.c`, `core/report/` |
 
 These files keep their classes, so the screens did not change; inside they call C.
 Still TypeScript:
 
-- `web/*.ts`, `sim/retarget.ts` and `flexionAngle()` in `kneeAngles.ts`: they run in a web
-  view, which cannot reach JNI
+- `web/*.ts` and `flexionAngle()` in `kneeAngles.ts`: they run in a web view, which cannot
+  reach JNI. The 3D page repeats only the WebGL calls of `scene_renderer.cpp`
 - what libkg has no function for: chart series, session clock, reading a CSV back,
-  statistics of a recording, session names, the synthetic pose, the error messages
+  statistics of a recording, session names, persons, the error messages
 
 ### Python tests on the C code
 
@@ -183,6 +187,10 @@ needs its libraries at run time: on Windows start it from an MSYS2 UCRT64 shell 
 | Pair of a camera frame and the newest packet | - | may come one packet later | the same pair; the old times were rounded to 0.0002 ms |
 | Camera samples that wait for a packet | no limit | 256, then new ones are refused | no hidden allocation |
 | Link health after a change of the data source | that of the old source until connecting | empty at once | the state belongs to the new parser |
+| 2D and 3D figure | own geometry, a character that could be turned freely | those of the desktop program, from the side or from the front | one calculation, one place |
+| Zero | sent when the button was held for a second | sent only while both knees keep still, then checked | a moving knee gave a wrong zero |
+| Start | began a recording too | only the stream; Record is a button of its own | as on the desktop |
+| App in the background | a recording went on as long as the system let it | ended and saved | nothing is lost if the system stops the app |
 | Expo Go | ran the app with the mock ESP32 | cannot run it | it has no way to load C code. Use the APK, a development build or `npx expo start --web` |
 
 One bug was found in the app and fixed in its own commit: the live Bland-Altman plot kept
@@ -281,6 +289,10 @@ Nothing is copied into the repository.
   APK (both processor types contain `libkgmobile.so`) and called every C function from a JVM
   on a computer; the browser version was tried with the simulator and the simulated camera.
   `KneeGoniometerModule.kt`, which receives the arrays from JavaScript, has only been compiled.
+- New in the app and tried only in the browser: 3D figure (its speed on a phone is unknown),
+  movements, persons, zeroing, reports. The share sheet, the file picker, the module that keeps
+  the screen on and the end of a recording in the background exist only on a phone. The Kotlin
+  code of these parts has not been compiled yet.
 
 ### To test by hand
 

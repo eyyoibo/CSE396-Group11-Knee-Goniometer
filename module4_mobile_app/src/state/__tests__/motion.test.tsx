@@ -7,14 +7,15 @@
 import { act } from '@testing-library/react-native';
 import React from 'react';
 
+import { BodyState, Pose } from '../../../modules/knee-goniometer';
+import { BodyUpdate } from '../../figure/BodyTracker';
+import { simulatedFrame } from '../../figure/simulatedCamera';
 import { LANDMARK_COUNT } from '../../pose/landmarks';
-import { syntheticPose } from '../../pose/syntheticPose';
 import { actAsync, advance, renderWithMotion } from '../../testing/renderWithTelemetry';
-import { PoseUpdate } from '../MotionContext';
 
 /** The message the camera page posts for a pose (see web/poseCamera.ts). */
 function poseMessage(left: number, right: number, t: number) {
-  const f = syntheticPose(left, right, { timestampMs: t });
+  const f = simulatedFrame(left, right, t);
   const lm: number[] = [];
   const wl: number[] = [];
   f.image.forEach((p) => lm.push(p.x, p.y, p.z, p.visibility));
@@ -82,6 +83,7 @@ describe('simulated camera', () => {
   it('records the camera columns and the session agreement', async () => {
     const r = await streamingAt(45, { subject: 'P01', task: 'squat' });
     await actAsync(() => r.motion().setSource('simulated'));
+    await actAsync(() => r.telemetry().startRecording());
     await advance(2000);
     let saved = null as Awaited<ReturnType<ReturnType<typeof r.telemetry>['endSession']>>;
     await act(async () => {
@@ -121,6 +123,43 @@ describe('phone camera messages', () => {
     await advance(300);
     expect(r.motion().snapshot.noPerson).toBe(true);
     expect(r.motion().snapshot.latest?.valid).toBe(false);
+    expect(r.motion().snapshot.latest?.ankle).toBeNaN();
+  });
+
+  it('shows no old angles when the camera stands still', async () => {
+    const r = await streamingAt(70);
+    const updates: BodyUpdate[] = [];
+    await actAsync(() => {
+      r.motion().subscribeBody((u) => updates.push(u));
+    });
+    await actAsync(() => r.motion().setSource('phone'));
+    await advance(3000); // the model is loading: this is not standing still
+    expect(r.motion().snapshot.stands).toBe(false);
+    await actAsync(() => r.motion().handleCameraMessage({ type: 'status', state: 'ready' }));
+    const film = async () => {
+      for (let i = 0; i < 20; i += 1) {
+        await actAsync(() => r.motion().handleCameraMessage(poseMessage(73, 20, Date.now() - 40)));
+        await advance(33);
+      }
+    };
+    await film();
+    await advance(700);
+    expect(r.motion().snapshot).toMatchObject({ stands: false, latest: { side: 'left' } });
+    expect(r.motion().snapshot.window.n).toBeGreaterThan(0);
+
+    await advance(1000);
+    const { snapshot } = r.motion();
+    expect(snapshot).toMatchObject({ stands: true, noPerson: false, fps: 0, pairedDiff: Number.NaN });
+    expect(snapshot.latest).toMatchObject({ valid: false, kneeRaw: Number.NaN, kneeSmooth: Number.NaN, ankle: Number.NaN });
+    expect(snapshot.encoderNow).toBeCloseTo(70, 0); // the board goes on
+    expect(updates[updates.length - 1].note).toBe('The camera sends no pictures.');
+    await advance(4500);
+    expect(r.motion().snapshot.window.n).toBe(0); // "Last 5 seconds"
+
+    await film();
+    await advance(300);
+    expect(r.motion().snapshot.stands).toBe(false);
+    expect(r.motion().snapshot.latest?.kneeRaw).toBeCloseTo(73, 3);
   });
 
   it('drops malformed messages and messages that arrive while the camera is off', async () => {
@@ -139,24 +178,25 @@ describe('phone camera messages', () => {
 describe('pose feed of the figures', () => {
   it('follows the camera body and takes the knees from the encoder', async () => {
     const r = await streamingAt(30);
-    const updates: PoseUpdate[] = [];
+    const updates: BodyUpdate[] = [];
+    const last = () => updates[updates.length - 1];
     let off = () => {};
     await actAsync(() => {
-      off = r.motion().subscribePose((u) => updates.push(u));
+      off = r.motion().subscribeBody((u) => updates.push(u));
     });
-    expect(updates[0].fromCamera).toBe(false); // built from the encoders
-    expect(updates[0].encoder.left).toBeCloseTo(30, 1);
+    expect(updates[0].frame).toBeNull(); // built from the encoders
+    expect(updates[0].labels[0]).toBeCloseTo(30, 1);
 
     await actAsync(() => r.motion().setSource('simulated'));
-    await advance(200);
-    const last = updates[updates.length - 1];
-    expect(last.fromCamera).toBe(true);
-    expect(last.measuredSide).toBe('left');
-    expect(last.kneeOverride?.left).toBeCloseTo(30, 1);
+    await advance(1000);
+    expect(last().pose[Pose.state]).toBe(BodyState.tracking);
+    expect(last().measuredSide).toBe('left');
+    expect(last().labels[0]).toBeCloseTo(30, 1);
+    expect(last().cameraKnee[0]).toBeCloseTo(32, 0);
 
     await actAsync(() => r.motion().updateCamera({ kneesFromEncoder: false }));
     await advance(100);
-    expect(updates[updates.length - 1].kneeOverride).toBeNull();
+    expect(last().cameraKnee[0]).toBeNaN();
 
     const count = updates.length;
     off();

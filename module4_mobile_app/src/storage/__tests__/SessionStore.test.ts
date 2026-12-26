@@ -207,7 +207,7 @@ describe.each<[string, () => SessionStore]>([
     const store = create();
     await expect(store.loadSamples('../settings')).rejects.toThrow('Invalid session id');
     await expect(store.remove('../settings')).rejects.toThrow('Invalid session id');
-    expect(() => store.fileUri('session_1/../../x')).toThrow('Invalid session id');
+    await expect(store.loadCsv('session_1/../../x')).rejects.toThrow('Invalid session id');
   });
 });
 
@@ -217,11 +217,23 @@ describe('FileSessionStore files', () => {
   it('writes the CSV and the index into the sessions folder', async () => {
     const store = new FileSessionStore();
     await store.save(summary(ID_A, 1000), SAMPLES);
-    const uri = store.fileUri(ID_A);
-
-    expect(uri).toBe(`${DIR}/${ID_A}.csv`);
-    expect(fsMock.__files.get(uri)).toMatch(/^timestamp_ms,seq,/);
+    expect(fsMock.__files.get(`${DIR}/${ID_A}.csv`)).toMatch(/^timestamp_ms,seq,/);
+    expect(await store.loadCsv(ID_A)).toBe(fsMock.__files.get(`${DIR}/${ID_A}.csv`));
     expect(indexIds()).toEqual([ID_A]);
+  });
+
+  it('writes person, task and results beside the CSV and deletes them with it', async () => {
+    const store = new FileSessionStore();
+    await store.save({ ...summary(ID_A, 1000), subject: 'KG-01', profileId: 'b7c1', task: 'SQUAT' }, SAMPLES);
+    const path = `${DIR}/${ID_A}.json`;
+    expect(JSON.parse(fsMock.__files.get(path)!)).toMatchObject({ profile: { id: 'b7c1', code: 'KG-01' }, summary: { rows: 2 } });
+
+    // A lost index does not lose the person.
+    fsMock.__files.delete(INDEX);
+    const again = new FileSessionStore();
+    expect((await again.list())[0]).toMatchObject({ subject: 'KG-01', profileId: 'b7c1', task: 'SQUAT' });
+    await again.remove(ID_A);
+    expect(fsMock.__files.has(path)).toBe(false);
   });
 
   it('leaves no temporary index file behind', async () => {

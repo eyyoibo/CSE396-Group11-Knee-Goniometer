@@ -4,11 +4,11 @@
  *        HTML document for the web views.
  */
 
-import { palette } from '../theme/palette';
+import { palette, WEB_FONT } from '../theme/palette';
 
 const BASE_CSS = `
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-  background: ${palette.base}; -webkit-user-select: none; user-select: none;
+  background: ${palette.base}; font-family: ${WEB_FONT}; -webkit-user-select: none; user-select: none;
   -webkit-tap-highlight-color: transparent; }
 canvas { display: block; }
 #stage { position: fixed; inset: 0; }

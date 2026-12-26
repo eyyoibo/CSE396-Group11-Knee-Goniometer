@@ -44,4 +44,7 @@ export interface DataSource {
 
   /** Simulator only: hold both knees at an angle (dragging the figure), null = automatic motion. */
   setManualKnee?(angleDeg: number | null): void;
+
+  /** Simulator only: the person finishes the squat and then stands still, until false. */
+  setStanding?(standing: boolean): void;
 }

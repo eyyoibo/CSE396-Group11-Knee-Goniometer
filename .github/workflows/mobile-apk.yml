@@ -56,15 +56,9 @@ jobs:
         run: npm run verify
 
       - name: Call every C function from the JVM
-        working-directory: module4_mobile_app/modules/knee-goniometer/android
         run: |
-          cmake -S . -B "$RUNNER_TEMP/kgmobile" \
-            -DCMAKE_C_FLAGS="-I$JAVA_HOME/include -I$JAVA_HOME/include/linux"
-          cmake --build "$RUNNER_TEMP/kgmobile"
-          kotlinc src/main/java/expo/modules/kneegoniometer/LibKg.kt check/JniCheck.kt \
-            -include-runtime -d "$RUNNER_TEMP/check.jar"
-          java -Xcheck:jni -Djava.library.path="$RUNNER_TEMP/kgmobile" \
-            -cp "$RUNNER_TEMP/check.jar" expo.modules.kneegoniometer.JniCheckKt
+          sudo apt-get install -y --no-install-recommends zlib1g-dev
+          sh scripts/check-jni.sh
 
       - name: Generate the Android project
         run: npx expo prebuild --platform android --no-install

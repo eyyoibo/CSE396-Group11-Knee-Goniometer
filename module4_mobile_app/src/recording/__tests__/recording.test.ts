@@ -7,7 +7,8 @@ import { TelemetryData } from '../../protocol/packet';
 import { CSV_COLUMNS, csvToSamples, samplesToCsv, sessionId } from '../csv';
 import { SessionRecorder } from '../SessionRecorder';
 import { DEFAULT_MOTION, simulateKneeAngles } from '../../data/motion';
-import { minMaxDecimate, summarizeLeg } from '../sessionStats';
+import { minMaxDecimate } from '../sessionStats';
+import { agreementSummary, calculateSummary, legSummary } from '../summary';
 import { SessionSample } from '../types';
 
 const sample = (i: number, left = i, right = i / 2): SessionSample => ({
@@ -84,14 +85,21 @@ describe('session CSV', () => {
   });
 });
 
-describe('summarizeLeg', () => {
-  it('computes min, max, mean and ROM, ignoring invalid values', () => {
-    expect(summarizeLeg([10, 100, Number.NaN, 40])).toEqual({ min: 10, max: 100, mean: 50, rom: 90 });
+describe('results of libkg', () => {
+  const camera = (i: number, angle: number, validFlag: 0 | 1 = 1): SessionSample => (
+    { ...sample(i, 10 * i), cameraSide: 'left', cameraAngle: angle, cameraAnkle: 0, visibility: 1, validFlag });
+
+  it('has min, max, mean and ROM of a leg, without invalid values', () => {
+    const results = calculateSummary([10, 100, Number.NaN, 40].map((left, i) => sample(i, left, Number.NaN)));
+    expect(legSummary(results, 0)).toEqual({ min: 10, max: 100, mean: 50, rom: 90 });
+    expect(legSummary(results, 1)).toBeNull();
+    expect(legSummary(calculateSummary([]), 0)).toBeNull();
   });
 
-  it('returns null without valid values', () => {
-    expect(summarizeLeg([])).toBeNull();
-    expect(summarizeLeg([Number.NaN])).toBeNull();
+  it('compares the camera with the encoder of the measured leg', () => {
+    const stats = agreementSummary(calculateSummary([camera(1, 12), camera(2, 23), camera(3, 99, 0)]));
+    expect(stats).toMatchObject({ n: 2, bias: 2.5, peakFlexion: 20, peakDiscrepancy: 3 });
+    expect(agreementSummary(calculateSummary([sample(1)]))).toBeNull();
   });
 });
 

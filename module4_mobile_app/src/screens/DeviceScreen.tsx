@@ -11,9 +11,10 @@
  */
 
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button, Field, Notice, Panel, Row, Segmented, ToggleRow } from '../components/ui/primitives';
+import { Text } from '../components/ui/Text';
 import {
   DEFAULT_DEVICE_SETTINGS,
   DeviceSettings,
@@ -62,7 +63,7 @@ export function parseDraft(d: Draft): DeviceSettings {
 }
 
 const DeviceSettingsPanel: React.FC = () => {
-  const { settings, updateSettings, deviceSettings, applyDeviceSettings, connectionState } = useTelemetry();
+  const { settings, updateSettings, deviceSettings, applyDeviceSettings, connectionState, isRecording, isZeroing } = useTelemetry();
   /** What the user typed; null follows the stored values (they load after the first render). */
   const [edits, setEdits] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,7 @@ const DeviceSettingsPanel: React.FC = () => {
       setEdits(null);
       setResult({
         ok: true,
-        text: `Applied: ${parsed.rateHz} Hz, filter ${parsed.filterNs} ns, ratio ${parsed.ratio}. Not stored on the ESP32.`,
+        text: `Applied: ${parsed.rateHz} Hz, filter ${parsed.filterNs} ns, ratio ${parsed.ratio}. The app sends them again after every connection. Stand with both knees straight and press Zero.`,
       });
     } catch (e) {
       setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -137,10 +138,15 @@ const DeviceSettingsPanel: React.FC = () => {
       <View style={styles.actions}>
         <Button label="Defaults" kind="secondary" onPress={() => set(toDraft(DEFAULT_DEVICE_SETTINGS))} style={styles.flex} />
         <Button label="Apply to device" kind="primary" onPress={apply} busy={busy}
-          disabled={!connected || problem !== null} style={styles.flex2} testID="apply-settings" />
+          disabled={!connected || problem !== null || isRecording || isZeroing} style={styles.flex2} testID="apply-settings" />
       </View>
       {!connected && <Text style={[type.small, styles.help]}>Connect first; the values are sent to the running firmware.</Text>}
-      {result !== null && <Notice tone={result.ok ? 'ok' : 'bad'} text={result.text} testID="apply-result" />}
+      {isRecording && <Text style={[type.small, styles.help]}>Not while recording: the angles would change in the middle of the file.</Text>}
+      {result !== null && (
+        <View style={styles.result}>
+          <Notice tone={result.ok ? 'ok' : 'bad'} text={result.text} testID="apply-result" />
+        </View>
+      )}
       <Text style={[type.small, styles.help]}>
         {`Device now: ${deviceSettings.rateHz} Hz, filter ${deviceSettings.filterNs} ns, ratio ${deviceSettings.ratio}, `
           + `L ${deviceSettings.leftDirection > 0 ? '+1' : '−1'} R ${deviceSettings.rightDirection > 0 ? '+1' : '−1'}, clamp ${deviceSettings.clamp ? 'on' : 'off'}`}
@@ -213,6 +219,9 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     gap: space.s,
+    marginTop: space.m,
+  },
+  result: {
     marginTop: space.m,
   },
   flex: {

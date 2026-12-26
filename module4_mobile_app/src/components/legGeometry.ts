@@ -1,20 +1,9 @@
 /**
- * Side-view leg used on the dashboard.
- * 0° is a straight leg. Flexion swings the shank and foot forward.
- * Negative angles are treated as 0° so the knee never bends backward.
+ * @file legGeometry.ts
+ * @brief Angles as they are shown: 0° is a straight leg, a negative angle is shown as 0°.
+ *
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
-
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export interface LegSegments {
-  hip: Point;
-  knee: Point;
-  ankle: Point;
-  toes: Point;
-}
 
 /** Degrees shown on screen. Invalid values stay invalid. Negatives become 0. */
 export function displayedFlexion(degrees: number): number {
@@ -46,29 +35,3 @@ export function displayedLegSummary(leg: LegReadout): LegReadout {
   };
 }
 
-/** Flexion used to pose the leg, limited to a bent knee that still fits the drawing. */
-export function poseFlexion(degrees: number, maxDeg = 150): number {
-  if (!Number.isFinite(degrees)) {
-    return 0;
-  }
-  return Math.min(maxDeg, Math.max(0, degrees));
-}
-
-/** Hip, knee, ankle and toes for a leg of the given pixel size. */
-export function legSegments(size: number, flexionDeg: number, maxDeg = 150): LegSegments {
-  const hip = { x: size / 2, y: size * 0.14 };
-  const thigh = size * 0.34;
-  const shank = size * 0.32;
-  const foot = size * 0.12;
-  const knee = { x: hip.x, y: hip.y + thigh };
-  const rad = (poseFlexion(flexionDeg, maxDeg) * Math.PI) / 180;
-  const ankle = {
-    x: knee.x + shank * Math.sin(rad),
-    y: knee.y + shank * Math.cos(rad),
-  };
-  const toes = {
-    x: ankle.x + foot * Math.cos(rad),
-    y: ankle.y - foot * Math.sin(rad),
-  };
-  return { hip, knee, ankle, toes };
-}

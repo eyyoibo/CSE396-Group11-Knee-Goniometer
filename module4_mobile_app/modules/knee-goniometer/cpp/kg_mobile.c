@@ -34,6 +34,10 @@ size_t kg_mobile_state_size(int kind)
         [KG_MOBILE_CAMERA] = sizeof(kg_mobile_camera_t),
         [KG_MOBILE_LOG] = sizeof(kg_mobile_log_t),
         [KG_MOBILE_BOARD] = sizeof(kg_mobile_board_t),
+        [KG_MOBILE_BODY] = sizeof(kg_mobile_body_t),
+        [KG_MOBILE_MOVEMENT] = sizeof(kg_mobile_movement_t),
+        [KG_MOBILE_SCORER] = sizeof(kg_mobile_scorer_t),
+        [KG_MOBILE_ZEROING] = sizeof(kg_mobile_zeroing_t),
     };
 
     return kind >= 0 && kind < KG_MOBILE_KINDS ? size[kind] : 0;
@@ -41,7 +45,7 @@ size_t kg_mobile_state_size(int kind)
 
 /* --------------------------------------------------------------------- time */
 
-static double to_seconds(kg_mobile_clock_t *clock, double ms)
+double kg_clock_seconds(kg_mobile_clock_t *clock, double ms)
 {
     if (!clock->set) {
         clock->origin_ms = floor(ms / ORIGIN_STEP_MS) * ORIGIN_STEP_MS;
@@ -144,14 +148,14 @@ void kg_mobile_link_init(kg_mobile_link_t *link, double rate_window_ms, int spac
 void kg_mobile_link_update(kg_mobile_link_t *link, double seq, double device_ms, double host_ms)
 {
     kg_link_stats_update(&link->stats, (uint32_t)seq, (uint32_t)device_ms,
-                         to_seconds(&link->clock, host_ms));
+                         kg_clock_seconds(&link->clock, host_ms));
 }
 
 void kg_mobile_link_snapshot(kg_mobile_link_t *link, double now_ms, double *out)
 {
     kg_link_snapshot_t snapshot;
 
-    kg_link_stats_snapshot(&link->stats, to_seconds(&link->clock, now_ms), &snapshot);
+    kg_link_stats_snapshot(&link->stats, kg_clock_seconds(&link->clock, now_ms), &snapshot);
     out[KG_MOBILE_LINK_RATE_HZ] = snapshot.rate_hz;
     out[KG_MOBILE_LINK_RECEIVED] = (double)snapshot.received;
     out[KG_MOBILE_LINK_LOST] = (double)snapshot.lost;
@@ -160,6 +164,29 @@ void kg_mobile_link_snapshot(kg_mobile_link_t *link, double now_ms, double *out)
     out[KG_MOBILE_LINK_SPACING_MEAN_MS] = snapshot.spacing_mean_ms;
     out[KG_MOBILE_LINK_SPACING_MAX_MS] = snapshot.spacing_max_ms;
     out[KG_MOBILE_LINK_AGE_S] = snapshot.age_s;
+}
+
+/* ---------------------------------------------------------- setting the zero */
+
+void kg_mobile_zeroing_start(kg_mobile_zeroing_t *zeroing, double now_ms)
+{
+    memset(zeroing, 0, sizeof(*zeroing));
+    kg_zeroing_start(&zeroing->zeroing, kg_clock_seconds(&zeroing->clock, now_ms));
+}
+
+int kg_mobile_zeroing_packet(kg_mobile_zeroing_t *zeroing, double now_ms, int left_count,
+                             int right_count, double left_deg, double right_deg)
+{
+    const int32_t count[2] = { left_count, right_count };
+    const double angle[2] = { left_deg, right_deg };
+
+    return (int)kg_zeroing_packet(&zeroing->zeroing, kg_clock_seconds(&zeroing->clock, now_ms),
+                                  count, angle);
+}
+
+int kg_mobile_zeroing_tick(kg_mobile_zeroing_t *zeroing, double now_ms)
+{
+    return (int)kg_zeroing_tick(&zeroing->zeroing, kg_clock_seconds(&zeroing->clock, now_ms));
 }
 
 /* --------------------------------------------------------------- comparison */
@@ -177,7 +204,7 @@ void kg_mobile_history_init(kg_mobile_history_t *history, double keep_ms, int of
 double kg_mobile_history_add(kg_mobile_history_t *history, double host_ms, double device_ms,
                              double left_deg, double right_deg)
 {
-    double t = to_seconds(&history->clock, host_ms);
+    double t = kg_clock_seconds(&history->clock, host_ms);
 
     t = kg_encoder_history_add(&history->history, t, (uint32_t)device_ms, left_deg, right_deg);
     return to_ms(&history->clock, t);
@@ -185,7 +212,7 @@ double kg_mobile_history_add(kg_mobile_history_t *history, double host_ms, doubl
 
 double kg_mobile_history_value_at(kg_mobile_history_t *history, double t_ms, int side)
 {
-    return kg_encoder_history_value_at(&history->history, to_seconds(&history->clock, t_ms),
+    return kg_encoder_history_value_at(&history->history, kg_clock_seconds(&history->clock, t_ms),
                                        (kg_side_t)side);
 }
 
@@ -202,7 +229,7 @@ void kg_mobile_pairer_init(kg_mobile_pairer_t *pairer, double max_wait_ms)
 
 void kg_mobile_pairer_push(kg_mobile_pairer_t *pairer, double t_ms, int side, double camera_deg)
 {
-    kg_camera_pairer_push(&pairer->pairer, to_seconds(&pairer->clock, t_ms), (kg_side_t)side,
+    kg_camera_pairer_push(&pairer->pairer, kg_clock_seconds(&pairer->clock, t_ms), (kg_side_t)side,
                           camera_deg);
 }
 
@@ -251,7 +278,7 @@ int kg_mobile_pair(kg_mobile_pairer_t *pairer, kg_mobile_history_t *history,
     int count = 0;
 
     share_clock(pairer, history);
-    now = to_seconds(&pairer->clock, now_ms);
+    now = kg_clock_seconds(&pairer->clock, now_ms);
     align_oldest(&pairer->pairer, newest);
     while (count < KG_PAIRER_CAPACITY
            && kg_camera_pairer_next(&pairer->pairer, &history->history, now, &pair)) {
@@ -291,7 +318,7 @@ void kg_mobile_window_init(kg_mobile_window_t *window, double window_ms)
 void kg_mobile_window_add(kg_mobile_window_t *window, double t_ms, double encoder_deg,
                           double camera_deg)
 {
-    kg_comparison_window_add(&window->window, to_seconds(&window->clock, t_ms), encoder_deg,
+    kg_comparison_window_add(&window->window, kg_clock_seconds(&window->clock, t_ms), encoder_deg,
                              camera_deg);
 }
 
@@ -522,4 +549,83 @@ int kg_mobile_csv_rows(const double *rows, int count, uint8_t *out, int capacity
         out[length++] = '\n';
     }
     return length;
+}
+
+/* ------------------------------------------------------------ whole session */
+
+int kg_mobile_csv_read(const uint8_t *text, int length, double *rows, int capacity)
+{
+    kg_session_reader_t reader;
+    kg_session_row_t row;
+    int count = 0;
+
+    if (length <= 0
+        || kg_session_reader_init(&reader, (const char *)text, (size_t)length) != KG_OK) {
+        return KG_ERR_FORMAT;
+    }
+    while (count < capacity && kg_session_reader_next(&reader, &row)) {
+        rows[KG_MOBILE_ROW_TIMESTAMP_MS] = row.timestamp_ms;
+        rows[KG_MOBILE_ROW_SEQ] = row.seq;
+        rows[KG_MOBILE_ROW_LEFT_COUNT] = row.left_count;
+        rows[KG_MOBILE_ROW_RIGHT_COUNT] = row.right_count;
+        rows[KG_MOBILE_ROW_LEFT_ANGLE] = row.left_angle;
+        rows[KG_MOBILE_ROW_RIGHT_ANGLE] = row.right_angle;
+        rows[KG_MOBILE_ROW_CAMERA_SIDE] = row.camera_side;
+        rows[KG_MOBILE_ROW_CAMERA_ANGLE] = row.camera_angle;
+        rows[KG_MOBILE_ROW_CAMERA_ANKLE] = row.camera_ankle;
+        rows[KG_MOBILE_ROW_VISIBILITY] = row.visibility;
+        rows[KG_MOBILE_ROW_VALID] = row.valid ? 1.0 : 0.0;
+        rows += KG_MOBILE_ROW_VALUES;
+        count++;
+    }
+    return count;
+}
+
+void kg_mobile_session_summary(const double *rows, int count, double *work, double *out)
+{
+    const size_t n = count > 0 ? (size_t)count : 0;
+    double *encoder = work + n * KG_MOBILE_ROW_VALUES;
+    double *camera = encoder + n;
+    kg_session_summary_t summary;
+    double *leg = out + KG_MOBILE_SUMMARY_LEGS;
+
+    for (size_t i = 0; i < n; i++) {
+        for (size_t column = 0; column < KG_MOBILE_ROW_VALUES; column++) {
+            work[column * n + i] = rows[i * KG_MOBILE_ROW_VALUES + column];
+        }
+    }
+    const kg_session_columns_t columns = {
+        .count = n,
+        .timestamp_ms = work + n * KG_MOBILE_ROW_TIMESTAMP_MS,
+        .seq = work + n * KG_MOBILE_ROW_SEQ,
+        .left_count = work + n * KG_MOBILE_ROW_LEFT_COUNT,
+        .right_count = work + n * KG_MOBILE_ROW_RIGHT_COUNT,
+        .left_angle = work + n * KG_MOBILE_ROW_LEFT_ANGLE,
+        .right_angle = work + n * KG_MOBILE_ROW_RIGHT_ANGLE,
+        .camera_side = work + n * KG_MOBILE_ROW_CAMERA_SIDE,
+        .camera_angle = work + n * KG_MOBILE_ROW_CAMERA_ANGLE,
+        .camera_ankle = work + n * KG_MOBILE_ROW_CAMERA_ANKLE,
+        .visibility = work + n * KG_MOBILE_ROW_VISIBILITY,
+        .valid = work + n * KG_MOBILE_ROW_VALID,
+    };
+
+    kg_session_pairs(&columns, encoder, camera);
+    kg_session_summary(&columns, encoder, camera, &summary);
+    out[KG_MOBILE_SUMMARY_ROWS] = (double)summary.rows;
+    out[KG_MOBILE_SUMMARY_DURATION_S] = summary.duration_s;
+    out[KG_MOBILE_SUMMARY_RATE_HZ] = summary.rate_hz;
+    out[KG_MOBILE_SUMMARY_LOST] = (double)summary.lost;
+    out[KG_MOBILE_SUMMARY_LOSS_PERCENT] = summary.loss_percent;
+    out[KG_MOBILE_SUMMARY_RESTARTS] = (double)summary.restarts;
+    out[KG_MOBILE_SUMMARY_CAMERA_SIDE] = summary.camera_side;
+    for (int side = 0; side < 2; side++, leg += 6) {
+        leg[0] = (double)summary.leg[side].count;
+        leg[1] = summary.leg[side].min;
+        leg[2] = summary.leg[side].max;
+        leg[3] = summary.leg[side].mean;
+        leg[4] = summary.leg[side].rom;
+        leg[5] = (double)summary.camera_pairs[side];
+    }
+    write_agreement(&summary.agreement, out + KG_MOBILE_SUMMARY_AGREEMENT);
+    out[KG_MOBILE_SUMMARY_VALUES - 1] = summary.agreement.peak_abs_discrepancy;
 }

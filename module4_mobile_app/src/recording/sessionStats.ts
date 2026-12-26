@@ -1,29 +1,9 @@
 /**
  * @file sessionStats.ts
- * @brief Session statistics and chart downsampling (pure functions).
+ * @brief What the charts of a recording show (pure functions).
  */
 
-import { LegSummary, SessionSample } from './types';
-
-/** Min / max / mean / ROM of the finite values; null if there are none. */
-export function summarizeLeg(values: readonly number[]): LegSummary | null {
-  let min = Infinity;
-  let max = -Infinity;
-  let sum = 0;
-  let count = 0;
-  values.forEach((value) => {
-    if (Number.isFinite(value)) {
-      min = Math.min(min, value);
-      max = Math.max(max, value);
-      sum += value;
-      count += 1;
-    }
-  });
-  if (count === 0) {
-    return null;
-  }
-  return { min, max, mean: sum / count, rom: max - min };
-}
+import { SessionSample } from './types';
 
 /** One point of a chart line. */
 export interface ChartPoint {

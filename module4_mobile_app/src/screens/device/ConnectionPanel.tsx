@@ -9,9 +9,10 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
 
 import { Button, Notice, Panel, Segmented } from '../../components/ui/primitives';
+import { Text } from '../../components/ui/Text';
 import { DEVICE_NAME } from '../../config/protocol';
 import { DataSourceKind } from '../../data/DataSource';
 import {
@@ -52,6 +53,7 @@ async function loadBluetoothState(): Promise<BluetoothState> {
 export const ConnectionPanel: React.FC = () => {
   const {
     sourceKind, selectSource, selectedDevice, selectDevice, connectionState, connect, disconnect,
+    isRecording, deviceNotice,
   } = useTelemetry();
 
   const [bluetoothSupported] = useState(isBluetoothSupported);
@@ -140,10 +142,12 @@ export const ConnectionPanel: React.FC = () => {
   return (
     <Panel title="Connection">
       <Notice tone={banner.tone} text={banner.text} testID="connection-banner" />
+      {!isConnected && deviceNotice !== null && <Notice tone={deviceNotice.tone} text={deviceNotice.text} testID="connection-notice" />}
+      {isRecording && <Text style={[type.small, styles.recording]}>A recording is running. Disconnecting ends and saves it.</Text>}
       <Segmented<DataSourceKind>
         value={sourceKind}
         onChange={chooseSource}
-        disabled={busy}
+        disabled={busy || isRecording}
         options={[
           { value: 'mock', label: 'Simulator' },
           { value: 'bluetooth', label: 'Bluetooth', disabled: !bluetoothSupported },
@@ -190,7 +194,7 @@ export const ConnectionPanel: React.FC = () => {
                 key={device.address}
                 style={[styles.device, selected && styles.deviceSelected]}
                 onPress={() => pickDevice(device)}
-                disabled={busy}
+                disabled={busy || isRecording}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={`${device.name}, ${device.address}`}
@@ -226,6 +230,9 @@ export const ConnectionPanel: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  recording: {
+    marginBottom: space.s,
+  },
   note: {
     marginTop: space.s,
   },

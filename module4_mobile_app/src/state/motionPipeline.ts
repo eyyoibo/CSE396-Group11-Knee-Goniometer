@@ -67,9 +67,6 @@ export class MotionPipeline {
   /** Latest processed camera sample. */
   latest: CameraSample | null = null;
 
-  /** Latest frame and when it arrived, for the figures. */
-  lastFrame: { frame: PoseFrame; receivedAt: number } | null = null;
-
   /** Latest valid encoder-camera pair (latency compensated). */
   lastPair: PairedSample | null = null;
 
@@ -120,7 +117,6 @@ export class MotionPipeline {
   resetSource(now: number): void {
     this.resetSide();
     this.latest = null;
-    this.lastFrame = null;
     this.lastPair = null;
     this.frameTimes = [];
     this.pairer.reset();
@@ -168,7 +164,6 @@ export class MotionPipeline {
       valid,
     };
     this.latest = sample;
-    this.lastFrame = { frame, receivedAt: now };
     this.series.push('cameraAngle', frame.timestampMs, kneeSmooth);
     this.series.push('cameraAnkle', frame.timestampMs, ankle);
     return sample;

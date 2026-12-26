@@ -31,8 +31,9 @@ export interface TransferOptions {
   files: BoardFiles;
   store: SessionStore;
   sourceKind: DataSourceKind;
-  /** Participant code; empty = anonymous. It is never sent to the board. */
+  /** Code and profile of the person; empty and null = anonymous. Never sent to the board. */
   subject: string;
+  profileId: string | null;
   keepOnDevice: boolean;
   onProgress: (sectors: number, total: number) => void;
 }
@@ -119,7 +120,7 @@ async function fetchSectors(recording: BoardRecording, options: TransferOptions)
 
 /** Saves the samples as sessions of at most one hour and reads each back. */
 async function saveSessions(recording: BoardRecording, samples: readonly SessionSample[], options: TransferOptions): Promise<string[]> {
-  const { store, sourceKind, subject } = options;
+  const { store, sourceKind, subject, profileId } = options;
   const parts = Math.max(1, Math.ceil(samples.length / MAX_RECORDING_SAMPLES));
   const fetchedAt = Date.now();
   const ids: string[] = [];
@@ -135,6 +136,7 @@ async function saveSessions(recording: BoardRecording, samples: readonly Session
         startedAt,
         sourceKind,
         subject: subject || null,
+        profileId,
         task,
         deviceName: parts > 1 ? `Device memory, part ${part + 1} of ${parts}` : 'Device memory',
       }, rows);

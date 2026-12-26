@@ -44,6 +44,8 @@ export interface LiveMetrics {
   discardedBytes: number;
   /** Rate, loss, restarts and device timestamp spacing (Module 2's link health). */
   link: LinkSnapshot;
+  /** The board should send, but nothing arrives. */
+  silent: boolean;
 }
 
 export const EMPTY_METRICS: LiveMetrics = {
@@ -63,7 +65,24 @@ export const EMPTY_METRICS: LiveMetrics = {
   crcErrors: 0,
   discardedBytes: 0,
   link: EMPTY_LINK,
+  silent: false,
 };
+
+/** The snapshot without the values of the last packet: nobody knows how the knees are now. */
+export const withoutAngles = (metrics: LiveMetrics): LiveMetrics => ({
+  ...metrics,
+  leftAngle: Number.NaN,
+  rightAngle: Number.NaN,
+  leftCount: Number.NaN,
+  rightCount: Number.NaN,
+  leftDeltaCount: Number.NaN,
+  rightDeltaCount: Number.NaN,
+  leftVelocity: Number.NaN,
+  rightVelocity: Number.NaN,
+});
+
+/** So long an angle counts as the one of now (ms): the same rule as in the desktop program. */
+export const patienceMs = (rateHz: number): number => Math.max(500, 2500 / Math.max(rateHz, 1));
 
 /** Extends the range with a new value; ignores invalid values. */
 export function extendRange(range: AngleRange | null, value: number): AngleRange | null {
@@ -101,11 +120,24 @@ export class LiveMetricsTracker {
 
   private last: TelemetryData | null = null;
 
+  /** Last packet, or the start of the stream before it. */
+  private heardAt = Number.NEGATIVE_INFINITY;
+
   private deltas = { left: Number.NaN, right: Number.NaN, leftVel: Number.NaN, rightVel: Number.NaN };
 
   constructor(private readonly rateWindowMs: number = RATE_WINDOW_MS) {}
 
+  /** The board was told to send: from now on packets are expected. */
+  expectPackets(nowMs: number): void {
+    this.heardAt = nowMs;
+  }
+
+  isSilent(nowMs: number, rateHz: number): boolean {
+    return nowMs - this.heardAt >= patienceMs(rateHz);
+  }
+
   addPacket(packet: TelemetryData, nowMs: number): void {
+    this.heardAt = nowMs;
     const prev = this.last;
     if (prev !== null && packet.sequenceNumber === prev.sequenceNumber + 1) {
       const dt = (packet.timestampMs - prev.timestampMs) / 1000;
@@ -147,6 +179,7 @@ export class LiveMetricsTracker {
       crcErrors: stats.crcErrors,
       discardedBytes: stats.discardedBytes,
       link,
+      silent: false,
     };
   }
 

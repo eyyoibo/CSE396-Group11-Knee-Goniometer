@@ -12,7 +12,6 @@ import {
   buildRatio,
   DEFAULT_DEVICE_SETTINGS,
   DeviceCommandError,
-  describeSettings,
   parseLine,
   validateSettings,
 } from '../deviceCommands';
@@ -48,11 +47,6 @@ describe('device command builders', () => {
   it('validates a whole settings set in plain words', () => {
     expect(validateSettings(DEFAULT_DEVICE_SETTINGS)).toBeNull();
     expect(validateSettings({ ...DEFAULT_DEVICE_SETTINGS, rateHz: 500 })).toMatch(/Stream rate/);
-  });
-
-  it('describes settings for status lines', () => {
-    expect(describeSettings({ ...DEFAULT_DEVICE_SETTINGS, rightDirection: -1 }))
-      .toBe('50 Hz, filter 1000 ns, ratio 1, direction L+ R−, clamp off');
   });
 });
 

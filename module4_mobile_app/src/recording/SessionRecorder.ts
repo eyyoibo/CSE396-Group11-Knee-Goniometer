@@ -11,7 +11,7 @@ import { MAX_RECORDING_SAMPLES } from '../config/recording';
 import { DataSourceKind } from '../data/DataSource';
 import { TelemetryData } from '../protocol/packet';
 import { sessionId } from './csv';
-import { summarizeLeg } from './sessionStats';
+import { calculateSummary, legSummary } from './summary';
 import { CameraAgreement, SessionSample, SessionSummary } from './types';
 
 export interface RecordingInfo {
@@ -20,6 +20,7 @@ export interface RecordingInfo {
   deviceName: string | null;
   subject?: string | null;
   task?: string | null;
+  profileId?: string | null;
 }
 
 /** The camera columns of one CSV row (see SessionSample). */
@@ -81,6 +82,7 @@ export class SessionRecorder {
     if (info === null || samples.length === 0) {
       return null;
     }
+    const results = calculateSummary(samples);
     const id = sessionId(info.startedAt, info.subject, info.task);
     return {
       samples,
@@ -92,12 +94,13 @@ export class SessionRecorder {
         sampleCount: samples.length,
         sourceKind: info.sourceKind,
         deviceName: info.deviceName,
-        left: summarizeLeg(samples.map((s) => s.leftAngle)),
-        right: summarizeLeg(samples.map((s) => s.rightAngle)),
+        left: legSummary(results, 0),
+        right: legSummary(results, 1),
         lostPackets,
         truncated,
         subject: info.subject ?? null,
         task: info.task ?? null,
+        profileId: info.profileId ?? null,
         camera: camera !== null && camera.n > 0 ? camera : null,
       },
     };

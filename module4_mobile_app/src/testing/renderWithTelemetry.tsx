@@ -14,6 +14,8 @@ import { MockEsp32Options, MockEsp32Source } from '../data/MockEsp32Source';
 import { MotionContextValue, MotionProvider, useMotion } from '../state/MotionContext';
 import { TelemetryContextValue, TelemetryProvider, useTelemetry } from '../state/TelemetryContext';
 import { AppSettings } from '../settings/settings';
+import { MemoryProfileStore } from '../people/ProfileStore';
+import { PeopleContextValue, PeopleProvider, usePeople } from '../state/PeopleContext';
 import { MemorySessionStore } from '../storage/SessionStore';
 import { MemorySettingsStore } from '../storage/SettingsStore';
 
@@ -24,18 +26,24 @@ export async function renderWithTelemetry(
 ) {
   const source = new MockEsp32Source({ connectDelayMs: 0, random: () => 0.5, ...options });
   const store = new MemorySessionStore();
+  const people = new MemoryProfileStore();
   const settingsStore = new MemorySettingsStore(initialSettings);
   const ref: { current: TelemetryContextValue | null } = { current: null };
 
+  const peopleRef: { current: PeopleContextValue | null } = { current: null };
+
   const Probe = () => {
     ref.current = useTelemetry();
+    peopleRef.current = usePeople();
     return null;
   };
 
   const result = await render(
     <TelemetryProvider source={source} sessionStore={store} settingsStore={settingsStore}>
-      {ui}
-      <Probe />
+      <PeopleProvider store={people}>
+        {ui}
+        <Probe />
+      </PeopleProvider>
     </TelemetryProvider>,
   );
 
@@ -46,10 +54,13 @@ export async function renderWithTelemetry(
     return ref.current;
   };
 
+  /** After a test has changed the store behind the app's back. */
+  const reloadPeople = () => act(async () => peopleRef.current?.reload());
+
   // Let the provider finish loading settings.
   await act(async () => {});
 
-  return { ...result, source, store, settingsStore, telemetry };
+  return { ...result, source, store, people, reloadPeople, settingsStore, telemetry };
 }
 
 /** Advances the fake clock and waits for React updates. */

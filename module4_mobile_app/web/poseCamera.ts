@@ -26,7 +26,7 @@ import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 
 import { flexionAngle } from '../src/pose/kneeAngles';
 import { edgeSide, LEG, POSE_CONNECTIONS, Side } from '../src/pose/landmarks';
-import { palette } from '../src/theme/palette';
+import { palette, WEB_FONT } from '../src/theme/palette';
 
 interface Config {
   facing: 'user' | 'environment';
@@ -229,7 +229,7 @@ const COLORS = { left: palette.left, right: palette.right, center: palette.text 
 /** A label in a dark rounded tag (readable over any picture), kept inside the canvas. */
 function drawText(text: string, x: number, y: number, color: string, size: number): void {
   ctx.save();
-  ctx.font = `bold ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+  ctx.font = `bold ${size}px ${WEB_FONT}`;
   const w = ctx.measureText(text).width + size * 0.9;
   const h = size * 1.45;
   const cx = Math.max(w / 2 + 2, Math.min(canvas.width - w / 2 - 2, x));

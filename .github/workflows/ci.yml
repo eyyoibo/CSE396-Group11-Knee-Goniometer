@@ -66,6 +66,11 @@ jobs:
 
       - run: npm run verify
 
+      - name: Call every C function from the JVM
+        run: |
+          sudo apt-get install -y --no-install-recommends zlib1g-dev
+          sh scripts/check-jni.sh
+
   firmware:
     name: ESP32 firmware (compiled only)
     runs-on: ubuntu-24.04

@@ -9,7 +9,7 @@
     "ios": "expo run:ios",
     "build:web": "node scripts/build-web-bundles.js",
     "check:web": "node scripts/build-web-bundles.js --check",
-    "build:kg": "node scripts/build-kg-wasm.js",
+    "build:kg": "node scripts/build-kg-wasm.js && node scripts/build-report-wasm.js && node scripts/build-figure.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src index.ts web modules",
     "pretest": "npm run build:kg",
@@ -43,14 +43,12 @@
     "@testing-library/react-native": "^14.1.0",
     "@types/jest": "30.0.0",
     "@types/react": "~19.3.0",
-    "@types/three": "^0.187.0",
     "@yowasp/clang": "22.0.0-git20695-13",
     "esbuild": "^0.28.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
-    "three": "^0.187.0",
     "typescript": "~6.0.3"
   },
   "private": true,
@@ -61,7 +59,7 @@
       "<rootDir>/src/testing/jestSetup.ts"
     ],
     "transformIgnorePatterns": [
-      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|three))",
+      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation))",
       "/node_modules/react-native-reanimated/plugin/",
       "/node_modules/@react-native/babel-preset/"
     ],

@@ -21,7 +21,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { Command } from '../config/protocol';
 import { UI_REFRESH_MS } from '../config/ui';
@@ -36,10 +36,20 @@ import { requestBluetoothPermissions } from '../services/permissions';
 import { AppSettings, DEFAULT_SETTINGS } from '../settings/settings';
 import { FileSessionStore, MemorySessionStore, SessionStore } from '../storage/SessionStore';
 import { FileSettingsStore, MemorySettingsStore, SettingsStore } from '../storage/SettingsStore';
-import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker } from '../telemetry/LiveMetrics';
-import { buildStopSummary, getReps, getTargets, StopSummary } from '../components/targetReps';
+import { EMPTY_METRICS, LiveMetrics, LiveMetricsTracker, withoutAngles } from '../telemetry/LiveMetrics';
+import { buildStopSummary, getReps, getTargets, resetReps, StopSummary } from '../components/targetReps';
 import { SessionClock } from '../telemetry/SessionClock';
 import { SeriesName, SeriesStore } from '../telemetry/SeriesStore';
+import { DeviceNotice, ZERO_NOTICE, Zeroing } from '../telemetry/Zeroing';
+import { ZeroState } from '../../modules/knee-goniometer';
+
+/** 'Z' is only sent by toggleZero(), while the knees keep still. */
+export type StreamCommand = Exclude<Command, 'Z'>;
+
+/** How long the news that all went well stays (ms). */
+const NEWS_MS = 5000;
+/** The clock of the board only goes back by this much when it was switched off (ms). */
+const RESTART_MS = 1000;
 
 /**
  * What the camera pipeline (MotionContext) offers the recording: the CSV
@@ -50,6 +60,8 @@ export interface CameraBridge {
   columns(nowMs: number): CameraColumns | null;
   /** Encoder vs camera agreement of the session, or null without camera data. */
   agreement(): CameraAgreement | null;
+  /** 'phone', 'simulated', or null while the camera is off. */
+  source(): string | null;
   /** A new recording starts: restart the session statistics. */
   resetSession(): void;
 }
@@ -84,13 +96,22 @@ export interface TelemetryContextValue {
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
   /** Writes the command and updates app state. Throws on failure. */
-  sendCommand: (command: Command) => Promise<void>;
+  sendCommand: (command: StreamCommand) => Promise<void>;
+  /** Waits until both knees keep still and sets the zero; a second call cancels it. */
+  toggleZero: () => Promise<void>;
+  isZeroing: boolean;
+  /** When both straight knees were taken as 0 degrees; null = not since connecting. */
+  zeroSetAt: number | null;
+  /** About the zero or the settings of the board. */
+  deviceNotice: DeviceNotice | null;
   /** Resets the min/max (ROM) range. */
   resetRange: () => void;
-  /** A recording is open: started by the first 'S', saved by endSession() or a disconnect. */
+  /** Starts a recording, and the stream if it is paused. */
+  startRecording: () => Promise<void>;
+  /** A recording is open: startRecording() until endSession() or a disconnect. */
   isRecording: boolean;
   recordedSamples: number;
-  /** Sends 'P' if streaming, saves the recording and starts a fresh session. */
+  /** Saves the recording; the stream goes on. */
   endSession: () => Promise<SessionSummary | null>;
   sessionStore: SessionStore;
   /** Increments whenever the saved sessions change, so History can reload. */
@@ -166,6 +187,11 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [series] = useState(() => new SeriesStore());
   const cameraBridgeRef = useRef<CameraBridge | null>(null);
   const [deviceSettings, setDeviceSettings] = useState<DeviceSettings>(DEFAULT_DEVICE_SETTINGS);
+  /** For the metadata of a recording that ends in an event callback. */
+  const deviceSettingsRef = useRef(deviceSettings);
+  useEffect(() => {
+    deviceSettingsRef.current = deviceSettings;
+  }, [deviceSettings]);
   const [manualKnee, setManualKneeState] = useState<number | null>(null);
   const clockRef = useRef(new SessionClock());
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => client.getState());
@@ -173,6 +199,13 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const [isStreaming, setIsStreamingState] = useState(false);
   const [stopSummary, setStopSummary] = useState<StopSummary | null>(null);
   const [sessionElapsedMs, setSessionElapsedMs] = useState(0);
+  const [zeroing] = useState(() => new Zeroing());
+  const [isZeroing, setIsZeroing] = useState(false);
+  const [zeroSetAt, setZeroSetAt] = useState<number | null>(null);
+  const [deviceNotice, setDeviceNotice] = useState<DeviceNotice | null>(null);
+  const newsUntilRef = useRef(Number.POSITIVE_INFINITY);
+  /** Clock of the board in the last packet. */
+  const boardTimeRef = useRef(Number.NEGATIVE_INFINITY);
   /** Mirrors isStreaming for event callbacks, which would otherwise see a stale value. */
   const streamingRef = useRef(false);
   /** The stream was running when the link dropped; restart it after reconnecting. */
@@ -183,13 +216,76 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     setIsStreamingState(value);
   }, []);
 
+  /** `brief`: goes away by itself. */
+  const showNotice = useCallback((notice: DeviceNotice | null, brief = false) => {
+    newsUntilRef.current = brief ? Date.now() + NEWS_MS : Number.POSITIVE_INFINITY;
+    setDeviceNotice(notice);
+  }, []);
+
+  const stopZeroing = useCallback(() => {
+    zeroing.cancel();
+    client.setStanding(false);
+    setIsZeroing(false);
+  }, [client, zeroing]);
+
+  const followZeroing = useCallback((state: number) => {
+    if (state === ZeroState.send) {
+      client.sendCommand('Z').catch(() => {
+        // The check that follows says that the board does not read 0.
+      });
+      return;
+    }
+    if (zeroing.active) {
+      return;
+    }
+    stopZeroing();
+    if (state === ZeroState.done) {
+      // Angles, curves and pairs from before belong to another zero.
+      setZeroSetAt(Date.now());
+      trackerRef.current.resetRange();
+      series.clear(...ENCODER_SERIES);
+      client.history.reset();
+      cameraBridgeRef.current?.resetSession();
+      resetReps();
+      showNotice(ZERO_NOTICE.done, true);
+    } else if (state === ZeroState.moved) {
+      showNotice(ZERO_NOTICE.moved);
+    } else if (state === ZeroState.noData) {
+      showNotice(ZERO_NOTICE.noData);
+    } else {
+      setZeroSetAt(null);
+      showNotice(ZERO_NOTICE.refused);
+    }
+  }, [client, series, showNotice, stopZeroing, zeroing]);
+
+  /** The board keeps settings until it is switched off, so nobody knows what it was told before. */
+  const sendSavedSettings = useCallback(async () => {
+    const saved = settingsRef.current.device;
+    try {
+      await client.applyDeviceSettings(saved);
+      setDeviceSettings({ ...saved });
+    } catch (e) {
+      showNotice({
+        tone: 'warn', text: `The board did not take all settings. ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }, [client, showNotice]);
+
   const refresh = useCallback(() => {
     const now = Date.now();
+    if (zeroing.active) {
+      followZeroing(zeroing.tick(now));
+    }
+    if (now > newsUntilRef.current) {
+      showNotice(null);
+    }
     const snapshot = trackerRef.current.snapshot(now, client.getStats(), client.getLink(now));
-    setMetrics(snapshot);
+    const silent = streamingRef.current && trackerRef.current.isSilent(now, deviceSettingsRef.current.rateHz);
+    // Pause keeps the last numbers; a board that is gone or falls silent does not.
+    setMetrics(silent || client.getState() !== 'CONNECTED' ? { ...withoutAngles(snapshot), silent } : snapshot);
     setSessionElapsedMs(clockRef.current.elapsedMs(now));
     setRecordedSamples(recorderRef.current.sampleCount);
-  }, [client]);
+  }, [client, followZeroing, showNotice, zeroing]);
 
   /** Closes the open recording and saves it (no-op if nothing was recorded). */
   const finishRecording = useCallback(async (): Promise<SessionSummary | null> => {
@@ -205,7 +301,11 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     if (finished === null) {
       return null;
     }
-    const saved = await store.save(finished.summary, finished.samples);
+    const cameraSource = cameraBridgeRef.current?.source() ?? null;
+    const saved = await store.save(finished.summary, finished.samples, {
+      device: deviceSettingsRef.current,
+      ...(cameraSource === null ? {} : { camera: { ...settingsRef.current.camera, source: cameraSource } }),
+    });
     setSaveError(null);
     setHistoryVersion((v) => v + 1);
     return saved;
@@ -217,9 +317,27 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     finishRecordingRef.current = finishRecording;
   }, [finishRecording]);
 
+  /** Ends the recording because the app has to; says so. */
+  const endForced = useCallback(async (why: string) => {
+    try {
+      const saved = await finishRecordingRef.current();
+      showNotice({
+        tone: 'warn',
+        text: saved === null
+          ? `${why}, so the recording was ended. It had no values yet, so nothing is saved.`
+          : `${why}, so the recording was ended. It is saved in History.`,
+      });
+    } catch (e) {
+      showNotice(null);
+      setSaveError(e instanceof Error ? e.message : String(e));
+    }
+  }, [showNotice]);
+
   useEffect(() => {
     const tracker = trackerRef.current;
     const clock = clockRef.current;
+
+    let lastState = client.getState();
 
     const offState = client.onStateChange((state) => {
       if (state === 'CONNECTING') {
@@ -230,6 +348,16 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         setDeviceSettings(DEFAULT_DEVICE_SETTINGS);
         setManualKneeState(null);
         setStopSummary(null);
+        setZeroSetAt(null);
+        showNotice(null);
+        boardTimeRef.current = Number.NEGATIVE_INFINITY;
+      }
+      if (zeroing.active && state !== 'CONNECTED') {
+        stopZeroing();
+        setZeroSetAt(null);
+        showNotice({
+          tone: 'warn', text: 'The zero was not set, because the connection ended. Connect and press Zero again.',
+        });
       }
       if (state === 'RECONNECTING') {
         // Keep the session; remember whether to restart the stream afterwards.
@@ -237,7 +365,14 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         clock.pause(Date.now());
         ENCODER_SERIES.forEach((name) => series.breakLine(name, Date.now()));
         setIsStreaming(false);
+        if (recorderRef.current.isActive) {
+          showNotice({ tone: 'warn', text: 'The connection is lost. The recording waits and goes on when the board is back.' });
+        }
       }
+      if (state === 'CONNECTED' && lastState === 'CONNECTING') {
+        sendSavedSettings();
+      }
+      lastState = state;
       if (state === 'CONNECTED' && resumeAfterReconnectRef.current) {
         // The ESP32 starts idle on a new socket, so send 'S' again.
         resumeAfterReconnectRef.current = false;
@@ -245,13 +380,18 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
           .sendCommand('S')
           .then(() => {
             clock.start(Date.now());
+            tracker.expectPackets(Date.now());
             setIsStreaming(true);
+            if (recorderRef.current.isActive) {
+              showNotice({ tone: 'warn', text: 'The board is back and the recording goes on. The time in between is missing.' }, true);
+            }
           })
           .catch(() => {
-            // The user can press [S] manually; the state shows IDLE.
+            showNotice({ tone: 'warn', text: 'The board is back, but it did not start to send. Press Start.' });
           });
       }
       if (state === 'DISCONNECTED') {
+        setZeroSetAt(null);
         resumeAfterReconnectRef.current = false;
         clock.pause(Date.now());
         if (streamingRef.current) {
@@ -266,9 +406,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
         setIsStreaming(false);
         if (recorderRef.current.isActive) {
           // The session is over; keep what was recorded.
-          finishRecordingRef.current().catch((e: unknown) => {
-            setSaveError(e instanceof Error ? e.message : String(e));
-          });
+          endForced('The connection ended');
         }
       }
       setConnectionState(state);
@@ -276,6 +414,19 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
     const offPacket = client.onPacket((packet) => {
       const now = Date.now();
       tracker.addPacket(packet, now);
+      if (packet.timestampMs + RESTART_MS < boardTimeRef.current) {
+        // It was switched off while the link was down, and has forgotten everything.
+        setZeroSetAt(null);
+        sendSavedSettings();
+        showNotice({
+          tone: 'warn',
+          text: `The board was switched off, so its zero is lost. ${recorderRef.current.isActive ? 'End the recording. ' : ''}Stand with both knees straight and press Zero.`,
+        });
+      }
+      boardTimeRef.current = packet.timestampMs;
+      if (zeroing.active) {
+        followZeroing(zeroing.packet(packet, now));
+      }
       const d = tracker.latestDeltas();
       series.push('leftAngle', now, packet.leftAngle);
       series.push('rightAngle', now, packet.rightAngle);
@@ -305,7 +456,7 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       offPacket();
       client.disconnect().catch(() => {});
     };
-  }, [client, refresh, refreshMs, series, setIsStreaming]);
+  }, [client, endForced, followZeroing, refresh, refreshMs, sendSavedSettings, series, setIsStreaming, showNotice, stopZeroing, zeroing]);
 
   const updateSettings = useCallback((patch: Partial<AppSettings>) => {
     const next = { ...settingsRef.current, ...patch };
@@ -406,25 +557,14 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   const disconnect = useCallback(() => client.disconnect(), [client]);
 
   const sendCommand = useCallback(
-    async (command: Command) => {
+    async (command: StreamCommand) => {
       await client.sendCommand(command);
       const now = Date.now();
       switch (command) {
         case 'S':
           setStopSummary(null);
-          if (!recorderRef.current.isActive) {
-            // The first 'S' of a session starts the recording.
-            recorderRef.current.start({
-              startedAt: now,
-              sourceKind: client.sourceKind,
-              deviceName: client.sourceKind === 'bluetooth' ? selectedDevice?.name ?? null : 'Simulation',
-              subject: settingsRef.current.subject || null,
-              task: settingsRef.current.task || null,
-            });
-            cameraBridgeRef.current?.resetSession();
-            setIsRecording(true);
-          }
           clockRef.current.start(now);
+          trackerRef.current.expectPackets(now);
           setIsStreaming(true);
           break;
         case 'P': {
@@ -440,21 +580,88 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
           setIsStreaming(false);
           break;
         }
-        case 'Z':
-          // The zero point moved, so the old min/max values are meaningless.
-          trackerRef.current.resetRange();
-          break;
         default:
           break;
       }
       refresh();
     },
-    [client, refresh, selectedDevice, series, setIsStreaming],
+    [client, refresh, series, setIsStreaming],
   );
+
+  const toggleZero = useCallback(async () => {
+    if (zeroing.active) {
+      stopZeroing();
+      showNotice(ZERO_NOTICE.cancelled, true);
+      return;
+    }
+    if (client.getState() !== 'CONNECTED' || recorderRef.current.isActive) {
+      return;
+    }
+    if (!streamingRef.current) {
+      await sendCommand('S');
+    }
+    client.setManualKnee(null);
+    setManualKneeState(null);
+    client.setStanding(true);
+    zeroing.start(Date.now());
+    setIsZeroing(true);
+    showNotice(ZERO_NOTICE.waiting);
+  }, [client, sendCommand, showNotice, stopZeroing, zeroing]);
+
+  const startRecording = useCallback(async () => {
+    if (client.getState() !== 'CONNECTED' || zeroing.active || recorderRef.current.isActive) {
+      return;
+    }
+    if (!streamingRef.current) {
+      await sendCommand('S');
+      // Meanwhile the connection may be lost, or a second press was faster.
+      if (client.getState() !== 'CONNECTED' || recorderRef.current.isActive) {
+        return;
+      }
+    }
+    const now = Date.now();
+    recorderRef.current.start({
+      startedAt: now,
+      sourceKind: client.sourceKind,
+      deviceName: client.sourceKind === 'bluetooth' ? selectedDevice?.name ?? null : 'Simulation',
+      subject: settingsRef.current.subject || null,
+      profileId: settingsRef.current.profileId,
+      task: settingsRef.current.task || null,
+    });
+    cameraBridgeRef.current?.resetSession();
+    clockRef.current.reset();
+    clockRef.current.start(now);
+    setIsRecording(true);
+    setSaveError(null);
+  }, [client, selectedDevice, sendCommand, zeroing]);
+
+  /* In the background the phone stops the timers and may end the app: nothing measured may get lost. */
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'background') {
+        return;
+      }
+      if (zeroing.active) {
+        stopZeroing();
+        showNotice(ZERO_NOTICE.cancelled);
+      }
+      if (recorderRef.current.isActive) {
+        endForced('The app went to the background').then(() => {
+          clockRef.current.reset();
+          if (streamingRef.current) {
+            clockRef.current.start(Date.now());
+          }
+        });
+      }
+    });
+    return () => subscription.remove();
+  }, [endForced, showNotice, stopZeroing, zeroing]);
 
   const applyDeviceSettings = useCallback(async (next: DeviceSettings) => {
     await client.applyDeviceSettings(next);
     setDeviceSettings({ ...next });
+    // Another filter, ratio or direction makes other angles of the same position.
+    setZeroSetAt(null);
     if (next.ratio !== deviceSettings.ratio || next.leftDirection !== deviceSettings.leftDirection
       || next.rightDirection !== deviceSettings.rightDirection || next.clamp !== deviceSettings.clamp) {
       // The angle scale changed, so the old range no longer applies.
@@ -478,23 +685,15 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
   }, [client]);
 
   const endSession = useCallback(async () => {
-    if (streamingRef.current) {
-      await client.sendCommand('P');
-      const snap = trackerRef.current.snapshot(Date.now(), client.getStats());
-      setStopSummary(buildStopSummary(
-        snap.leftRange === null ? Number.NaN : snap.leftRange.max,
-        snap.rightRange === null ? Number.NaN : snap.rightRange.max,
-        getReps(),
-        getTargets(),
-      ));
-      setIsStreaming(false);
-    }
     const saved = await finishRecording();
     clockRef.current.reset();
+    if (streamingRef.current) {
+      clockRef.current.start(Date.now());
+    }
     trackerRef.current.resetRange();
     refresh();
     return saved;
-  }, [client, finishRecording, refresh, setIsStreaming]);
+  }, [finishRecording, refresh]);
 
   const notifyHistoryChanged = useCallback(() => setHistoryVersion((v) => v + 1), []);
 
@@ -518,7 +717,12 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       connect,
       disconnect,
       sendCommand,
+      toggleZero,
+      isZeroing,
+      zeroSetAt,
+      deviceNotice,
       resetRange,
+      startRecording,
       isRecording,
       recordedSamples,
       endSession,
@@ -554,7 +758,12 @@ export const TelemetryProvider: React.FC<TelemetryProviderProps> = ({
       connect,
       disconnect,
       sendCommand,
+      toggleZero,
+      isZeroing,
+      zeroSetAt,
+      deviceNotice,
       resetRange,
+      startRecording,
       isRecording,
       recordedSamples,
       endSession,

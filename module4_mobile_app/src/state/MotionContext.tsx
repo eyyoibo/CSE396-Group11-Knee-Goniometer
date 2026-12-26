@@ -1,9 +1,8 @@
 /**
  * @file MotionContext.tsx
- * @brief Camera pipeline, encoder-camera comparison and the pose feed of the
- *        2D / 3D simulations.
+ * @brief Camera pipeline, encoder-camera comparison and the pose the figures and
+ *        the movements share.
  *
- * Mirrors Module 2's camera chain on the phone:
  *   camera page (MediaPipe) -> PoseFrame -> measured leg (auto / left / right)
  *   -> knee + ankle angle -> median + low-pass for display
  *   -> paired with the encoder angle of the same leg at the same moment
@@ -11,9 +10,10 @@
  *
  * Frames arrive at camera rate (15-30 fps). They are processed as they come,
  * outside React state; the screens get a snapshot four times a second and
- * the figures subscribe to `poseFeed`, which ticks at 30 Hz only while a
- * figure is on screen. With the camera off, the figures follow a pose built
- * from the encoder angles, so they always move with the knees.
+ * the figures subscribe to `subscribeBody`, which ticks at 30 Hz only while a
+ * figure is on screen. The pose itself is made by libkg (figure/BodyTracker.ts).
+ *
+ * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import React, {
@@ -27,10 +27,12 @@ import React, {
 } from 'react';
 
 import { WindowStats } from '../comparison/LiveComparison';
-import { decodeFrame, PoseFrame, Side } from '../pose/landmarks';
-import { gaussian, SIMULATED_CAMERA, syntheticPose } from '../pose/syntheticPose';
+import { BodyTracker, BodyUpdate, LOST_MS } from '../figure/BodyTracker';
+import { gaussian, SIMULATED_CAMERA, simulatedFrame } from '../figure/simulatedCamera';
+import { decodeFrame, Side } from '../pose/landmarks';
 import { CameraAgreement } from '../recording/types';
 import { CameraSettings } from '../settings/settings';
+import { patienceMs } from '../telemetry/LiveMetrics';
 import { Emitter, Unsubscribe } from '../utils/Emitter';
 import { CameraSample, EMPTY_SESSION, EMPTY_WINDOW, MotionPipeline } from './motionPipeline';
 import { useTelemetry } from './TelemetryContext';
@@ -44,20 +46,6 @@ export type CameraState = 'idle' | 'loading' | 'ready' | 'error' | 'stopped';
 export interface CameraStatus {
   state: CameraState;
   message: string;
-}
-
-/** What the 2D and 3D figures draw. */
-export interface PoseUpdate {
-  /** Camera (or simulated camera) pose, or a pose built from the encoders. */
-  frame: PoseFrame;
-  /** The frame came from the camera pipeline rather than the encoder fallback. */
-  fromCamera: boolean;
-  /** Latest encoder angles (NaN when not streaming). */
-  encoder: { left: number; right: number };
-  /** Knee angles the figures should use instead of the camera's (encoder), or null. */
-  kneeOverride: { left: number | null; right: number | null } | null;
-  /** Leg the camera measures. */
-  measuredSide: Side | null;
 }
 
 export interface MotionSnapshot {
@@ -75,6 +63,8 @@ export interface MotionSnapshot {
   inferenceMs: number;
   /** The camera runs but sees nobody (or not the legs). */
   noPerson: boolean;
+  /** The camera should run, but sends no pictures. */
+  stands: boolean;
 }
 
 export interface MotionContextValue {
@@ -85,7 +75,7 @@ export interface MotionContextValue {
   /** The camera view forwards every page message here. */
   handleCameraMessage: (message: Record<string, unknown>) => void;
   /** Figures subscribe here; the feed runs only while someone listens. */
-  subscribePose: (listener: (update: PoseUpdate) => void) => Unsubscribe;
+  subscribeBody: (listener: (update: BodyUpdate) => void) => Unsubscribe;
   /** Clears the session agreement statistics (also done when a recording starts). */
   resetComparison: () => void;
   /** Valid (encoder, camera) pairs of the session, for the Bland-Altman scatter. */
@@ -103,13 +93,14 @@ const EMPTY_SNAPSHOT: MotionSnapshot = {
   fps: 0,
   inferenceMs: Number.NaN,
   noPerson: false,
+  stands: false,
 };
 
 const FEED_MS = 33;
 const SNAPSHOT_MS = 250;
 const PROCESS_MS = 100;
-/** A camera pose older than this is not drawn; the figures fall back to the encoders. */
-const STALE_POSE_MS = 500;
+/** Length of the comparison window: without a newer pair its numbers are old. */
+const WINDOW_MS = 5000;
 
 const MotionContext = createContext<MotionContextValue | null>(null);
 
@@ -120,13 +111,18 @@ export interface MotionProviderProps {
 }
 
 export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random = Math.random }) => {
-  const { client, series, registerCameraBridge, settings, updateSettings } = useTelemetry();
-  const camera = settings.camera;
+  const { client, series, registerCameraBridge, settings, updateSettings, deviceSettings } = useTelemetry();
+  const { camera, sitting, fromFront } = settings;
+  const sittingRef = useRef(sitting);
+  const fromFrontRef = useRef(fromFront);
   /** Camera settings for the frame callbacks; updated in an effect and by updateCamera. */
   const cameraRef = useRef(camera);
   const sourceRef = useRef<CameraSource>('off');
+  /** Last message of a running camera page; null while it does not run. */
+  const heardAt = useRef<number | null>(null);
   const [pipeline] = useState(() => new MotionPipeline(series));
-  const [feed] = useState(() => new Emitter<PoseUpdate>());
+  const [feed] = useState(() => new Emitter<BodyUpdate>());
+  const [tracker] = useState(() => new BodyTracker());
   const feedTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [source, setSourceState] = useState<CameraSource>('off');
@@ -135,7 +131,9 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
 
   useEffect(() => {
     cameraRef.current = camera;
-  }, [camera]);
+    sittingRef.current = sitting;
+    fromFrontRef.current = fromFront;
+  }, [camera, sitting, fromFront]);
 
   useEffect(() => {
     pipeline.setSmoothing(camera.smoothing);
@@ -148,6 +146,11 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
   const handleCameraMessage = useCallback((message: Record<string, unknown>) => {
     if (sourceRef.current !== 'phone') {
       return;
+    }
+    if (message.type === 'status') {
+      heardAt.current = message.state === 'ready' ? Date.now() : null;
+    } else if (heardAt.current !== null) {
+      heardAt.current = Date.now();
     }
     switch (message.type) {
       case 'status': {
@@ -164,16 +167,18 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
             pipeline.setInferenceMs(message.ms);
           }
           pipeline.processFrame(frame, cameraRef.current, Date.now());
+          tracker.addFrame(frame, Date.now());
         }
         break;
       }
       case 'nopose':
         pipeline.noPose(typeof message.t === 'number' ? message.t : Date.now(), Date.now());
+        tracker.addFrame(null, Date.now());
         break;
       default:
         break;
     }
-  }, [pipeline]);
+  }, [pipeline, tracker]);
 
   /* The parser of the client enters every encoder packet into this history. */
   useEffect(() => {
@@ -186,15 +191,18 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
   useEffect(() => registerCameraBridge({
     columns: (nowMs: number) => pipeline.columns(nowMs),
     agreement: () => pipeline.agreement(),
+    source: () => (sourceRef.current === 'off' ? null : sourceRef.current),
     resetSession: () => pipeline.resetComparison(),
   }), [registerCameraBridge, pipeline]);
 
+  /** Encoder angle now; NaN = no recent packet. */
+  const encoderAt = useCallback((side: Side) => {
+    const last = series.get(side === 'left' ? 'leftAngle' : 'rightAngle').last();
+    return last !== null && Date.now() - last.t < patienceMs(deviceSettings.rateHz) ? last.v : Number.NaN;
+  }, [deviceSettings.rateHz, series]);
+
   /* Pairing, the simulated camera and the screen snapshot. */
   useEffect(() => {
-    const encoderAt = (side: Side) => {
-      const last = series.get(side === 'left' ? 'leftAngle' : 'rightAngle').last();
-      return last !== null && Date.now() - last.t < STALE_POSE_MS ? last.v : Number.NaN;
-    };
     const process = setInterval(() => pipeline.pair(Date.now()), PROCESS_MS);
     const simulate = setInterval(() => {
       if (sourceRef.current !== 'simulated') {
@@ -205,25 +213,41 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
         const v = pipeline.history.valueAt(t - SIMULATED_CAMERA.delayMs, side);
         return Number.isFinite(v) ? v : encoderAt(side);
       };
+      const [left, right] = [delayed('left'), delayed('right')];
+      if (!Number.isFinite(left) && !Number.isFinite(right)) {
+        // Without a board there is nothing to imitate.
+        pipeline.noPose(t, t);
+        tracker.addFrame(null, t);
+        return;
+      }
       const noisy = (v: number) => (Number.isFinite(v)
         ? v + SIMULATED_CAMERA.biasDeg + gaussian(random) * SIMULATED_CAMERA.noiseDeg
         : 0);
-      const frame = syntheticPose(noisy(delayed('left')), noisy(delayed('right')), { timestampMs: t });
+      const frame = simulatedFrame(noisy(left), noisy(right), t, sittingRef.current);
       pipeline.processFrame(frame, cameraRef.current, t);
+      tracker.addFrame(frame, t);
     }, Math.round(1000 / SIMULATED_CAMERA.fps));
     const snap = setInterval(() => {
-      const latest = pipeline.latest;
-      const side = latest?.side ?? 'left';
+      const now = Date.now();
       const live = sourceRef.current !== 'off';
+      const stands = sourceRef.current === 'phone' && heardAt.current !== null && now - heardAt.current > LOST_MS;
+      const noPerson = live && !stands && pipeline.lastNoPose > (pipeline.latest?.receivedAt ?? 0);
+      const pairAge = pipeline.lastPair === null ? Number.POSITIVE_INFINITY : now - pipeline.lastPair.t;
+      // The leg stays known, its angles are only those of the last picture.
+      const latest = pipeline.latest !== null && (stands || noPerson)
+        ? { ...pipeline.latest, valid: false, kneeRaw: Number.NaN, kneeSmooth: Number.NaN, ankle: Number.NaN }
+        : pipeline.latest;
+      const side = latest?.side ?? 'left';
       setSnapshot({
         latest: live ? latest : null,
         encoderNow: encoderAt(side),
-        pairedDiff: live && pipeline.lastPair !== null && Date.now() - pipeline.lastPair.t < 2000 ? pipeline.lastPair.diff : Number.NaN,
-        window: live ? pipeline.comparison.windowStats() : EMPTY_WINDOW,
+        pairedDiff: live && !stands && pipeline.lastPair !== null && pairAge < 2000 ? pipeline.lastPair.diff : Number.NaN,
+        window: live && pairAge < WINDOW_MS ? pipeline.comparison.windowStats() : EMPTY_WINDOW,
         session: pipeline.comparison.sessionStats(),
-        fps: live ? pipeline.fps() : 0,
+        fps: live && !stands ? pipeline.fps() : 0,
         inferenceMs: sourceRef.current === 'phone' ? pipeline.inferenceMs : Number.NaN,
-        noPerson: sourceRef.current === 'phone' && pipeline.lastNoPose > (pipeline.lastFrame?.receivedAt ?? 0),
+        noPerson,
+        stands,
       });
     }, SNAPSHOT_MS);
     return () => {
@@ -231,41 +255,21 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
       clearInterval(simulate);
       clearInterval(snap);
     };
-  }, [pipeline, random, series]);
+  }, [encoderAt, pipeline, random, tracker]);
 
   /* Pose feed for the figures: only runs while one is subscribed. */
   const tick = useCallback(() => {
-    const now = Date.now();
-    const enc = (name: 'leftAngle' | 'rightAngle') => {
-      const last = series.get(name).last();
-      return last !== null && now - last.t < STALE_POSE_MS ? last.v : Number.NaN;
-    };
-    const encoder = { left: enc('leftAngle'), right: enc('rightAngle') };
-    const recent = pipeline.lastFrame !== null && sourceRef.current !== 'off'
-      && now - pipeline.lastFrame.receivedAt < STALE_POSE_MS
-      ? pipeline.lastFrame.frame
-      : null;
-    const frame = recent ?? syntheticPose(
-      Number.isFinite(encoder.left) ? encoder.left : 0,
-      Number.isFinite(encoder.right) ? encoder.right : 0,
-      { timestampMs: now },
-    );
-    const useEncoder = cameraRef.current.kneesFromEncoder && recent !== null;
-    feed.emit({
-      frame,
-      fromCamera: recent !== null,
-      encoder,
-      kneeOverride: useEncoder
-        ? {
-          left: Number.isFinite(encoder.left) ? encoder.left : null,
-          right: Number.isFinite(encoder.right) ? encoder.right : null,
-        }
-        : null,
-      measuredSide: recent !== null ? pipeline.latest?.side ?? null : null,
-    });
-  }, [feed, pipeline, series]);
+    feed.emit(tracker.update(Date.now(), {
+      encoder: { left: encoderAt('left'), right: encoderAt('right') },
+      camera: sourceRef.current,
+      latest: pipeline.latest,
+      kneesFromEncoder: cameraRef.current.kneesFromEncoder,
+      sitting: sittingRef.current,
+      fromFront: fromFrontRef.current,
+    }));
+  }, [encoderAt, feed, pipeline, tracker]);
 
-  const subscribePose = useCallback((listener: (update: PoseUpdate) => void) => {
+  const subscribeBody = useCallback((listener: (update: BodyUpdate) => void) => {
     const off = feed.subscribe(listener);
     if (feedTimer.current === null) {
       feedTimer.current = setInterval(tick, FEED_MS);
@@ -289,12 +293,14 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
 
   const setSource = useCallback((next: CameraSource) => {
     sourceRef.current = next;
+    heardAt.current = null;
     setSourceState(next);
     pipeline.resetSource(Date.now());
+    tracker.cameraChanged();
     setStatus(next === 'simulated'
       ? { state: 'ready', message: 'Simulated camera: the encoder angle + 2° bias, 1.5° noise, 40 ms delay' }
       : { state: next === 'phone' ? 'loading' : 'idle', message: '' });
-  }, [pipeline]);
+  }, [pipeline, tracker]);
 
   const updateCamera = useCallback((patch: Partial<CameraSettings>) => {
     const next = { ...cameraRef.current, ...patch };
@@ -310,12 +316,12 @@ export const MotionProvider: React.FC<MotionProviderProps> = ({ children, random
     status,
     snapshot,
     handleCameraMessage,
-    subscribePose,
+    subscribeBody,
     resetComparison,
     sessionPairs,
     camera,
     updateCamera,
-  }), [source, setSource, status, snapshot, handleCameraMessage, subscribePose, resetComparison, sessionPairs,
+  }), [source, setSource, status, snapshot, handleCameraMessage, subscribeBody, resetComparison, sessionPairs,
     camera, updateCamera]);
 
   return <MotionContext.Provider value={value}>{children}</MotionContext.Provider>;

@@ -3,16 +3,15 @@
  * @brief Mobile Application Entry Point - Dual-Encoder Knee Goniometer
  *
  * Shell: the header on top (title, connection badge, stream rate, recording),
- * five screens and the tab bar (Connect, Dashboard, Camera, History,
- * Settings), as in the team's first mobile app. Screens stay mounted once opened, so a
- * chart, the camera or a form keeps its state when the user switches tabs;
+ * six screens and the tab bar (Connect, Dashboard, Camera, Movements, History,
+ * Settings). Screens stay mounted once opened, so a chart, the camera or a form keeps its state when the user switches tabs;
  * heavy views (camera, 3D) pause while their tab is hidden.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
 import { StatusBar } from 'expo-status-bar';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -22,26 +21,44 @@ import { DeviceScreen } from './screens/DeviceScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { LiveScreen } from './screens/LiveScreen';
 import { MotionScreen } from './screens/MotionScreen';
+import { MovementsScreen } from './screens/MovementsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
-import { MotionProvider } from './state/MotionContext';
-import { TelemetryProvider } from './state/TelemetryContext';
-import { palette } from './theme';
+import { Text } from './components/ui/Text';
+import { MotionProvider, useMotion } from './state/MotionContext';
+import { PeopleProvider } from './state/PeopleContext';
+import { TelemetryProvider, useTelemetry } from './state/TelemetryContext';
+import { palette, space, type } from './theme';
+import { useKeepAwake } from './utils/keepAwake';
+import { cleanSharedFiles } from './utils/shareFile';
 
 export default function App() {
   return (
     <SafeAreaProvider>
       <TelemetryProvider>
-        <MotionProvider>
-          <AppShell />
-        </MotionProvider>
+        <PeopleProvider>
+          <MotionProvider>
+            <AppShell />
+          </MotionProvider>
+        </PeopleProvider>
       </TelemetryProvider>
     </SafeAreaProvider>
   );
 }
 
+/** Nobody touches the phone while it records or films. */
+const StayAwake: React.FC = () => (useKeepAwake('measurement') ? null : (
+  <Text style={[type.small, styles.awake]}>This phone may switch its screen off, which ends the recording.</Text>
+));
+
 export function AppShell({ initialTab = 'live' }: { initialTab?: TabKey }) {
   const [active, setActive] = useState<TabKey>(initialTab);
   const [visited, setVisited] = useState<Set<TabKey>>(() => new Set([initialTab]));
+
+  const { isRecording } = useTelemetry();
+  const { source } = useMotion();
+
+  // Copies of shared files that an earlier start left behind.
+  useEffect(cleanSharedFiles, []);
 
   const open = (tab: TabKey) => {
     setActive(tab);
@@ -58,9 +75,11 @@ export function AppShell({ initialTab = 'live' }: { initialTab?: TabKey }) {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <StatusBar style="light" />
       <LinkStrip onPress={() => open('device')} />
+      {(isRecording || source === 'phone') && <StayAwake />}
       <View style={styles.content}>
         {screen('live', <LiveScreen active={active === 'live'} onOpenDevice={() => open('device')} />)}
         {screen('motion', <MotionScreen active={active === 'motion'} />)}
+        {screen('movements', <MovementsScreen />)}
         {screen('device', <DeviceScreen />)}
         {screen('history', <HistoryScreen />)}
         {screen('settings', <SettingsScreen />)}
@@ -74,6 +93,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: palette.base,
+  },
+  awake: {
+    paddingHorizontal: space.l,
+    paddingVertical: space.xs,
   },
   content: {
     flex: 1,

@@ -29,6 +29,7 @@ const VALID: SessionSummary = {
   truncated: false,
   subject: null,
   task: null,
+  profileId: null,
   camera: null,
 };
 

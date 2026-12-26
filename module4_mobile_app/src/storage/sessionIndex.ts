@@ -9,8 +9,8 @@
  * the CSV files themselves.
  */
 
-import { cameraAgreement } from '../comparison/agreement';
-import { recordedPairs, summarizeLeg } from '../recording/sessionStats';
+import { Summary } from '../../modules/knee-goniometer';
+import { agreementSummary, calculateSummary, legSummary } from '../recording/summary';
 import { CameraAgreement, LegSummary, SessionSample, SessionSummary } from '../recording/types';
 
 /**
@@ -30,6 +30,9 @@ export function isValidSessionId(id: unknown): id is string {
 export function sessionFileName(id: string): string {
   return `${id}.csv`;
 }
+
+/** The file with person, task and results beside the CSV file. */
+export const metadataFileName = (id: string) => `${id}.json`;
 
 /** Session id from a CSV file name, or null if the name is not a session file. */
 export function idFromFileName(name: string): string | null {
@@ -123,20 +126,9 @@ export function sanitizeSummary(raw: unknown): SessionSummary | null {
     truncated: raw.truncated === true,
     subject: sanitizeText(raw.subject),
     task: sanitizeText(raw.task),
+    profileId: sanitizeText(raw.profileId),
     camera: sanitizeAgreement(raw.camera),
   };
-}
-
-/** Packets missing between consecutive sequence numbers. */
-function countLostPackets(samples: readonly SessionSample[]): number {
-  let lost = 0;
-  for (let i = 1; i < samples.length; i += 1) {
-    const gap = samples[i].seq - samples[i - 1].seq - 1;
-    if (Number.isFinite(gap) && gap > 0) {
-      lost += gap;
-    }
-  }
-  return lost;
 }
 
 /**
@@ -150,6 +142,7 @@ export function summaryFromSamples(id: string, samples: readonly SessionSample[]
   const first = samples.length > 0 ? samples[0].timestampMs : Number.NaN;
   const last = samples.length > 0 ? samples[samples.length - 1].timestampMs : Number.NaN;
   const span = last - first;
+  const results = calculateSummary(samples);
   return {
     id,
     fileName: sessionFileName(id),
@@ -158,15 +151,13 @@ export function summaryFromSamples(id: string, samples: readonly SessionSample[]
     sampleCount: samples.length,
     sourceKind: 'bluetooth',
     deviceName: RECOVERED_DEVICE_NAME,
-    left: summarizeLeg(samples.map((s) => s.leftAngle)),
-    right: summarizeLeg(samples.map((s) => s.rightAngle)),
-    lostPackets: countLostPackets(samples),
+    left: legSummary(results, 0),
+    right: legSummary(results, 1),
+    lostPackets: results[Summary.lost],
     truncated: false,
     subject: null,
     task: null,
-    camera: (() => {
-      const pairs = recordedPairs(samples);
-      return cameraAgreement(pairs.encoder, pairs.camera);
-    })(),
+    profileId: null,
+    camera: agreementSummary(results),
   };
 }

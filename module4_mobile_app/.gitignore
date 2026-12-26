@@ -43,7 +43,10 @@ yarn-error.*
 # test coverage reports (npm run test:coverage)
 coverage/
 
-# libkg as WebAssembly (scripts/build-kg-wasm.js)
+# libkg and the reports as WebAssembly (scripts/build-*-wasm.js)
 modules/*/src/generated/
+# the 3D figure with its character (scripts/build-figure.js)
+src/generated/figureAssets.ts
+modules/*/vendor/
 modules/*/android/build/
 modules/*/android/.cxx/

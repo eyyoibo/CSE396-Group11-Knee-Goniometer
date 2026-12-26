@@ -8,9 +8,10 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
+import { LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 
+import { Text } from '../ui/Text';
 import { palette, space, type, svgFont } from '../../theme';
 import { SeriesName, SeriesStore } from '../../telemetry/SeriesStore';
 
@@ -29,10 +30,13 @@ interface TraceChartProps {
   /** Fixed y range; otherwise fitted to the data with a minimum span. */
   yRange?: [number, number];
   minSpan?: number;
-  unit: string;
+  /** What the y axis shows, for example "Knee angle (degrees)". */
+  yLabel: string;
   /** Draw a zero line (differences, velocity). */
-  zeroLine?: boolean;
+  zero?: boolean;
   refreshMs?: number;
+  /** Shown while no trace has a value: what is missing. */
+  emptyText: string;
   testID?: string;
 }
 
@@ -80,9 +84,10 @@ export const TraceChart: React.FC<TraceChartProps> = ({
   height = 180,
   yRange,
   minSpan = 20,
-  unit,
-  zeroLine = false,
+  yLabel,
+  zero = false,
   refreshMs = 200,
+  emptyText,
   testID,
 }) => {
   const [width, setWidth] = useState(0);
@@ -114,18 +119,20 @@ export const TraceChart: React.FC<TraceChartProps> = ({
       }
     }));
     if (!Number.isFinite(min)) {
-      return zeroLine ? [-minSpan / 2, minSpan / 2] : [0, minSpan * 5];
+      return zero ? [-minSpan / 2, minSpan / 2] : [0, minSpan * 5];
     }
-    if (zeroLine) {
+    if (zero) {
       min = Math.min(min, 0);
       max = Math.max(max, 0);
     }
     const span = Math.max(minSpan, max - min);
     const mid = (min + max) / 2;
-    const step = niceStep(span * 1.1);
+    // Rounded to a part of a step, so the scale keeps still without wasting half of the chart.
+    const step = niceStep(span * 1.1) / 5;
     return [Math.floor((mid - span * 0.55) / step) * step, Math.ceil((mid + span * 0.55) / step) * step];
-  }, [data, yRange, minSpan, zeroLine]);
+  }, [data, yRange, minSpan, zero]);
 
+  const empty = data.every(({ points }) => points.every((p) => !Number.isFinite(p.v)));
   const x = (t: number) => PAD.left + ((t - (now - windowMs)) / windowMs) * plotW;
   const y = (v: number) => PAD.top + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * plotH;
   const step = niceStep(hi - lo);
@@ -138,13 +145,14 @@ export const TraceChart: React.FC<TraceChartProps> = ({
 
   return (
     <View testID={testID}>
+      <Text style={type.small}>{yLabel}</Text>
       <View onLayout={onLayout} style={{ height }}>
         {width > 0 && (
           <Svg width={width} height={height}>
             {ticks.map((v) => (
               <React.Fragment key={v}>
                 <Line x1={PAD.left} x2={width - PAD.right} y1={y(v)} y2={y(v)} stroke={palette.line}
-                  strokeWidth={v === 0 && zeroLine ? 1.2 : StyleSheet.hairlineWidth} />
+                  strokeWidth={v === 0 && zero ? 1.2 : StyleSheet.hairlineWidth} />
                 <SvgText fontFamily={svgFont} x={PAD.left - 6} y={y(v) + 4} fill={palette.faint} fontSize={10} textAnchor="end">
                   {`${v}`}
                 </SvgText>
@@ -169,6 +177,11 @@ export const TraceChart: React.FC<TraceChartProps> = ({
             )))}
           </Svg>
         )}
+        {empty && (
+          <View style={styles.empty} pointerEvents="none">
+            <Text style={[type.body, styles.emptyText]}>{emptyText}</Text>
+          </View>
+        )}
       </View>
       <View style={styles.legend}>
         {traces.map((t) => (
@@ -177,13 +190,23 @@ export const TraceChart: React.FC<TraceChartProps> = ({
             <Text style={type.small}>{t.label}</Text>
           </View>
         ))}
-        <Text style={[type.small, styles.unit]}>{unit}</Text>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  empty: {
+    ...StyleSheet.absoluteFill,
+    left: PAD.left,
+    bottom: PAD.bottom,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: space.l,
+  },
+  emptyText: {
+    textAlign: 'center',
+  },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -204,8 +227,5 @@ const styles = StyleSheet.create({
   },
   swatchDashed: {
     width: 10,
-  },
-  unit: {
-    marginLeft: 'auto',
   },
 });

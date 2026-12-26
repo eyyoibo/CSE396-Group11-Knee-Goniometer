@@ -57,6 +57,9 @@ export class MockEsp32Source implements DataSource {
   /** Squat clock. Stays unset until the first Start, so the knee begins straight. */
   private motionStart: number | null = null;
 
+  /** Time of the squat clock from which the person stands still. */
+  private standFrom = Number.POSITIVE_INFINITY;
+
   private sequence = 0;
 
   /** Raw counts stored on the Z command (zero reference). */
@@ -125,6 +128,7 @@ export class MockEsp32Source implements DataSource {
     this.bootTime = Date.now();
     if (!this.board.isRecording) {
       this.motionStart = null;
+      this.standFrom = Number.POSITIVE_INFINITY;
     }
     this.sequence = 0;
     this.leftZeroCount = 0;
@@ -231,6 +235,21 @@ export class MockEsp32Source implements DataSource {
     this.manualKnee = angleDeg === null || !Number.isFinite(angleDeg) ? null : Math.max(0, Math.min(150, angleDeg));
   }
 
+  /** Finishes the squat and stands still, or goes on with the next one. */
+  setStanding(standing: boolean): void {
+    const { periodMs } = this.options.motion;
+    const elapsed = this.motionStart === null ? 0 : Date.now() - this.motionStart;
+    if (standing && this.standFrom === Number.POSITIVE_INFINITY) {
+      // A squat that has hardly begun is not finished first.
+      this.standFrom = Math.max(0, Math.ceil(elapsed / periodMs - 0.05)) * periodMs;
+    } else if (!standing && this.standFrom !== Number.POSITIVE_INFINITY) {
+      if (this.motionStart !== null) {
+        this.motionStart += Math.max(0, elapsed - this.standFrom);
+      }
+      this.standFrom = Number.POSITIVE_INFINITY;
+    }
+  }
+
   getManualKnee(): number | null {
     return this.manualKnee;
   }
@@ -304,6 +323,7 @@ export class MockEsp32Source implements DataSource {
       elapsed,
       this.options.motion,
       this.options.random,
+      this.standFrom,
     );
     return {
       left: Math.round(angles.left / DEG_PER_COUNT),

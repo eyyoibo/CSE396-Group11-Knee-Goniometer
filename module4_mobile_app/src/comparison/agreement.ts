@@ -48,12 +48,3 @@ export function errorGrade(value: number): 'good' | 'fair' | 'poor' | 'none' {
   }
   return a <= 6 ? 'fair' : 'poor';
 }
-
-/**
- * Session agreement (CameraAgreement) of paired encoder and camera angles,
- * or null when there is no valid pair.
- */
-export function cameraAgreement(encoder: Angles, camera: Angles): CameraAgreement | null {
-  const stats = agreement(encoder, camera);
-  return stats.n === 0 ? null : stats;
-}

@@ -1,7 +1,7 @@
 /**
  * @file LiveScreen.tsx
  * @brief The measurement screen: both knee angles, the 2D figure, live
- *        charts, range of motion, target repetitions and the Z / S / P dock.
+ *        charts, range of motion, target repetitions and the Zero / Start / Record dock.
  *
  * Read-outs show the transmitted angle as it is (a negative value means
  * hyperextension, or a direction setting that needs flipping on the Connect
@@ -11,11 +11,11 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { TraceChart, Trace } from '../components/charts/TraceChart';
-import { HoldButton } from '../components/HoldButton';
-import { StickFigure2D } from '../components/sim/StickFigure2D';
+import { LiveCharts } from '../components/charts/LiveCharts';
+import { Figure2D } from '../components/figure/Figure2D';
+import { ViewSwitch } from '../components/figure/ViewSwitch';
 import {
   buzz,
   changeTarget,
@@ -28,73 +28,52 @@ import {
   TARGET_MIN,
   TARGET_STEP,
 } from '../components/targetReps';
-import { Button, Field, Notice, Panel, Segmented } from '../components/ui/primitives';
-import { Command } from '../config/protocol';
-import { HOLD_TO_ZERO_MS } from '../config/ui';
-import { useTelemetry } from '../state/TelemetryContext';
+import { PersonRow } from '../components/PeopleDialog';
+import { Button, Field, Notice, Panel } from '../components/ui/primitives';
+import { Text } from '../components/ui/Text';
+import { StreamCommand, useTelemetry } from '../state/TelemetryContext';
 import { AngleRange, rangeOfMotion } from '../telemetry/LiveMetrics';
 import { palette, radius, space, TOUCH, type } from '../theme';
-import { formatAngle } from '../utils/format';
+import { inform } from '../utils/confirm';
+import { formatAngle, formatTime } from '../utils/format';
 
-type ChartKind = 'angles' | 'difference' | 'counts' | 'velocity';
+/** Without "-0". */
+const wholeDegrees = (v: number) => (Math.round(v) + 0).toFixed(0);
 
-const CHARTS: Record<ChartKind, { traces: Trace[]; unit: string; zero?: boolean; minSpan: number }> = {
-  angles: {
-    traces: [
-      { series: 'leftAngle', label: 'Left encoder', color: palette.left },
-      { series: 'rightAngle', label: 'Right encoder', color: palette.right },
-      { series: 'cameraAngle', label: 'Camera', color: palette.camera, dashed: true },
-    ],
-    unit: 'degrees',
-    minSpan: 30,
-  },
-  difference: {
-    traces: [{ series: 'difference', label: 'Camera − encoder', color: palette.camera }],
-    unit: 'degrees',
-    zero: true,
-    minSpan: 8,
-  },
-  counts: {
-    traces: [
-      { series: 'leftCount', label: 'Left', color: palette.left },
-      { series: 'rightCount', label: 'Right', color: palette.right },
-    ],
-    unit: 'counts',
-    minSpan: 200,
-  },
-  velocity: {
-    traces: [
-      { series: 'leftVelocity', label: 'Left', color: palette.left },
-      { series: 'rightVelocity', label: 'Right', color: palette.right },
-    ],
-    unit: 'dN per sample',
-    zero: true,
-    minSpan: 20,
-  },
-};
-
-const fmtNumber = (v: number, digits = 0) => (Number.isFinite(v) ? v.toFixed(digits) : '—');
+/** Smallest to largest angle, as below the numbers of the desktop program. */
+const formatRange = (r: AngleRange, unit: 'deg' | 'rad') => (unit === 'deg'
+  ? `${wholeDegrees(r.min)} to ${wholeDegrees(r.max)}°` : `${formatAngle(r.min, unit)} to ${formatAngle(r.max, unit)}`);
 
 const KneeReadout: React.FC<{
   side: 'left' | 'right';
   angle: number;
-  count: number;
-  velocity: number;
+  range: AngleRange | null;
   unit: 'deg' | 'rad';
-}> = ({ side, angle, count, velocity, unit }) => {
+}> = ({ side, angle, range, unit }) => {
   const color = side === 'left' ? palette.left : palette.right;
-  const text = formatAngle(angle, unit, '—');
+  const known = Number.isFinite(angle);
+  const text = formatAngle(angle, unit, '–');
   return (
     <View style={styles.readout} accessibilityLabel={`${side === 'left' ? 'Left' : 'Right'} knee ${text}`}
       testID={`readout-${side}`}>
       <Text style={[styles.readoutTitle, { color }]}>{side === 'left' ? 'Left knee' : 'Right knee'}</Text>
-      <Text style={[type.readout, { color }, angle < 0 && styles.negative]} adjustsFontSizeToFit numberOfLines={1}>
+      <Text style={[type.readout, { color }, !known && styles.unknown, angle < 0 && styles.negative]} adjustsFontSizeToFit numberOfLines={1}>
         {text}
       </Text>
-      <Text style={type.small}>{`${fmtNumber(count)} counts · ${fmtNumber(velocity)}°/s`}</Text>
+      <Text style={type.small} testID={`range-${side}`}>{range === null ? ' ' : formatRange(range, unit)}</Text>
     </View>
   );
 };
+
+const DockButton: React.FC<{
+  label: string; sub: string; color: string; disabled: boolean; onPress: () => void; testID: string; low: boolean;
+}> = ({ label, sub, color, disabled, onPress, testID, low }) => (
+  <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} testID={testID}
+    accessibilityState={{ disabled }} style={[styles.dockButton, low && styles.dockLow, { backgroundColor: color }, disabled && styles.dockOff]}>
+    <Text style={styles.dockText} numberOfLines={1}>{label}</Text>
+    {!low && <Text style={styles.dockSub} numberOfLines={1}>{sub}</Text>}
+  </Pressable>
+);
 
 const RangeTable: React.FC<{ left: AngleRange | null; right: AngleRange | null; unit: 'deg' | 'rad' }> = ({ left, right, unit }) => {
   const rows: [string, (r: AngleRange | null) => number][] = [
@@ -123,11 +102,14 @@ const RangeTable: React.FC<{ left: AngleRange | null; right: AngleRange | null; 
 export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }> = ({ active, onOpenDevice }) => {
   const {
     metrics, connectionState, isStreaming, isRecording, recordedSamples, sendCommand, endSession, resetRange,
-    settings, updateSettings, series, stopSummary, saveError, client, setManualKnee, manualKnee,
+    settings, updateSettings, stopSummary, saveError, client, setManualKnee, manualKnee,
+    toggleZero, isZeroing, zeroSetAt, deviceNotice, startRecording,
   } = useTelemetry();
   const unit = settings.angleUnit;
+  const { width, height } = useWindowDimensions();
+  /** A phone held sideways shows the numbers beside the figure. */
+  const wide = width > height;
   const connected = connectionState === 'CONNECTED';
-  const [chart, setChart] = useState<ChartKind>('angles');
   const [busy, setBusy] = useState(false);
   const [targets, setTargets] = useState(getTargets);
   const [reps, setReps] = useState(getReps);
@@ -163,24 +145,23 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
     try {
       await action();
     } catch (error) {
-      Alert.alert(title, error instanceof Error ? error.message : String(error));
+      inform(title, error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
   };
 
-  const send = (command: Command) => run(`Command ${command} failed`, () => sendCommand(command));
+  const send = (command: StreamCommand) => run(`Command ${command} failed`, () => sendCommand(command));
 
   const save = () => run('Could not save the session', async () => {
     const saved = await endSession();
-    Alert.alert(
+    inform(
       saved === null ? 'Nothing to save' : 'Session saved',
       saved === null ? 'No data was recorded in this session.' : `${saved.fileName}\n${saved.sampleCount} samples. Open History to see it.`,
     );
   });
 
   const draggable = connected && client.supportsManualKnee;
-  const c = CHARTS[chart];
 
   return (
     <View style={styles.screen}>
@@ -189,42 +170,42 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
           <Notice tone="bad" text="Not connected." action={{ label: 'Connect', onPress: onOpenDevice }} testID="live-notice" />
         )}
         {connectionState === 'RECONNECTING' && <Notice tone="warn" text="Connection lost. Reconnecting." />}
+        {deviceNotice !== null && (
+          <Notice tone={deviceNotice.tone} text={deviceNotice.text} testID="device-notice"
+            action={isZeroing ? { label: 'Cancel', onPress: () => run('Zero failed', toggleZero) } : undefined} />
+        )}
         {connected && !isStreaming && (
-          <Notice tone="info" text="Stream paused. Press Start to measure." testID="live-notice" />
+          <Notice tone="info" text="Stream paused. Press Start to see the angles, or Record to save them." testID="live-notice" />
         )}
         {saveError !== null && <Notice tone="bad" text={`The last session could not be saved: ${saveError}`} />}
 
-        <View style={styles.readouts}>
-          <KneeReadout side="left" angle={metrics.leftAngle} count={metrics.leftCount} velocity={metrics.leftVelocity} unit={unit} />
-          <KneeReadout side="right" angle={metrics.rightAngle} count={metrics.rightCount} velocity={metrics.rightVelocity} unit={unit} />
+        <View style={wide && styles.sideBySide}>
+        <View style={wide && styles.half}>
+          <View style={styles.readouts}>
+            <KneeReadout side="left" angle={metrics.leftAngle} range={metrics.leftRange} unit={unit} />
+            <KneeReadout side="right" angle={metrics.rightAngle} range={metrics.rightRange} unit={unit} />
+          </View>
+          <View style={styles.zero} testID="zero-state">
+            <Text style={type.label}>Zero</Text>
+            <Text style={[type.label, styles.zeroValue, connected && zeroSetAt === null && styles.zeroMissing]}>
+              {!connected ? '–' : zeroSetAt === null ? 'not set since connecting' : `set ${formatTime(zeroSetAt)}`}
+            </Text>
+          </View>
         </View>
 
-        <Panel flush title="Figure" aside={manualKnee !== null
-          ? <Button label="Release" kind="quiet" onPress={() => setManualKnee(null)} />
-          : undefined}>
+        <Panel flush style={wide && styles.half} title="Figure" aside={(
+          <View style={styles.figureHead}>
+            {manualKnee !== null && <Button label="Release" kind="quiet" onPress={() => setManualKnee(null)} />}
+            <ViewSwitch />
+          </View>
+        )}>
           {active && (
-            <StickFigure2D height={270} onDragKnee={draggable ? setManualKnee : undefined} testID="live-figure" />
+            <Figure2D height={wide ? Math.max(200, height - 200) : 270} onDragKnee={draggable ? setManualKnee : undefined} testID="live-figure" />
           )}
         </Panel>
+        </View>
 
-        <Panel title="Charts">
-          <Segmented<ChartKind>
-            value={chart}
-            onChange={setChart}
-            options={[
-              { value: 'angles', label: 'Angles' },
-              { value: 'difference', label: 'Camera Δ' },
-              { value: 'counts', label: 'Counts' },
-              { value: 'velocity', label: 'dN' },
-            ]}
-          />
-          <View style={styles.chart}>
-            {active && (
-              <TraceChart key={chart} store={series} traces={c.traces} unit={c.unit} zeroLine={c.zero} minSpan={c.minSpan}
-                testID="live-chart" />
-            )}
-          </View>
-        </Panel>
+        <LiveCharts active={active} />
 
         <Panel title="Range of motion" aside={<Button label="Reset" kind="quiet" onPress={resetRange} />}>
           <RangeTable left={metrics.leftRange} right={metrics.rightRange} unit={unit} />
@@ -278,53 +259,30 @@ export const LiveScreen: React.FC<{ active: boolean; onOpenDevice: () => void }>
         </Panel>
 
         <Panel title="Recording">
+          <PersonRow />
           <View style={styles.fields}>
-            <Field label="Subject" value={settings.subject} placeholder="SUBJ-01" autoCapitalize="characters"
-              onChangeText={(t) => updateSettings({ subject: t.slice(0, 24) })} editable={!isRecording} />
             <Field label="Task" value={settings.task} placeholder="SQUAT" autoCapitalize="characters"
               onChangeText={(t) => updateSettings({ task: t.slice(0, 24) })} editable={!isRecording} />
           </View>
           <Text style={[type.small, styles.summary]}>
             {isRecording
-              ? `Recording, ${recordedSamples} samples. The file name uses the subject and task.`
-              : 'Start begins a recording; End and save adds it to History.'}
+              ? `Recording, ${recordedSamples} samples. The file name uses the code of the person and the task.`
+              : 'Record writes all measured values to a file; Save adds it to History.'}
           </Text>
         </Panel>
       </ScrollView>
 
-      <View style={styles.dock}>
-        <HoldButton
-          holdMs={HOLD_TO_ZERO_MS}
-          onHoldComplete={() => send('Z')}
-          disabled={!connected || busy}
-          style={[styles.dockButton, (!connected || busy) && styles.dockOff]}
-          accessibilityLabel="Zero calibration"
-        >
-          <Text style={styles.dockText}>Zero (Z)</Text>
-          <Text style={styles.dockSub}>Hold 1 s</Text>
-        </HoldButton>
-        <Pressable
-          onPress={() => send(isStreaming ? 'P' : 'S')}
-          disabled={!connected || busy}
-          style={[styles.dockButton, { backgroundColor: isStreaming ? palette.pause : palette.start }, (!connected || busy) && styles.dockOff]}
-          accessibilityRole="button"
-          accessibilityLabel={isStreaming ? 'Pause measurement' : 'Start measurement'}
-          testID="start-pause"
-        >
-          <Text style={styles.dockText}>{isStreaming ? 'Pause (P)' : 'Start (S)'}</Text>
-          <Text style={styles.dockSub}>{isStreaming ? 'Stop the stream' : isRecording ? 'Continue' : 'New recording'}</Text>
-        </Pressable>
-        <Pressable
-          onPress={save}
-          disabled={!isRecording || busy}
-          style={[styles.dockButton, styles.dockSave, (!isRecording || busy) && styles.dockOff]}
-          accessibilityRole="button"
-          accessibilityLabel="Save session"
-          testID="save-session"
-        >
-          <Text style={styles.dockText}>End and save</Text>
-          <Text style={styles.dockSub}>To History</Text>
-        </Pressable>
+      <View style={[styles.dock, wide && styles.dockWide]}>
+        <DockButton label={isZeroing ? 'Cancel zero' : 'Zero (Z)'} sub={isZeroing ? 'Stand still' : 'Knees straight'}
+          color={palette.zero} disabled={!connected || busy || isRecording} onPress={() => run('Zero failed', toggleZero)}
+          testID="zero" low={wide} />
+        <DockButton label={isStreaming ? 'Pause (P)' : 'Start (S)'} sub={isStreaming ? 'Stop the stream' : 'Show the angles'}
+          color={isStreaming ? palette.pause : palette.start} disabled={!connected || busy || isZeroing || isRecording}
+          onPress={() => send(isStreaming ? 'P' : 'S')} testID="start-pause" low={wide} />
+        <DockButton label={isRecording ? 'Stop, save' : 'Record (R)'} sub={isRecording ? 'To History' : 'To a file'}
+          color={isRecording ? palette.bannerBad : palette.neutral}
+          disabled={busy || isZeroing || (!connected && !isRecording)}
+          onPress={() => (isRecording ? save() : run('Could not record', startRecording))} testID="record" low={wide} />
       </View>
     </View>
   );
@@ -341,7 +299,36 @@ const styles = StyleSheet.create({
   readouts: {
     flexDirection: 'row',
     gap: space.m,
+    marginBottom: space.s,
+  },
+  unknown: {
+    color: palette.faint,
+    fontWeight: 'normal',
+  },
+  sideBySide: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: space.m,
+  },
+  half: {
+    flex: 1,
+  },
+  figureHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.s,
+  },
+  zero: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: space.m,
     marginBottom: space.l,
+  },
+  zeroValue: {
+    fontVariant: ['tabular-nums'],
+  },
+  zeroMissing: {
+    color: palette.warn,
   },
   readout: {
     flex: 1,
@@ -360,9 +347,6 @@ const styles = StyleSheet.create({
   },
   negative: {
     textDecorationLine: 'underline',
-  },
-  chart: {
-    marginTop: space.m,
   },
   tableRow: {
     flexDirection: 'row',
@@ -424,13 +408,15 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 56,
     borderRadius: radius.control,
-    backgroundColor: palette.zero,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  dockSave: {
-    backgroundColor: palette.neutral,
+  dockWide: {
+    paddingVertical: space.xs,
+  },
+  dockLow: {
+    minHeight: TOUCH,
   },
   dockOff: {
     opacity: 0.4,

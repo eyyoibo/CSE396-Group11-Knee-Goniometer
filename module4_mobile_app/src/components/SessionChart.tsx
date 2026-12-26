@@ -10,12 +10,13 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
+import { LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import Svg, { Line, Polyline, Text as SvgText } from 'react-native-svg';
 
 import { CHART_MAX_POINTS } from '../config/recording';
 import { ChartPoint, minMaxDecimate } from '../recording/sessionStats';
 import { SessionSample } from '../recording/types';
+import { Text } from './ui/Text';
 import { palette, svgFont, space, type } from '../theme';
 import { formatDuration } from '../utils/format';
 

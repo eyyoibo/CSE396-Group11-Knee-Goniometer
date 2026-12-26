@@ -31,10 +31,15 @@
 
 #include "kg/board_log.h"
 #include "kg/comparison.h"
+#include "kg/figure2d.h"
 #include "kg/filters.h"
 #include "kg/link_stats.h"
+#include "kg/movement.h"
 #include "kg/protocol.h"
+#include "kg/session_summary.h"
+#include "kg/side_pose.h"
 #include "kg/visibility.h"
+#include "kg/zeroing.h"
 
 /** Objects whose state JavaScript owns. */
 typedef enum {
@@ -46,6 +51,10 @@ typedef enum {
     KG_MOBILE_CAMERA,
     KG_MOBILE_LOG,
     KG_MOBILE_BOARD,
+    KG_MOBILE_BODY,
+    KG_MOBILE_MOVEMENT,
+    KG_MOBILE_SCORER,
+    KG_MOBILE_ZEROING,
     KG_MOBILE_KINDS
 } kg_mobile_kind_t;
 
@@ -98,6 +107,9 @@ typedef struct {
     kg_mobile_smoother_t knee;
     kg_mobile_smoother_t ankle;
 } kg_mobile_camera_t;
+
+/** @brief Milliseconds since 1970 to seconds since the clock's origin. */
+double kg_clock_seconds(kg_mobile_clock_t *clock, double ms);
 
 /** @brief Bytes of the state of an object, 0 for an unknown kind. */
 size_t kg_mobile_state_size(int kind);
@@ -218,6 +230,26 @@ double kg_mobile_window_stats(const kg_mobile_window_t *window, double *out);
 
 /** @brief Statistics of @p count pairs, KG_MOBILE_AGREEMENT_VALUES values. */
 void kg_mobile_agreement(const double *encoder, const double *camera, int count, double *out);
+
+/* ---------------------------------------------------------- setting the zero */
+
+typedef struct {
+    kg_mobile_clock_t clock;
+    kg_zeroing_t zeroing;
+} kg_mobile_zeroing_t;
+
+/** @brief Starts to wait until both knees keep still. */
+void kg_mobile_zeroing_start(kg_mobile_zeroing_t *zeroing, double now_ms);
+
+/**
+ * @brief One received packet.
+ * @return kg_zero_state_t; KG_ZERO_SEND exactly once: send 'Z' now.
+ */
+int kg_mobile_zeroing_packet(kg_mobile_zeroing_t *zeroing, double now_ms, int left_count,
+                             int right_count, double left_deg, double right_deg);
+
+/** @brief Ends the waiting when nothing arrives; call it a few times per second. */
+int kg_mobile_zeroing_tick(kg_mobile_zeroing_t *zeroing, double now_ms);
 
 /* ------------------------------------------------------------- camera frame */
 
@@ -426,5 +458,305 @@ int kg_mobile_board_poll(kg_mobile_board_t *board, double uptime_ms, uint8_t *fr
 
 /** @brief The phone is gone. A running recording goes on. */
 void kg_mobile_board_disconnect(kg_mobile_board_t *board);
+
+/* ----------------------------------------------------------- the figures */
+
+/** Input of the figures: one displayed frame. */
+enum {
+    KG_MOBILE_BODY_CAMERA,        /**< kg_camera_event_t                           */
+    KG_MOBILE_BODY_ASPECT,        /**< Width / height of the camera picture        */
+    KG_MOBILE_BODY_LEFT_KNEE,     /**< Encoder angles, NaN = none                  */
+    KG_MOBILE_BODY_RIGHT_KNEE,
+    KG_MOBILE_BODY_FROM_ENCODERS, /**< 1: the encoders move the knees              */
+    KG_MOBILE_BODY_HAS_WORLD,     /**< 1: the landmarks in metres are there        */
+    KG_MOBILE_BODY_FROM_FRONT,    /**< 1: the 2D figure is seen from the front     */
+    KG_MOBILE_BODY_IMAGE,         /**< Here begin 33 landmarks: x, y, z, visibility */
+    KG_MOBILE_BODY_WORLD = KG_MOBILE_BODY_IMAGE + 4 * KG_LANDMARK_COUNT, /**< x, y, z */
+    KG_MOBILE_BODY_VALUES = KG_MOBILE_BODY_WORLD + 3 * KG_LANDMARK_COUNT
+};
+
+#define KG_MOBILE_ANGLES 14 /**< Values of kg_side_angles_t, in its order */
+
+/** Output of kg_mobile_body_update(). */
+enum {
+    KG_MOBILE_POSE_ANGLES,
+    KG_MOBILE_POSE_STATE = KG_MOBILE_POSE_ANGLES + KG_MOBILE_ANGLES, /**< kg_body_state_t */
+    KG_MOBILE_POSE_LEFT_SEEN,
+    KG_MOBILE_POSE_RIGHT_SEEN,
+    KG_MOBILE_POSE_LEFT_CAMERA_KNEE, /**< NaN = not seen */
+    KG_MOBILE_POSE_RIGHT_CAMERA_KNEE,
+    KG_MOBILE_POSE_NEAR_SIDE,
+    KG_MOBILE_POSE_VALUES
+};
+
+/** Both figures of one person: the 3D figure and the 2D figure. */
+typedef struct {
+    kg_mobile_clock_t clock;
+    kg_side_pose_t side;
+    kg_figure2d_t figure;
+} kg_mobile_body_t;
+
+/** @brief Nobody is seen, standing. */
+void kg_mobile_body_init(kg_mobile_body_t *body);
+
+/** @brief Forgets the person: both figures show the resting pose at once. */
+void kg_mobile_body_reset(kg_mobile_body_t *body);
+
+/** @brief The resting pose and the figure without a camera: standing or seated. */
+void kg_mobile_body_sitting(kg_mobile_body_t *body, int sitting);
+
+/** @brief One displayed frame of the side view, KG_MOBILE_POSE_VALUES values. */
+void kg_mobile_body_update(kg_mobile_body_t *body, double now_ms, const double *input,
+                           double *out);
+
+/** @brief One displayed frame of the 2D figure; kg_mobile_figure_layout() reads it. */
+void kg_mobile_figure_update(kg_mobile_body_t *body, double now_ms, const double *input);
+
+/** Sizes in pixels and angles for kg_mobile_figure_layout(), see kg_figure2d_view_t. */
+enum {
+    KG_MOBILE_VIEW_WIDTH,
+    KG_MOBILE_VIEW_HEIGHT,
+    KG_MOBILE_VIEW_CAPTION,
+    KG_MOBILE_VIEW_TAG_WIDTH,
+    KG_MOBILE_VIEW_TAG_HEIGHT,
+    KG_MOBILE_VIEW_ARC_RADIUS,
+    KG_MOBILE_VIEW_TAG_DISTANCE,
+    KG_MOBILE_VIEW_LEFT_KNEE,
+    KG_MOBILE_VIEW_RIGHT_KNEE,
+    KG_MOBILE_VIEW_LEFT_CAMERA_KNEE,
+    KG_MOBILE_VIEW_RIGHT_CAMERA_KNEE,
+    KG_MOBILE_VIEW_VALUES
+};
+
+/** One leg of the drawing; points are x, y. */
+enum {
+    KG_MOBILE_DRAW_HIP = 0,
+    KG_MOBILE_DRAW_KNEE = 2,
+    KG_MOBILE_DRAW_ANKLE = 4,
+    KG_MOBILE_DRAW_HEEL = 6,
+    KG_MOBILE_DRAW_TOE = 8,
+    KG_MOBILE_DRAW_CAMERA_ANKLE = 10,
+    KG_MOBILE_DRAW_TAG = 12,
+    KG_MOBILE_DRAW_ARC_START = 14,
+    KG_MOBILE_DRAW_ARC_END = 16,
+    KG_MOBILE_DRAW_ARC_RADIUS = 18,
+    KG_MOBILE_DRAW_ARC_SWEEP,  /**< Degrees, + clockwise                  */
+    KG_MOBILE_DRAW_ANGLE,      /**< Degrees to write                      */
+    KG_MOBILE_DRAW_KNOWN,      /**< 0: resting pose, nothing is measured  */
+    KG_MOBILE_DRAW_CAMERA,     /**< 1: draw the camera's shank too        */
+    KG_MOBILE_DRAW_SIGN,
+    KG_MOBILE_DRAW_TICKS,      /**< How many of the next ones             */
+    KG_MOBILE_DRAW_TICK,       /**< Here begin the ticks: x, y, x, y each */
+    KG_MOBILE_DRAW_VALUES = KG_MOBILE_DRAW_TICK + 4 * KG_PROTRACTOR_TICKS
+};
+
+/** Output of kg_mobile_figure_layout(). */
+enum {
+    KG_MOBILE_LAYOUT_HEAD_X,
+    KG_MOBILE_LAYOUT_HEAD_Y,
+    KG_MOBILE_LAYOUT_HEAD_RADIUS,
+    KG_MOBILE_LAYOUT_FRONT,     /**< 0 = from the side .. 1 = facing the camera */
+    KG_MOBILE_LAYOUT_SEAT,      /**< 0 = no stool .. 1                          */
+    KG_MOBILE_LAYOUT_NEAR_SIDE,
+    KG_MOBILE_LAYOUT_GROUND_Y,
+    KG_MOBILE_LAYOUT_SCALE,
+    KG_MOBILE_LAYOUT_POINTS,    /**< Here begin 33 points: x, y, opacity        */
+    KG_MOBILE_LAYOUT_LEGS = KG_MOBILE_LAYOUT_POINTS + 3 * KG_LANDMARK_COUNT,
+    KG_MOBILE_LAYOUT_VALUES = KG_MOBILE_LAYOUT_LEGS + 2 * KG_MOBILE_DRAW_VALUES
+};
+
+void kg_mobile_figure_layout(const kg_mobile_body_t *body, const double *view, double *out);
+
+/** @brief Knee angle for a finger at x, y that drags the shank. */
+double kg_mobile_flexion_dragged(double hip_x, double hip_y, double knee_x, double knee_y,
+                                 double x, double y, int sign);
+
+/** Values of a synthetic person: 33 image landmarks x, y, z, visibility, then the
+ *  world landmarks x, y, z. */
+#define KG_MOBILE_PERSON_VALUES (7 * KG_LANDMARK_COUNT)
+
+/** @brief What a camera at the side would see of a person with these knee angles. */
+void kg_mobile_person(double left_deg, double right_deg, int near_side, int sitting,
+                      double aspect, double *out);
+
+/* ------------------------------------------------------------- movements */
+
+/** One moment of a person, see kg_movement_sample_t. */
+enum {
+    KG_MOBILE_SAMPLE_T_MS,
+    KG_MOBILE_SAMPLE_LEFT_KNEE,     /**< NaN = unknown                        */
+    KG_MOBILE_SAMPLE_RIGHT_KNEE,
+    KG_MOBILE_SAMPLE_LEFT_SOURCE,   /**< kg_knee_source_t                     */
+    KG_MOBILE_SAMPLE_RIGHT_SOURCE,
+    KG_MOBILE_SAMPLE_FROM_CAMERA,   /**< 1: the camera follows the body       */
+    KG_MOBILE_SAMPLE_LEFT_SEEN,
+    KG_MOBILE_SAMPLE_RIGHT_SEEN,
+    KG_MOBILE_SAMPLE_ANGLES,
+    KG_MOBILE_SAMPLE_VALUES = KG_MOBILE_SAMPLE_ANGLES + KG_MOBILE_ANGLES
+};
+
+typedef struct {
+    kg_movement_t movement;
+} kg_mobile_movement_t;
+
+typedef struct {
+    kg_mobile_clock_t clock;
+    kg_scorer_t scorer;
+} kg_mobile_scorer_t;
+
+/** @brief The squat that was calculated, not recorded. */
+void kg_mobile_movement_example(kg_mobile_movement_t *movement);
+
+/** @brief Reads the text of a .kgmove file. @return KG_OK, or why it is refused. */
+int kg_mobile_movement_read(kg_mobile_movement_t *movement, const uint8_t *text, int length);
+
+/** @brief Text of a .kgmove file, up to KG_MOVEMENT_FILE_CAPACITY + 1 bytes.
+ *  @return Its length, or a kg_status_t. */
+int kg_mobile_movement_write(const kg_mobile_movement_t *movement, uint8_t *out, int capacity);
+
+enum {
+    KG_MOBILE_INFO_KIND,             /**< kg_movement_kind_t                       */
+    KG_MOBILE_INFO_LEGS,             /**< kg_movement_legs_t                       */
+    KG_MOBILE_INFO_KNEE_SOURCE,
+    KG_MOBILE_INFO_FROM_CAMERA,      /**< 1: the pose of the body was recorded     */
+    KG_MOBILE_INFO_LEFT_SEEN,
+    KG_MOBILE_INFO_RIGHT_SEEN,
+    KG_MOBILE_INFO_VERSION,
+    KG_MOBILE_INFO_CREATED_S,
+    KG_MOBILE_INFO_TARGET,           /**< Repetitions to do                        */
+    KG_MOBILE_INFO_RECORDED,         /**< Repetitions it was made from; 0 = none   */
+    KG_MOBILE_INFO_DURATION_S,
+    KG_MOBILE_INFO_HOLD_S,
+    KG_MOBILE_INFO_LEFT_MEASURED,    /**< 1: this knee counts for the score        */
+    KG_MOBILE_INFO_RIGHT_MEASURED,
+    KG_MOBILE_INFO_LEFT_LOW,
+    KG_MOBILE_INFO_LEFT_HIGH,
+    KG_MOBILE_INFO_RIGHT_LOW,
+    KG_MOBILE_INFO_RIGHT_HIGH,
+    KG_MOBILE_INFO_VALUES
+};
+
+void kg_mobile_movement_info(const kg_mobile_movement_t *movement, double *out);
+
+/** Texts of a movement. */
+enum { KG_MOBILE_TEXT_ID, KG_MOBILE_TEXT_NAME, KG_MOBILE_TEXT_DESCRIPTION };
+
+/** @brief Copies a text as UTF-8. @return Its length, KG_ERR_SIZE if @p capacity is too small. */
+int kg_mobile_movement_text(const kg_mobile_movement_t *movement, int which, uint8_t *out,
+                            int capacity);
+
+/** @brief Sets name and description; @p text holds both, each with a NUL behind it. */
+int kg_mobile_movement_set_text(kg_mobile_movement_t *movement, const uint8_t *text, int length);
+
+/** @brief Counts the changes of a saved movement. */
+void kg_mobile_movement_set_version(kg_mobile_movement_t *movement, int version);
+
+/** @brief The KG_MOBILE_ANGLES angles of the figure at 0 .. 1 of a repetition. */
+void kg_mobile_movement_pose(const kg_mobile_movement_t *movement, double fraction, double *out);
+
+/** @brief Left and right knee, left and right tolerance of all KG_MOVEMENT_POINTS points. */
+void kg_mobile_movement_curve(const kg_mobile_movement_t *movement, double *out);
+
+/** Options of kg_mobile_movement_build(). */
+enum {
+    KG_MOBILE_BUILD_CREATED_S,
+    KG_MOBILE_BUILD_KIND,   /**< KG_MOVEMENT_AUTO: see what it is */
+    KG_MOBILE_BUILD_LEGS,   /**< KG_LEGS_AUTO: those that moved   */
+    KG_MOBILE_BUILD_TARGET, /**< 0 = as recorded                  */
+    KG_MOBILE_BUILD_HOLD_S, /**< 0 = as recorded                  */
+    KG_MOBILE_BUILD_OPTIONS
+};
+
+/** What kg_mobile_movement_build() found, also without success. */
+enum {
+    KG_MOBILE_BUILT_FOUND,
+    KG_MOBILE_BUILT_LEFT_OUT,
+    KG_MOBILE_BUILT_ZERO_DOUBTFUL,
+    KG_MOBILE_BUILT_MISSING, /**< kg_side_t */
+    KG_MOBILE_BUILT_VALUES
+};
+
+/** @brief Bytes of the work space for a recording of @p count samples. */
+double kg_mobile_movement_work_size(int count);
+
+/**
+ * @brief Makes a movement from a recording.
+ * @param work    kg_mobile_movement_work_size() bytes, aligned to 8 bytes.
+ * @param samples KG_MOBILE_SAMPLE_VALUES values for each of @p count samples.
+ * @param text    Id, name and description, each with a NUL behind it.
+ * @return kg_build_result_t; the movement is only changed on KG_BUILD_OK.
+ */
+int kg_mobile_movement_build(kg_mobile_movement_t *movement, uint8_t *work, const double *samples,
+                             int count, const double *options, const uint8_t *text,
+                             int text_length, double *out);
+
+/** What a screen shows between the scores, see kg_scorer_live_t. */
+enum {
+    KG_MOBILE_LIVE_PHASE,       /**< kg_scorer_phase_t */
+    KG_MOBILE_LIVE_PROGRESS,
+    KG_MOBILE_LIVE_ELAPSED_S,
+    KG_MOBILE_LIVE_HOLD_S,
+    KG_MOBILE_LIVE_LEFT_KNEE,
+    KG_MOBILE_LIVE_RIGHT_KNEE,
+    KG_MOBILE_LIVE_LEFT_ZERO,   /**< What was taken off the measured angles */
+    KG_MOBILE_LIVE_RIGHT_ZERO,
+    KG_MOBILE_LIVE_ZERO_DOUBTFUL,
+    KG_MOBILE_LIVE_ADVICE,      /**< kg_advice_kind_t  */
+    KG_MOBILE_LIVE_ADVICE_VALUE,
+    KG_MOBILE_LIVE_REPETITIONS,
+    KG_MOBILE_LIVE_VALUES
+};
+
+/** A score: of one repetition, or of all of them. Points add up to the score (0 .. 100). */
+enum {
+    KG_MOBILE_SCORE_SCORE,
+    KG_MOBILE_SCORE_POINTS,                                     /**< KG_PART_COUNT values */
+    KG_MOBILE_SCORE_POSSIBLE = KG_MOBILE_SCORE_POINTS + KG_PART_COUNT, /**< 0 = left out  */
+    KG_MOBILE_SCORE_MATCH = KG_MOBILE_SCORE_POSSIBLE + KG_PART_COUNT, /**< kg_match_t     */
+    KG_MOBILE_SCORE_ADVICE,
+    KG_MOBILE_SCORE_ADVICE_VALUE,
+    KG_MOBILE_SCORE_REPETITIONS, /**< Finished so far */
+    KG_MOBILE_SCORE_TARGET,
+    KG_MOBILE_SCORE_VALUES
+};
+
+/** @brief Starts a new try. @return KG_OK, or why the movement cannot be used. */
+int kg_mobile_scorer_init(kg_mobile_scorer_t *scorer, const kg_mobile_movement_t *movement);
+
+/** @brief One sample. @return KG_EVENT_* bits. */
+int kg_mobile_scorer_push(kg_mobile_scorer_t *scorer, const double *sample, double *live);
+
+/** @brief The person stops. @return KG_EVENT_* bits. */
+int kg_mobile_scorer_finish(kg_mobile_scorer_t *scorer, double *live);
+
+/** @brief The score of the last repetition (@p total 0) or of all of them. */
+void kg_mobile_scorer_result(const kg_mobile_scorer_t *scorer, int total, double *out);
+
+/* ------------------------------------------------------- a whole session */
+
+/**
+ * @brief Reads the rows of a session file.
+ * @param rows Room for @p capacity rows of KG_MOBILE_ROW_VALUES values.
+ * @return Rows read, or KG_ERR_FORMAT if this is not a session recording.
+ */
+int kg_mobile_csv_read(const uint8_t *text, int length, double *rows, int capacity);
+
+/** Summary of a session, see kg_session_summary_t. */
+enum {
+    KG_MOBILE_SUMMARY_ROWS,
+    KG_MOBILE_SUMMARY_DURATION_S,
+    KG_MOBILE_SUMMARY_RATE_HZ,
+    KG_MOBILE_SUMMARY_LOST,
+    KG_MOBILE_SUMMARY_LOSS_PERCENT,
+    KG_MOBILE_SUMMARY_RESTARTS,
+    KG_MOBILE_SUMMARY_CAMERA_SIDE,
+    KG_MOBILE_SUMMARY_LEGS, /**< For each leg: values, min, max, mean, rom, camera pairs */
+    KG_MOBILE_SUMMARY_AGREEMENT = KG_MOBILE_SUMMARY_LEGS + 2 * 6, /**< Its values, and at the
+                                                              end peak_abs_discrepancy */
+    KG_MOBILE_SUMMARY_VALUES = KG_MOBILE_SUMMARY_AGREEMENT + KG_MOBILE_AGREEMENT_VALUES + 1
+};
+
+/** @brief Summary of @p count rows. @param work Room for 13 values for each row. */
+void kg_mobile_session_summary(const double *rows, int count, double *work, double *out);
 
 #endif /* KG_MOBILE_H */

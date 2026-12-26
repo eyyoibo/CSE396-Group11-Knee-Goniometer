@@ -7,21 +7,22 @@
  * banners. Controls keep 44 px touch targets; labels are sentence case.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleProp,
   StyleSheet,
   Switch,
-  Text,
   TextInput,
   TextInputProps,
   View,
   ViewStyle,
 } from 'react-native';
 
-import { palette, radius, space, TOUCH, type } from '../../theme';
+import { Text } from './Text';
+import { font, palette, radius, space, TOUCH, type } from '../../theme';
 
 /** A titled section of a screen. `aside` sits on the right of the title. */
 export const Panel: React.FC<{
@@ -71,16 +72,18 @@ export interface SegmentOption<T extends string> {
 }
 
 export function Segmented<T extends string>({
-  options, value, onChange, testID, disabled = false,
+  options, value, onChange, testID, disabled = false, columns,
 }: {
   options: SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
   testID?: string;
   disabled?: boolean;
+  /** More options than fit in one row: so many in each row. */
+  columns?: number;
 }) {
   return (
-    <View style={styles.segment} accessibilityRole="tablist" testID={testID}>
+    <View style={[styles.segment, columns !== undefined && styles.segmentRows]} accessibilityRole="tablist" testID={testID}>
       {options.map((o) => {
         const active = o.value === value;
         const off = disabled || o.disabled === true;
@@ -89,7 +92,10 @@ export function Segmented<T extends string>({
             key={o.value}
             onPress={() => !active && onChange(o.value)}
             disabled={off}
-            style={[styles.segmentItem, active && styles.segmentActive, off && styles.disabled]}
+            style={[
+              styles.segmentItem, columns !== undefined && { flexBasis: `${100 / columns}%`, flexGrow: 0 },
+              active && styles.segmentActive, off && styles.disabled,
+            ]}
             accessibilityRole="tab"
             accessibilityState={{ selected: active, disabled: off }}
             accessibilityLabel={o.label}
@@ -165,21 +171,32 @@ export const ToggleRow: React.FC<{
 );
 
 export const Field: React.FC<TextInputProps & { label: string; unit?: string; invalid?: boolean }> = ({
-  label, unit, invalid = false, style, ...input
-}) => (
-  <View style={styles.field}>
-    <Text style={type.label}>{label}</Text>
-    <View style={[styles.fieldBox, invalid && styles.fieldInvalid]}>
-      <TextInput
-        placeholderTextColor={palette.faint}
-        style={[styles.fieldInput, style]}
-        accessibilityLabel={label}
-        {...input}
-      />
-      {unit !== undefined && <Text style={type.small}>{unit}</Text>}
+  label, unit, invalid = false, style, onFocus, onBlur, ...input
+}) => {
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={styles.field}>
+      <Text style={type.label}>{label}</Text>
+      <View style={[styles.fieldBox, focused && styles.fieldFocused, invalid && styles.fieldInvalid]}>
+        <TextInput
+          placeholderTextColor={palette.faint}
+          style={[styles.fieldInput, style]}
+          accessibilityLabel={label}
+          onFocus={(e) => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={(e) => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          {...input}
+        />
+        {unit !== undefined && <Text style={type.small}>{unit}</Text>}
+      </View>
     </View>
-  </View>
-);
+  );
+};
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'info';
 
@@ -257,19 +274,23 @@ const styles = StyleSheet.create({
     borderColor: palette.line,
     overflow: 'hidden',
   },
+  segmentRows: {
+    flexWrap: 'wrap',
+  },
   segmentItem: {
     flex: 1,
     minHeight: 40,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 2,
     backgroundColor: palette.surface,
   },
   segmentActive: {
     backgroundColor: palette.action,
   },
   segmentText: {
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: '600',
     color: palette.muted,
   },
@@ -334,12 +355,19 @@ const styles = StyleSheet.create({
     minHeight: TOUCH,
     gap: space.s,
   },
+  fieldFocused: {
+    borderColor: palette.accent,
+  },
   fieldInvalid: {
     borderColor: palette.bad,
   },
   fieldInput: {
     ...type.value,
+    fontFamily: font,
     flex: 1,
+    minWidth: 0, // the unit keeps its place
+    // The box shows the focus, not the browser.
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' } as object : {}),
     paddingVertical: 8,
   },
   notice: {

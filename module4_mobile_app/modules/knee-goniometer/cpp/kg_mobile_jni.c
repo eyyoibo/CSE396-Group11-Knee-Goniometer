@@ -147,6 +147,35 @@ JNI(void, linkSnapshot)(JNIEnv *env, jclass type, jobject link, jdouble now_ms, 
 
 /* --------------------------------------------------------------- comparison */
 
+JNI(void, zeroingStart)(JNIEnv *env, jclass type, jobject zeroing, jdouble now_ms)
+{
+    kg_mobile_zeroing_t *z = memory(env, zeroing, sizeof(*z));
+
+    (void)type;
+    if (z != NULL) {
+        kg_mobile_zeroing_start(z, now_ms);
+    }
+}
+
+JNI(jint, zeroingPacket)(JNIEnv *env, jclass type, jobject zeroing, jdouble now_ms, jint left_count,
+                         jint right_count, jdouble left_deg, jdouble right_deg)
+{
+    kg_mobile_zeroing_t *z = memory(env, zeroing, sizeof(*z));
+
+    (void)type;
+    return z != NULL
+               ? kg_mobile_zeroing_packet(z, now_ms, left_count, right_count, left_deg, right_deg)
+               : 0;
+}
+
+JNI(jint, zeroingTick)(JNIEnv *env, jclass type, jobject zeroing, jdouble now_ms)
+{
+    kg_mobile_zeroing_t *z = memory(env, zeroing, sizeof(*z));
+
+    (void)type;
+    return z != NULL ? kg_mobile_zeroing_tick(z, now_ms) : 0;
+}
+
 JNI(void, historyInit)(JNIEnv *env, jclass type, jobject history, jdouble keep_ms,
                        jint offset_window, jdouble max_gap_ms)
 {
@@ -465,5 +494,275 @@ JNI(void, boardDisconnect)(JNIEnv *env, jclass type, jobject board)
     (void)type;
     if (state != NULL) {
         kg_mobile_board_disconnect(state);
+    }
+}
+
+/* -------------------------------------------------------------- the figures */
+
+JNI(void, bodyInit)(JNIEnv *env, jclass type, jobject body)
+{
+    kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+
+    (void)type;
+    if (body_state != NULL) {
+        kg_mobile_body_init(body_state);
+    }
+}
+
+JNI(void, bodyReset)(JNIEnv *env, jclass type, jobject body)
+{
+    kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+
+    (void)type;
+    if (body_state != NULL) {
+        kg_mobile_body_reset(body_state);
+    }
+}
+
+JNI(void, bodySitting)(JNIEnv *env, jclass type, jobject body, jint sitting)
+{
+    kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+
+    (void)type;
+    if (body_state != NULL) {
+        kg_mobile_body_sitting(body_state, sitting);
+    }
+}
+
+JNI(void, bodyUpdate)(JNIEnv *env, jclass type, jobject body, jdouble now_ms, jobject input,
+                      jobject out)
+{
+    kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+    const double *input_values = doubles(env, input, KG_MOBILE_BODY_VALUES);
+    double *out_values = doubles(env, out, KG_MOBILE_POSE_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_body_update(body_state, now_ms, input_values, out_values);
+    }
+}
+
+JNI(void, figureUpdate)(JNIEnv *env, jclass type, jobject body, jdouble now_ms, jobject input)
+{
+    kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+    const double *input_values = doubles(env, input, KG_MOBILE_BODY_VALUES);
+
+    (void)type;
+    if (input_values != NULL) {
+        kg_mobile_figure_update(body_state, now_ms, input_values);
+    }
+}
+
+JNI(void, figureLayout)(JNIEnv *env, jclass type, jobject body, jobject view, jobject out)
+{
+    const kg_mobile_body_t *body_state = memory(env, body, sizeof(*body_state));
+    const double *view_values = doubles(env, view, KG_MOBILE_VIEW_VALUES);
+    double *out_values = doubles(env, out, KG_MOBILE_LAYOUT_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_figure_layout(body_state, view_values, out_values);
+    }
+}
+
+JNI(jdouble, flexionDragged)(JNIEnv *env, jclass type, jdouble hip_x, jdouble hip_y, jdouble knee_x,
+                             jdouble knee_y, jdouble x, jdouble y, jint sign)
+{
+    (void)env;
+    (void)type;
+    return kg_mobile_flexion_dragged(hip_x, hip_y, knee_x, knee_y, x, y, sign);
+}
+
+JNI(void, person)(JNIEnv *env, jclass type, jdouble left_deg, jdouble right_deg, jint near_side,
+                  jint sitting, jdouble aspect, jobject out)
+{
+    double *out_values = doubles(env, out, KG_MOBILE_PERSON_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_person(left_deg, right_deg, near_side, sitting, aspect, out_values);
+    }
+}
+
+/* ---------------------------------------------------------------- movements */
+
+JNI(void, movementExample)(JNIEnv *env, jclass type, jobject movement)
+{
+    kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+
+    (void)type;
+    if (movement_state != NULL) {
+        kg_mobile_movement_example(movement_state);
+    }
+}
+
+JNI(jint, movementRead)(JNIEnv *env, jclass type, jobject movement, jobject text, jint length)
+{
+    kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    const uint8_t *text_bytes = memory(env, text, positive(length));
+
+    (void)type;
+    return text_bytes != NULL ? kg_mobile_movement_read(movement_state, text_bytes, length) : 0;
+}
+
+JNI(jint, movementWrite)(JNIEnv *env, jclass type, jobject movement, jobject out, jint capacity)
+{
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    uint8_t *out_bytes = memory(env, out, positive(capacity));
+
+    (void)type;
+    return out_bytes != NULL ? kg_mobile_movement_write(movement_state, out_bytes, capacity) : 0;
+}
+
+JNI(void, movementInfo)(JNIEnv *env, jclass type, jobject movement, jobject out)
+{
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    double *out_values = doubles(env, out, KG_MOBILE_INFO_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_movement_info(movement_state, out_values);
+    }
+}
+
+JNI(jint, movementText)(JNIEnv *env, jclass type, jobject movement, jint which, jobject out,
+                        jint capacity)
+{
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    uint8_t *out_bytes = memory(env, out, positive(capacity));
+
+    (void)type;
+    return out_bytes != NULL
+               ? kg_mobile_movement_text(movement_state, which, out_bytes, capacity)
+               : 0;
+}
+
+JNI(jint, movementSetText)(JNIEnv *env, jclass type, jobject movement, jobject text, jint length)
+{
+    kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    const uint8_t *text_bytes = memory(env, text, positive(length));
+
+    (void)type;
+    return text_bytes != NULL ? kg_mobile_movement_set_text(movement_state, text_bytes, length) : 0;
+}
+
+JNI(void, movementSetVersion)(JNIEnv *env, jclass type, jobject movement, jint version)
+{
+    kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+
+    (void)type;
+    if (movement_state != NULL) {
+        kg_mobile_movement_set_version(movement_state, version);
+    }
+}
+
+JNI(void, movementPose)(JNIEnv *env, jclass type, jobject movement, jdouble fraction, jobject out)
+{
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    double *out_values = doubles(env, out, KG_MOBILE_ANGLES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_movement_pose(movement_state, fraction, out_values);
+    }
+}
+
+JNI(void, movementCurve)(JNIEnv *env, jclass type, jobject movement, jobject out)
+{
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    double *out_values = doubles(env, out, 4 * KG_MOVEMENT_POINTS);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_movement_curve(movement_state, out_values);
+    }
+}
+
+JNI(jdouble, movementWorkSize)(JNIEnv *env, jclass type, jint count)
+{
+    (void)env;
+    (void)type;
+    return kg_mobile_movement_work_size(count);
+}
+
+JNI(jint, movementBuild)(JNIEnv *env, jclass type, jobject movement, jobject work, jobject samples,
+                         jint count, jobject options, jobject text, jint text_length, jobject out)
+{
+    kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+    uint8_t *work_bytes = memory(env, work, (size_t)kg_mobile_movement_work_size(count));
+    const double *samples_values = doubles(env, samples, positive(count) * KG_MOBILE_SAMPLE_VALUES);
+    const double *options_values = doubles(env, options, KG_MOBILE_BUILD_OPTIONS);
+    const uint8_t *text_bytes = memory(env, text, positive(text_length));
+    double *out_values = doubles(env, out, KG_MOBILE_BUILT_VALUES);
+
+    (void)type;
+    return out_values != NULL
+               ? kg_mobile_movement_build(movement_state, work_bytes, samples_values, count,
+                                           options_values, text_bytes, text_length, out_values)
+               : 0;
+}
+
+JNI(jint, scorerInit)(JNIEnv *env, jclass type, jobject scorer, jobject movement)
+{
+    kg_mobile_scorer_t *scorer_state = memory(env, scorer, sizeof(*scorer_state));
+    const kg_mobile_movement_t *movement_state = memory(env, movement, sizeof(*movement_state));
+
+    (void)type;
+    return movement_state != NULL ? kg_mobile_scorer_init(scorer_state, movement_state) : 0;
+}
+
+JNI(jint, scorerPush)(JNIEnv *env, jclass type, jobject scorer, jobject sample, jobject live)
+{
+    kg_mobile_scorer_t *scorer_state = memory(env, scorer, sizeof(*scorer_state));
+    const double *sample_values = doubles(env, sample, KG_MOBILE_SAMPLE_VALUES);
+    double *live_values = doubles(env, live, KG_MOBILE_LIVE_VALUES);
+
+    (void)type;
+    return live_values != NULL
+               ? kg_mobile_scorer_push(scorer_state, sample_values, live_values)
+               : 0;
+}
+
+JNI(jint, scorerFinish)(JNIEnv *env, jclass type, jobject scorer, jobject live)
+{
+    kg_mobile_scorer_t *scorer_state = memory(env, scorer, sizeof(*scorer_state));
+    double *live_values = doubles(env, live, KG_MOBILE_LIVE_VALUES);
+
+    (void)type;
+    return live_values != NULL ? kg_mobile_scorer_finish(scorer_state, live_values) : 0;
+}
+
+JNI(void, scorerResult)(JNIEnv *env, jclass type, jobject scorer, jint total, jobject out)
+{
+    const kg_mobile_scorer_t *scorer_state = memory(env, scorer, sizeof(*scorer_state));
+    double *out_values = doubles(env, out, KG_MOBILE_SCORE_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_scorer_result(scorer_state, total, out_values);
+    }
+}
+
+/* ---------------------------------------------------------- a whole session */
+
+JNI(jint, csvRead)(JNIEnv *env, jclass type, jobject text, jint length, jobject rows, jint capacity)
+{
+    const uint8_t *text_bytes = memory(env, text, positive(length));
+    double *rows_values = doubles(env, rows, positive(capacity) * KG_MOBILE_ROW_VALUES);
+
+    (void)type;
+    return rows_values != NULL ? kg_mobile_csv_read(text_bytes, length, rows_values, capacity) : 0;
+}
+
+JNI(void, sessionSummary)(JNIEnv *env, jclass type, jobject rows, jint count, jobject work,
+                          jobject out)
+{
+    const double *rows_values = doubles(env, rows, positive(count) * KG_MOBILE_ROW_VALUES);
+    double *work_values = doubles(env, work, positive(count) * (KG_MOBILE_ROW_VALUES + 2));
+    double *out_values = doubles(env, out, KG_MOBILE_SUMMARY_VALUES);
+
+    (void)type;
+    if (out_values != NULL) {
+        kg_mobile_session_summary(rows_values, count, work_values, out_values);
     }
 }

@@ -51,22 +51,20 @@ export class DeviceCommandError extends Error {}
 
 const LINE_CAPACITY = 32;
 
+/** What was entered; nothing for a text that is no number. */
+const got = (value: number) => (Number.isNaN(value) ? '' : `, got ${value}`);
+
 /** Builds one line, or throws with the reason in plain words. */
 function build(letter: string, name: string, limits: string, a: number, b = 0): string {
   const line = new Uint8Array(LINE_CAPACITY);
   const length = libkg.commandBuild(letter.charCodeAt(0), a, b, line, LINE_CAPACITY);
   if (length === Status.format) {
-    throw new DeviceCommandError(`${name} must be a whole number, got ${a}`);
+    throw new DeviceCommandError(`${name} must be a whole number${got(a)}`);
   }
   if (length < 0) {
-    throw new DeviceCommandError(`${name} must be ${limits}, got ${letter === 'D' ? `${a}, ${b}` : a}`);
+    throw new DeviceCommandError(`${name} must be ${limits}${letter === 'D' ? `, got ${a}, ${b}` : got(a)}`);
   }
   return String.fromCharCode(...line.subarray(0, length));
-}
-
-/** The ratio as text for the status line (no trailing zeros). */
-function formatRatio(value: number): string {
-  return String(Number(value.toPrecision(6)));
 }
 
 export function buildRate(hz: number): string {
@@ -146,11 +144,4 @@ export function validateSettings(settings: DeviceSettings): string | null {
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
-}
-
-/** Short form for status lines, e.g. "50 Hz · filter 1000 ns · ratio 1 · L+ R- · clamp off". */
-export function describeSettings(s: DeviceSettings): string {
-  const sign = (d: Direction) => (d === 1 ? '+' : '−');
-  return `${s.rateHz} Hz, filter ${s.filterNs} ns, ratio ${formatRatio(s.ratio)}, `
-    + `direction L${sign(s.leftDirection)} R${sign(s.rightDirection)}, clamp ${s.clamp ? 'on' : 'off'}`;
 }

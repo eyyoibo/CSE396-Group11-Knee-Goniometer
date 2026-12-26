@@ -19,7 +19,7 @@ export function formatAngle(
   }
   return unit === 'rad'
     ? `${((degrees * Math.PI) / 180).toFixed(3)} rad`
-    : `${degrees.toFixed(1)}°`;
+    : `${(Math.round(degrees * 10) / 10 + 0).toFixed(1)}°`; // + 0: without "-0.0"
 }
 
 /** Formats a byte count as "512 B", "12.3 KB" or "4.5 MB". */
@@ -38,6 +38,11 @@ export function formatDateTime(epochMs: number): string {
   const d = new Date(epochMs);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} `
     + `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/** Formats a wall-clock time (epoch ms) as local "HH:MM". */
+export function formatTime(epochMs: number): string {
+  return formatDateTime(epochMs).slice(-5);
 }
 
 /** Formats a duration as "HH:MM:SS" (docs/SCREENS.md session stopwatch). */

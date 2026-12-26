@@ -3,7 +3,7 @@
  * @brief Agreement statistics, encoder history, live comparison and pairing.
  */
 
-import { agreement, cameraAgreement, errorGrade } from '../agreement';
+import { agreement, errorGrade } from '../agreement';
 import { CameraPairer, EncoderHistory, LiveComparison } from '../LiveComparison';
 
 describe('agreement statistics', () => {
@@ -44,11 +44,6 @@ describe('agreement statistics', () => {
     expect(errorGrade(-4)).toBe('fair');
     expect(errorGrade(6.5)).toBe('poor');
     expect(errorGrade(Number.NaN)).toBe('none');
-  });
-
-  it('builds the stored session agreement', () => {
-    expect(cameraAgreement(encoder, camera)).toMatchObject({ n: 4, bias: 1.5, peakFlexion: 40, peakDiscrepancy: 0 });
-    expect(cameraAgreement([], [])).toBeNull();
   });
 });
 

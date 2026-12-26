@@ -1,28 +1,32 @@
 /**
  * @file HistoryScreen.tsx
  * @brief Saved sessions: list, detail (chart, statistics, camera agreement),
- *        CSV export and delete.
+ *        export and delete.
  *
  * A session is recorded from Start until Save or a disconnect. Each one is
  * stored as a CSV file with the same columns as the desktop logger, camera
- * columns included; Export hands that file to the share sheet.
+ * columns included; Export offers it, a text report and an Excel workbook.
  *
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
-import * as Sharing from 'expo-sharing';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { BlandAltmanPlot } from '../components/charts/BlandAltmanPlot';
+import { ProgressChart } from '../components/charts/ProgressChart';
+import { ExportSheet } from '../components/ExportSheet';
 import { displayedLegSummary } from '../components/legGeometry';
 import { SessionChart } from '../components/SessionChart';
-import { Button, Notice, Panel, Stat } from '../components/ui/primitives';
+import { Button, Notice, Panel, Segmented, Stat } from '../components/ui/primitives';
+import { Text } from '../components/ui/Text';
 import { errorGrade } from '../comparison/agreement';
 import { recordedPairs } from '../recording/sessionStats';
 import { LegSummary, SessionSample, SessionSummary } from '../recording/types';
+import { usePeople } from '../state/PeopleContext';
 import { useTelemetry } from '../state/TelemetryContext';
 import { palette, radius, space, type } from '../theme';
+import { confirmDanger } from '../utils/confirm';
 import { formatAngle, formatDateTime, formatDuration } from '../utils/format';
 
 function errorMessage(error: unknown): string {
@@ -46,6 +50,9 @@ export const HistoryScreen: React.FC = () => {
   const [selected, setSelected] = useState<SessionSummary | null>(null);
   const [samples, setSamples] = useState<SessionSample[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const { person } = usePeople();
+  const [onlyPerson, setOnlyPerson] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -80,39 +87,16 @@ export const HistoryScreen: React.FC = () => {
     setSelected(session);
   };
 
-  const exportCsv = async (session: SessionSummary) => {
-    setError(null);
-    try {
-      if (!(await Sharing.isAvailableAsync())) {
-        throw new Error('Sharing is not available on this device.');
-      }
-      await Sharing.shareAsync(sessionStore.fileUri(session.id), {
-        mimeType: 'text/csv',
-        dialogTitle: `Export ${session.fileName}`,
-        UTI: 'public.comma-separated-values-text',
-      });
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-
   const confirmDelete = (session: SessionSummary) => {
-    Alert.alert('Delete session?', `${session.fileName} will be removed from this phone.`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await sessionStore.remove(session.id);
-            setSelected(null);
-            notifyHistoryChanged();
-          } catch (e) {
-            setError(errorMessage(e));
-          }
-        },
-      },
-    ]);
+    confirmDanger('Delete session?', `${session.fileName} will be removed from this phone.`, 'Delete', async () => {
+      try {
+        await sessionStore.remove(session.id);
+        setSelected(null);
+        notifyHistoryChanged();
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    });
   };
 
   /* ------------------------------ Detail view ----------------------------- */
@@ -180,26 +164,46 @@ export const HistoryScreen: React.FC = () => {
 
         {error !== null && <Notice tone="bad" text={error} />}
 
-        <Button label="Export CSV" kind="primary" onPress={() => exportCsv(selected)} testID="export-csv" />
+        <Button label="Export" kind="primary" onPress={() => setExporting(true)} testID="export" />
         <Button label="Delete session" kind="danger" onPress={() => confirmDelete(selected)} style={styles.delete} />
+        {exporting && <ExportSheet session={selected} onClose={() => setExporting(false)} />}
       </ScrollView>
     );
   }
 
   /* ------------------------------- List view ------------------------------ */
+  const ofPerson = person !== null && onlyPerson;
+  const shown = ofPerson ? sessions?.filter((s) => s.profileId === person.id) : sessions;
   return (
     <ScrollView contentContainerStyle={styles.content}>
       {error !== null && <Notice tone="bad" text={error} />}
+      {person !== null && sessions !== null && sessions.length > 0 && (
+        <View style={styles.filter}>
+          <Segmented value={onlyPerson ? 'person' : 'all'} onChange={(value) => setOnlyPerson(value === 'person')} testID="history-filter"
+            options={[{ value: 'all', label: 'All recordings' }, { value: 'person', label: person.code }]} />
+        </View>
+      )}
+      {ofPerson && shown != null && (
+        <Panel title="Progress">
+          {shown.length > 0 && (
+            <ProgressChart recordings={shown.map((s) => ({ left: shownLeg(s.left), right: shownLeg(s.right) })).reverse()} />
+          )}
+          <Text style={type.small}>
+            {shown.length < 2 ? 'The curve starts with the second recording of this person.'
+              : `From ${formatDateTime(shown[shown.length - 1].startedAt)} to ${formatDateTime(shown[0].startedAt)}, oldest first`}
+          </Text>
+        </Panel>
+      )}
       {sessions === null && <ActivityIndicator color={palette.accent} />}
       {sessions !== null && sessions.length === 0 && (
         <View style={styles.empty}>
           <Text style={type.heading}>No saved sessions</Text>
           <Text style={[type.body, styles.emptyText]}>
-            Press Start on the Dashboard tab to record, then End and save when you are done. Sessions are stored here as CSV files.
+            Press Record on the Dashboard tab, then Stop when you are done.
           </Text>
         </View>
       )}
-      {sessions?.map((s) => {
+      {shown?.map((s) => {
         const left = shownLeg(s.left);
         const right = shownLeg(s.right);
         const cam = s.camera ?? null;
@@ -239,6 +243,9 @@ const styles = StyleSheet.create({
   content: {
     padding: space.l,
     paddingBottom: space.xxl,
+  },
+  filter: {
+    marginBottom: space.m,
   },
   empty: {
     marginTop: space.xxl,

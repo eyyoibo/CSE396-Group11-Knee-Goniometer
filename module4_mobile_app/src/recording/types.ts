@@ -65,9 +65,11 @@ export interface SessionSummary {
   lostPackets: number;
   /** true when the recording hit MAX_RECORDING_SAMPLES and stopped adding rows. */
   truncated: boolean;
-  /** Participant code and movement task (issue_10 naming), if entered. */
+  /** Code of the person and movement task (issue_10 naming), if chosen. */
   subject?: string | null;
   task?: string | null;
+  /** The profile of the person; `subject` is its code. */
+  profileId?: string | null;
   /** Camera agreement, when the camera ran during the session. */
   camera?: CameraAgreement | null;
 }

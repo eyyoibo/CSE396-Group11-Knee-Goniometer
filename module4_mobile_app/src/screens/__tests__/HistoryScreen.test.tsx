@@ -1,10 +1,9 @@
 /**
  * @file HistoryScreen.test.tsx
- * @brief History: list, detail with statistics and chart, CSV export, delete.
+ * @brief History: list, detail with statistics and chart, export, delete.
  */
 
 import { act, fireEvent, screen } from '@testing-library/react-native';
-import * as Sharing from 'expo-sharing';
 import React from 'react';
 import { Alert, AlertButton } from 'react-native';
 
@@ -12,14 +11,13 @@ import { cameraValue, toPolylinePoints } from '../../components/SessionChart';
 import { SessionSample, SessionSummary } from '../../recording/types';
 import { renderWithTelemetry } from '../../testing/renderWithTelemetry';
 import { recordedPairs } from '../../recording/sessionStats';
+import { NEW_PROFILE } from '../../people/profile';
+import { shareFile } from '../../utils/shareFile';
 import { HistoryScreen } from '../HistoryScreen';
 
-jest.mock('expo-sharing', () => ({
-  isAvailableAsync: jest.fn(),
-  shareAsync: jest.fn(),
-}));
+jest.mock('../../utils/shareFile', () => ({ shareFile: jest.fn() }));
 
-const sharing = Sharing as jest.Mocked<typeof Sharing>;
+const share = shareFile as jest.MockedFunction<typeof shareFile>;
 
 const SAMPLES: SessionSample[] = Array.from({ length: 200 }, (_, i) => ({
   timestampMs: i * 20,
@@ -57,6 +55,13 @@ async function press(text: string) {
   await flush();
 }
 
+async function pressId(id: string) {
+  await act(async () => {
+    fireEvent.press(screen.getByTestId(id));
+  });
+  await flush();
+}
+
 async function setupWithSessions() {
   const rendered = await renderWithTelemetry(<HistoryScreen />);
   await rendered.store.save(summary('session_20261127_090000', new Date(2026, 10, 27, 9, 0)), SAMPLES);
@@ -68,8 +73,7 @@ async function setupWithSessions() {
 
 beforeEach(() => {
   jest.useFakeTimers();
-  sharing.isAvailableAsync.mockResolvedValue(true);
-  sharing.shareAsync.mockResolvedValue();
+  share.mockResolvedValue();
 });
 
 afterEach(() => {
@@ -83,7 +87,7 @@ describe('HistoryScreen', () => {
     await renderWithTelemetry(<HistoryScreen />);
     await flush();
     expect(screen.getByText('No saved sessions')).toBeTruthy();
-    expect(screen.getByText(/Press Start on the Dashboard tab/)).toBeTruthy();
+    expect(screen.getByText(/Press Record on the Dashboard tab/)).toBeTruthy();
   });
 
   it('lists sessions newest first with duration, source and ROM', async () => {
@@ -115,22 +119,62 @@ describe('HistoryScreen', () => {
     expect(screen.getByText('2026-11-27 09:00')).toBeTruthy();
   });
 
-  it('exports the CSV file through the share sheet', async () => {
+  const shared = () => {
+    const file = share.mock.calls[0][0];
+    return { ...file, text: new TextDecoder().decode(file.data) };
+  };
+
+  it('exports the CSV file as it is', async () => {
     const { store } = await setupWithSessions();
     await press('2026-11-28 14:15');
-    await press('Export CSV');
+    await press('Export');
+    expect(screen.queryByLabelText(/Write the name/)).toBeNull(); // nobody was chosen
+    await press('CSV');
+    await pressId('export-run');
 
-    expect(sharing.shareAsync).toHaveBeenCalledWith(
-      store.fileUri('session_20261128_141500'),
-      expect.objectContaining({ mimeType: 'text/csv' }),
-    );
+    expect(shared()).toMatchObject({
+      fileName: 'session_20261128_141500.csv',
+      mimeType: 'text/csv',
+      text: store.csv('session_20261128_141500'),
+    });
+    expect(screen.queryByTestId('export-sheet')).toBeNull();
   });
 
-  it('shows an error when sharing is unavailable', async () => {
-    sharing.isAvailableAsync.mockResolvedValue(false);
+  it.each([[true], [false]])('writes the name into a report only if wanted (%s)', async (wanted) => {
+    const rendered = await renderWithTelemetry(<HistoryScreen />);
+    const person = await rendered.people.save({ ...NEW_PROFILE, code: 'KG-01', name: 'Ayşe Yılmaz' });
+    await rendered.store.save({
+      ...summary('session_20261128_141500_KG-01', new Date(2026, 10, 28, 14, 15)), subject: 'KG-01', profileId: person.id,
+    }, SAMPLES);
+    await rendered.reloadPeople();
+    await act(async () => rendered.telemetry().notifyHistoryChanged());
+    await flush();
+    await press('2026-11-28 14:15');
+    await press('Export');
+
+    const name = () => screen.getByLabelText('Write the name of the person into the report');
+    expect(name().props.value).toBe(true);
+    await press('CSV');
+    expect(name().props).toMatchObject({ value: false, disabled: true });
+    await press('Text');
+    if (!wanted) {
+      await act(async () => {
+        fireEvent(name(), 'valueChange', false);
+      });
+    }
+    await pressId('export-run');
+    expect(shared().fileName).toMatch(/^session_20261128_141500_KG-01.*\.txt$/);
+    expect(shared().text.includes('Ayşe Yılmaz')).toBe(wanted);
+    expect(shared().text).toContain('KG-01');
+  });
+
+  it('says in the sheet why an export failed', async () => {
+    share.mockRejectedValue(new Error('Sharing is not available on this device.'));
     await setupWithSessions();
     await press('2026-11-28 14:15');
-    await press('Export CSV');
+    await press('Export');
+    await press('CSV');
+    await pressId('export-run');
     expect(screen.getByText('Sharing is not available on this device.')).toBeTruthy();
   });
 
@@ -216,4 +260,30 @@ describe('toPolylinePoints', () => {
   it('clamps values outside the scale', () => {
     expect(toPolylinePoints([{ timestampMs: 0, value: -20 }], 0, 1000, box)).toBe('0.0,150.0');
   });
+});
+
+it('shows the recordings and the progress of the chosen person', async () => {
+  const r = await setupWithSessions();
+  expect(screen.queryByTestId('history-filter')).toBeNull(); // nobody is chosen
+  const person = await r.people.save({ ...NEW_PROFILE, code: 'KG-01' });
+  await r.reloadPeople();
+  await act(async () => r.telemetry().updateSettings({ profileId: person.id, subject: 'KG-01' }));
+  await press('KG-01');
+  expect(screen.queryByLabelText(/^Session /)).toBeNull();
+  expect(screen.getByText('The curve starts with the second recording of this person.')).toBeTruthy();
+
+  for (const day of [1, 2]) {
+    const id = `session_2026120${day}_100000_KG-01`;
+    await r.store.save({ ...summary(id, new Date(2026, 11, day, 10)), profileId: person.id }, SAMPLES);
+  }
+  await act(async () => r.telemetry().notifyHistoryChanged());
+  await flush();
+  expect(screen.getAllByLabelText(/^Session /)).toHaveLength(2);
+  expect(screen.getByLabelText('Range of motion and largest flexion of 2 recordings')).toBeTruthy();
+  await act(async () => {
+    fireEvent(screen.getByTestId('progress-plot'), 'layout', { nativeEvent: { layout: { width: 320, height: 180 } } });
+  });
+  expect(screen.getByText('From 2026-12-01 10:00 to 2026-12-02 10:00, oldest first')).toBeTruthy();
+  await press('All recordings');
+  expect(screen.getAllByLabelText(/^Session /)).toHaveLength(4);
 });

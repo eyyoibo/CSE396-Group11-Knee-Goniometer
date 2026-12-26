@@ -65,17 +65,17 @@ describe('BoardRecordingsPanel', () => {
 
   it('keeps a recording on the device if wanted and deletes it later', async () => {
     const r = await open();
+    await act(async () => r.telemetry().updateSettings({ profileId: 'b7c1', subject: 'SUBJ-01' }));
     await record(3000);
     await act(async () => {
       fireEvent(screen.getByLabelText('Keep on the device'), 'valueChange', true);
-      fireEvent.changeText(screen.getByLabelText('Subject for fetched recordings'), 'SUBJ-01');
     });
     await pressId('board-fetch-1');
     await advance(3000);
     expect(screen.getByTestId('board-message')).toHaveTextContent('Saved in the History. It is also still on the device.');
     expect(screen.getByText(/saved on this phone/)).toBeTruthy();
     expect(screen.queryByTestId('board-fetch-1')).toBeNull();
-    expect((await r.store.list())[0].subject).toBe('SUBJ-01');
+    expect((await r.store.list())[0]).toMatchObject({ subject: 'SUBJ-01', profileId: 'b7c1' });
     await pressId('board-delete-1');
     await advance(1000);
     expect(screen.getByText('No recordings on the device.')).toBeTruthy();

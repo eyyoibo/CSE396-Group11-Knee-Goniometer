@@ -5,23 +5,26 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from './ui/Text';
 import { palette } from '../theme';
 
-export type TabKey = 'live' | 'motion' | 'device' | 'history' | 'settings';
+export type TabKey = 'live' | 'motion' | 'movements' | 'device' | 'history' | 'settings';
 
 export const TABS: { key: TabKey; label: string }[] = [
   { key: 'device', label: 'Connect' },
   { key: 'live', label: 'Dashboard' },
   { key: 'motion', label: 'Camera' },
+  { key: 'movements', label: 'Movements' },
   { key: 'history', label: 'History' },
   { key: 'settings', label: 'Settings' },
 ];
 
 export const TabBar: React.FC<{ active: TabKey; onChange: (tab: TabKey) => void }> = ({ active, onChange }) => {
   const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
   return (
     <View style={[styles.bar, { paddingBottom: insets.bottom }]} accessibilityRole="tablist">
       {TABS.map((tab) => {
@@ -30,7 +33,7 @@ export const TabBar: React.FC<{ active: TabKey; onChange: (tab: TabKey) => void 
           <Pressable
             key={tab.key}
             onPress={() => onChange(tab.key)}
-            style={[styles.tab, selected && styles.tabActive]}
+            style={[styles.tab, width > height && styles.tabLow, selected && styles.tabActive]}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             accessibilityLabel={tab.label}
@@ -53,13 +56,18 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: palette.surfaceHigh,
   },
+  /** As wide as its text needs, so that six labels fit on 360 px. */
   tab: {
-    flex: 1,
+    flexGrow: 1,
     height: 56,
     alignItems: 'center',
     justifyContent: 'center',
     borderTopWidth: 2,
     borderTopColor: 'transparent',
+  },
+  /** A phone held sideways has little height. */
+  tabLow: {
+    height: 44,
   },
   tabActive: {
     borderTopColor: palette.accent,

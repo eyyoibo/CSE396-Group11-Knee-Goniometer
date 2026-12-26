@@ -6,8 +6,9 @@
  */
 
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { Text } from './ui/Text';
 import { useTelemetry } from '../state/TelemetryContext';
 import { palette, space } from '../theme';
 import { formatDuration } from '../utils/format';
@@ -24,16 +25,19 @@ export const LinkStrip: React.FC<{ onPress: () => void }> = ({ onPress }) => {
   const {
     connectionState, sourceKind, selectedDevice, metrics, isStreaming, isRecording, sessionElapsedMs, deviceSettings,
   } = useTelemetry();
+  const { width, height } = useWindowDimensions();
+  const wide = width > height;
   const connected = connectionState === 'CONNECTED';
-  const badge = connected ? palette.bannerOk : connectionState === 'DISCONNECTED' ? palette.bannerBad : palette.bannerWait;
+  const silent = connected && isStreaming && metrics.silent;
+  const badge = connected && !silent ? palette.bannerOk : connectionState === 'DISCONNECTED' ? palette.bannerBad : palette.bannerWait;
   const name = sourceKind === 'mock' ? 'Simulator' : selectedDevice?.name ?? 'Bluetooth';
   const loss = metrics.link.lossPercent;
-  const state = connected ? (isStreaming ? 'Streaming' : 'Paused') : STATE_TEXT[connectionState];
+  const state = connected ? (silent ? 'No data' : isStreaming ? 'Streaming' : 'Paused') : STATE_TEXT[connectionState];
 
   return (
-    <Pressable onPress={onPress} style={styles.header} accessibilityRole="button"
+    <Pressable onPress={onPress} style={[styles.header, wide && styles.headerWide]} accessibilityRole="button"
       accessibilityLabel={`${name}, ${state}. Open the connect tab.`} testID="link-strip">
-      <View style={styles.titleBlock}>
+      <View style={[styles.titleBlock, wide && styles.titleWide]}>
         <Text style={styles.title} numberOfLines={1}>Knee Goniometer</Text>
         <Text style={styles.meta} numberOfLines={1}>
           {connected && isStreaming
@@ -61,6 +65,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: palette.surfaceHigh,
     gap: space.m,
+  },
+  /** One low line on a phone held sideways. */
+  headerWide: {
+    paddingVertical: 4,
+  },
+  titleWide: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 12,
   },
   titleBlock: {
     flexShrink: 1,

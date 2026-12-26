@@ -1,14 +1,14 @@
 /**
  * @file pose.test.ts
- * @brief Knee and ankle angles, side selection, filters and the synthetic pose.
+ * @brief Knee and ankle angles, side selection, filters and the simulated person.
  */
 
 import { CameraPairer, EncoderHistory, LiveComparison } from '../../comparison/LiveComparison';
+import { gaussian, simulatedFrame } from '../../figure/simulatedCamera';
 import { Smoothing } from '../filters';
 import { flexionAngle } from '../kneeAngles';
 import { decodeFrame, edgeSide, Landmark, LANDMARK_COUNT, LEG, PoseFrame, Side } from '../landmarks';
 import { LegTracker, TrackerOptions } from '../LegTracker';
-import { gaussian, squatSkeleton, syntheticPose } from '../syntheticPose';
 
 const OPTIONS: TrackerOptions = { legMode: 'auto', latencyMs: 0, metricsOn: 'raw' };
 
@@ -17,9 +17,13 @@ const newTracker = () => new LegTracker(new CameraPairer(new EncoderHistory(), n
 /** One leg of one frame, without smoothing. */
 const measureLeg = (f: PoseFrame, side: Side) => newTracker().process(f, { ...OPTIONS, legMode: side });
 
-const frame = (left: number, right: number, farVisibility = 0.8): PoseFrame => (
-  syntheticPose(left, right, { timestampMs: 0, farVisibility })
-);
+const frame = (left: number, right: number, farVisibility = 0.8, t = 0): PoseFrame => {
+  const f = simulatedFrame(left, right, t);
+  [LEG.right.hip, LEG.right.knee, LEG.right.ankle].forEach((i) => {
+    f.image[i] = { ...f.image[i], visibility: farVisibility };
+  });
+  return f;
+};
 
 /** A frame whose legs have the given mean visibilities. */
 const withVisibility = (left: number, right: number): PoseFrame => {
@@ -61,21 +65,12 @@ describe('ankle angle', () => {
   );
 });
 
-describe('synthetic pose', () => {
+describe('simulated person', () => {
   it.each([[0, 0], [45, 20], [90, 60], [130, 110]])('measures back the knee angles %d / %d', (left, right) => {
     const f = frame(left, right);
     expect(f.image).toHaveLength(LANDMARK_COUNT);
     expect(measureLeg(f, 'left').knee).toBeCloseTo(left, 4);
     expect(measureLeg(f, 'right').knee).toBeCloseTo(right, 4);
-  });
-
-  it('keeps the feet on the ground and the pelvis above the knees', () => {
-    const j = squatSkeleton(90, 90);
-    expect(j.leftAnkle.y).toBeGreaterThan(0);
-    expect(j.leftHip.y).toBeGreaterThan(j.leftKnee.y);
-    // Out-of-range angles are clamped rather than producing a broken body.
-    const clamped = squatSkeleton(Number.NaN, 400);
-    expect(Object.values(clamped).every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
   });
 
   it('marks the far leg invalid when it is hidden', () => {
@@ -160,7 +155,7 @@ describe('LegTracker', () => {
   });
 
   it('queues the raw or the smoothed angle at the frame time minus the latency', () => {
-    const angles = [40, 80].map((knee) => syntheticPose(knee, 0, { timestampMs: 1000 + knee, farVisibility: 0.8 }));
+    const angles = [40, 80].map((knee) => frame(knee, 0, 0.8, 1000 + knee));
     const paired = (metricsOn: 'raw' | 'smoothed') => {
       const pairer = new CameraPairer(new EncoderHistory(), new LiveComparison());
       const tracker = new LegTracker(pairer);

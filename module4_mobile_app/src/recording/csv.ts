@@ -58,7 +58,7 @@ const ROWS_PER_CALL = 512;
 const SIDE_INDEX = { left: SideIndex.left, right: SideIndex.right, '': SideIndex.none };
 
 /** Fills one row for libkg; a value that is missing becomes an empty cell. */
-function fillRow(row: Float64Array, s: SessionSample): void {
+export function fillRow(row: Float64Array, s: SessionSample): void {
   row[0] = s.timestampMs;
   row[1] = s.seq;
   row[2] = s.leftCount;
@@ -93,29 +93,27 @@ export function samplesToCsv(samples: readonly SessionSample[]): string {
   return parts.join('');
 }
 
-const toNumber = (cell: string | undefined) => (cell === undefined || cell === '' ? Number.NaN : Number(cell));
-
-/** Parses a session CSV written by samplesToCsv (or an older encoder-only one). */
+/** Reads a session CSV (also an older encoder-only one); damaged lines are left out, as on the desktop. */
 export function csvToSamples(text: string): SessionSample[] {
-  const lines = text.split(/\r?\n/).filter((line) => line.length > 0);
-  const header = lines[0];
-  const full = header === CSV_COLUMNS.join(',');
-  if (lines.length === 0 || (!full && header !== ENCODER_COLUMNS.join(','))) {
+  const bytes = new TextEncoder().encode(text);
+  const lines = text.split('\n').length;
+  const rows = new Float64Array(lines * ROW_VALUES);
+  const count = libkg.csvRead(bytes, bytes.length, rows, lines);
+  if (count < 0) {
     throw new Error('Not a session CSV file (unexpected header).');
   }
-  return lines.slice(1).map((line) => {
-    const cells = line.split(',');
-    const [timestampMs, seq, leftCount, rightCount, leftAngle, rightAngle] = cells.slice(0, 6).map(toNumber);
+  return Array.from({ length: count }, (_, i) => {
+    const [timestampMs, seq, leftCount, rightCount, leftAngle, rightAngle, side, cameraAngle, cameraAnkle, visibility, valid] = (
+      rows.subarray(i * ROW_VALUES, (i + 1) * ROW_VALUES)
+    );
     const sample: SessionSample = { timestampMs, seq, leftCount, rightCount, leftAngle, rightAngle };
     // Rows without any camera data stay encoder-only samples.
-    const hasCamera = full && cells.slice(6, 10).some((c) => c !== undefined && c !== '');
-    if (hasCamera) {
-      const side = cells[6];
-      sample.cameraSide = side === 'left' || side === 'right' ? side : '';
-      sample.cameraAngle = toNumber(cells[7]);
-      sample.cameraAnkle = toNumber(cells[8]);
-      sample.visibility = toNumber(cells[9]);
-      sample.validFlag = cells[10] === '1' ? 1 : 0;
+    if (side !== SideIndex.none || [cameraAngle, cameraAnkle, visibility].some(Number.isFinite)) {
+      sample.cameraSide = side === SideIndex.left ? 'left' : side === SideIndex.right ? 'right' : '';
+      sample.cameraAngle = cameraAngle;
+      sample.cameraAnkle = cameraAnkle;
+      sample.visibility = visibility;
+      sample.validFlag = valid === 1 ? 1 : 0;
     }
     return sample;
   });

@@ -12,9 +12,10 @@
 
 import Constants from 'expo-constants';
 import React, { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
 import { Button, Notice, Panel, Row, Segmented, ToggleRow } from '../components/ui/primitives';
+import { Text } from '../components/ui/Text';
 import { TASKS_VISION_VERSION } from '../config/pose';
 import {
   DEG_PER_COUNT,
@@ -27,6 +28,7 @@ import { AngleUnit } from '../settings/settings';
 import { useTelemetry } from '../state/TelemetryContext';
 import { StorageInfo } from '../storage/SessionStore';
 import { space, type } from '../theme';
+import { confirmDanger } from '../utils/confirm';
 import { formatBytes } from '../utils/format';
 
 function errorMessage(error: unknown): string {
@@ -57,24 +59,18 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const confirmDeleteAll = () => {
-    Alert.alert(
+    confirmDanger(
       'Delete all sessions?',
-      'Every saved session and its CSV file will be removed from this phone. This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete all',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await sessionStore.clear();
-              notifyHistoryChanged();
-            } catch (e) {
-              setError(errorMessage(e));
-            }
-          },
-        },
-      ],
+      'Every saved session and its files will be removed from this phone. This cannot be undone.',
+      'Delete all',
+      async () => {
+        try {
+          await sessionStore.clear();
+          notifyHistoryChanged();
+        } catch (e) {
+          setError(errorMessage(e));
+        }
+      },
     );
   };
 
@@ -107,7 +103,7 @@ export const SettingsScreen: React.FC = () => {
           options={[{ value: 'deg', label: 'Degrees (°)' }, { value: 'rad', label: 'Radians' }]}
         />
         <Text style={[type.small, styles.gapTop]}>
-          Applies to the numeric read-outs. Charts, the simulations and CSV files always use degrees.
+          Applies to the numeric read-outs. Charts, figures and files always use degrees.
         </Text>
       </Panel>
 

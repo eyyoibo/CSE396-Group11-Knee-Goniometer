@@ -2,7 +2,8 @@
  * @file SessionStore.ts
  * @brief Saving, listing, loading and deleting recorded sessions.
  *
- * FileSessionStore keeps one CSV file per session plus a small JSON index
+ * FileSessionStore keeps one CSV file per session, a JSON file with the person,
+ * the task and the results beside it (as the desktop does), and a small index
  * (the summaries shown in the History list) in the app's document directory.
  * MemorySessionStore implements the same interface for tests.
  *
@@ -22,10 +23,12 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import { SESSIONS_DIR, SESSIONS_INDEX_FILE } from '../config/recording';
 import { csvToSamples, samplesToCsv } from '../recording/csv';
+import { metadataJson, readMetadata, SessionDetails } from '../recording/metadata';
 import { SessionSample, SessionSummary } from '../recording/types';
 import {
   idFromFileName,
   isValidSessionId,
+  metadataFileName,
   sanitizeSummary,
   sessionFileName,
   summaryFromSamples,
@@ -35,11 +38,11 @@ export interface SessionStore {
   /** Saved sessions, newest first. */
   list(): Promise<SessionSummary[]>;
   /** Saves a session; returns its summary (the id may get a suffix if taken). */
-  save(summary: SessionSummary, samples: readonly SessionSample[]): Promise<SessionSummary>;
+  save(summary: SessionSummary, samples: readonly SessionSample[], details?: SessionDetails): Promise<SessionSummary>;
   loadSamples(id: string): Promise<SessionSample[]>;
+  /** The text of the CSV file. */
+  loadCsv(id: string): Promise<string>;
   remove(id: string): Promise<void>;
-  /** Location of the CSV file, for the share sheet. */
-  fileUri(id: string): string;
   /** Number of saved sessions and the space their CSV files take. */
   storageInfo(): Promise<StorageInfo>;
   /** Deletes every saved session. */
@@ -105,7 +108,7 @@ export class FileSessionStore implements SessionStore {
     return this.run(async () => (await this.loadIndex()).sort(newestFirst));
   }
 
-  save(summary: SessionSummary, samples: readonly SessionSample[]): Promise<SessionSummary> {
+  save(summary: SessionSummary, samples: readonly SessionSample[], details?: SessionDetails): Promise<SessionSummary> {
     return this.run(async () => {
       this.ensureDir();
       const index = await this.loadIndex();
@@ -113,35 +116,40 @@ export class FileSessionStore implements SessionStore {
       const file = new File(this.dir, saved.fileName);
       file.create({ overwrite: true });
       await file.write(samplesToCsv(samples));
+      const metadata = new File(this.dir, metadataFileName(saved.id));
+      metadata.create({ overwrite: true });
+      await metadata.write(metadataJson(saved, samples, details));
       await this.writeIndex([...index, saved]);
       return saved;
     });
   }
 
-  loadSamples(id: string): Promise<SessionSample[]> {
+  async loadSamples(id: string): Promise<SessionSample[]> {
+    return csvToSamples(await this.loadCsv(id));
+  }
+
+  loadCsv(id: string): Promise<string> {
     return this.run(async () => {
       assertValidId(id);
-      return csvToSamples(await new File(this.dir, sessionFileName(id)).text());
+      return new File(this.dir, sessionFileName(id)).text();
     });
   }
 
   remove(id: string): Promise<void> {
     return this.run(async () => {
       assertValidId(id);
-      const file = new File(this.dir, sessionFileName(id));
-      if (file.exists) {
-        file.delete();
-      }
+      // The recording first: without it the JSON file is not listed any more.
+      [sessionFileName(id), metadataFileName(id)].forEach((name) => {
+        const file = new File(this.dir, name);
+        if (file.exists) {
+          file.delete();
+        }
+      });
       const index = await this.loadIndex();
       if (index.some((s) => s.id === id)) {
         await this.writeIndex(index.filter((s) => s.id !== id));
       }
     });
-  }
-
-  fileUri(id: string): string {
-    assertValidId(id);
-    return new File(this.dir, sessionFileName(id)).uri;
   }
 
   storageInfo(): Promise<StorageInfo> {
@@ -242,7 +250,9 @@ export class FileSessionStore implements SessionStore {
         const id = idFromFileName(item.name);
         if (id !== null && !knownIds.has(id)) {
           try {
-            recovered.push(summaryFromSamples(id, csvToSamples(await item.text())));
+            const summary = summaryFromSamples(id, csvToSamples(await item.text()));
+            const metadata = new File(this.dir, metadataFileName(id));
+            recovered.push(metadata.exists ? { ...summary, ...readMetadata(await metadata.text()) } : summary);
           } catch {
             // Not a readable session CSV: leave it out of the list.
           }
@@ -264,35 +274,36 @@ export class FileSessionStore implements SessionStore {
 
 /** In-memory store with the same behavior, for tests. */
 export class MemorySessionStore implements SessionStore {
-  private readonly sessions = new Map<string, { summary: SessionSummary; csv: string }>();
+  private readonly sessions = new Map<string, { summary: SessionSummary; csv: string; metadata: string }>();
 
   async list(): Promise<SessionSummary[]> {
     return [...this.sessions.values()].map((s) => s.summary).sort(newestFirst);
   }
 
-  async save(summary: SessionSummary, samples: readonly SessionSample[]): Promise<SessionSummary> {
+  async save(summary: SessionSummary, samples: readonly SessionSample[], details?: SessionDetails): Promise<SessionSummary> {
     const saved = uniqueSummary(summary, await this.list());
-    this.sessions.set(saved.id, { summary: saved, csv: samplesToCsv(samples) });
+    this.sessions.set(saved.id, {
+      summary: saved, csv: samplesToCsv(samples), metadata: metadataJson(saved, samples, details),
+    });
     return saved;
   }
 
   async loadSamples(id: string): Promise<SessionSample[]> {
+    return csvToSamples(await this.loadCsv(id));
+  }
+
+  async loadCsv(id: string): Promise<string> {
     assertValidId(id);
     const entry = this.sessions.get(id);
     if (entry === undefined) {
       throw new Error(`Session not found: ${id}`);
     }
-    return csvToSamples(entry.csv);
+    return entry.csv;
   }
 
   async remove(id: string): Promise<void> {
     assertValidId(id);
     this.sessions.delete(id);
-  }
-
-  fileUri(id: string): string {
-    assertValidId(id);
-    return `memory://sessions/${sessionFileName(id)}`;
   }
 
   async storageInfo(): Promise<StorageInfo> {
@@ -310,5 +321,10 @@ export class MemorySessionStore implements SessionStore {
   /** Raw CSV text, for assertions in tests. */
   csv(id: string): string | undefined {
     return this.sessions.get(id)?.csv;
+  }
+
+  /** Raw JSON text beside the CSV file, for assertions in tests. */
+  metadata(id: string): string | undefined {
+    return this.sessions.get(id)?.metadata;
   }
 }

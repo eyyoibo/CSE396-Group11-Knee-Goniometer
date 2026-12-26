@@ -66,6 +66,24 @@ class KneeGoniometerModule : Module() {
       LibKg.linkSnapshot(link.toDirectBuffer(), nowMs, out.toDirectBuffer())
     }
 
+    Function("zeroingStart") { zeroing: Float64Array, nowMs: Double ->
+      LibKg.zeroingStart(zeroing.toDirectBuffer(), nowMs)
+    }
+
+    Function("zeroingPacket") {
+        zeroing: Float64Array,
+        nowMs: Double,
+        leftCount: Int,
+        rightCount: Int,
+        leftDeg: Double,
+        rightDeg: Double ->
+      LibKg.zeroingPacket(zeroing.toDirectBuffer(), nowMs, leftCount, rightCount, leftDeg, rightDeg)
+    }
+
+    Function("zeroingTick") { zeroing: Float64Array, nowMs: Double ->
+      LibKg.zeroingTick(zeroing.toDirectBuffer(), nowMs)
+    }
+
     Function("historyInit") {
         history: Float64Array,
         keepMs: Double,
@@ -290,6 +308,149 @@ class KneeGoniometerModule : Module() {
 
     Function("boardDisconnect") { board: Float64Array ->
       LibKg.boardDisconnect(board.toDirectBuffer())
+    }
+
+    Function("bodyInit") { body: Float64Array ->
+      LibKg.bodyInit(body.toDirectBuffer())
+    }
+
+    Function("bodyReset") { body: Float64Array ->
+      LibKg.bodyReset(body.toDirectBuffer())
+    }
+
+    Function("bodySitting") { body: Float64Array, sitting: Int ->
+      LibKg.bodySitting(body.toDirectBuffer(), sitting)
+    }
+
+    Function("bodyUpdate") {
+        body: Float64Array,
+        nowMs: Double,
+        input: Float64Array,
+        out: Float64Array ->
+      LibKg.bodyUpdate(body.toDirectBuffer(), nowMs, input.toDirectBuffer(), out.toDirectBuffer())
+    }
+
+    Function("figureUpdate") { body: Float64Array, nowMs: Double, input: Float64Array ->
+      LibKg.figureUpdate(body.toDirectBuffer(), nowMs, input.toDirectBuffer())
+    }
+
+    Function("figureLayout") { body: Float64Array, view: Float64Array, out: Float64Array ->
+      LibKg.figureLayout(body.toDirectBuffer(), view.toDirectBuffer(), out.toDirectBuffer())
+    }
+
+    Function("flexionDragged") {
+        hipX: Double,
+        hipY: Double,
+        kneeX: Double,
+        kneeY: Double,
+        x: Double,
+        y: Double,
+        sign: Int ->
+      LibKg.flexionDragged(hipX, hipY, kneeX, kneeY, x, y, sign)
+    }
+
+    Function("person") {
+        leftDeg: Double,
+        rightDeg: Double,
+        nearSide: Int,
+        sitting: Int,
+        aspect: Double,
+        out: Float64Array ->
+      LibKg.person(leftDeg, rightDeg, nearSide, sitting, aspect, out.toDirectBuffer())
+    }
+
+    Function("movementExample") { movement: Float64Array ->
+      LibKg.movementExample(movement.toDirectBuffer())
+    }
+
+    Function("movementRead") { movement: Float64Array, text: Uint8Array, length: Int ->
+      LibKg.movementRead(movement.toDirectBuffer(), text.toDirectBuffer(), length)
+    }
+
+    Function("movementWrite") { movement: Float64Array, out: Uint8Array, capacity: Int ->
+      LibKg.movementWrite(movement.toDirectBuffer(), out.toDirectBuffer(), capacity)
+    }
+
+    Function("movementInfo") { movement: Float64Array, out: Float64Array ->
+      LibKg.movementInfo(movement.toDirectBuffer(), out.toDirectBuffer())
+    }
+
+    Function("movementText") { movement: Float64Array, which: Int, out: Uint8Array, capacity: Int ->
+      LibKg.movementText(movement.toDirectBuffer(), which, out.toDirectBuffer(), capacity)
+    }
+
+    Function("movementSetText") { movement: Float64Array, text: Uint8Array, length: Int ->
+      LibKg.movementSetText(movement.toDirectBuffer(), text.toDirectBuffer(), length)
+    }
+
+    Function("movementSetVersion") { movement: Float64Array, version: Int ->
+      LibKg.movementSetVersion(movement.toDirectBuffer(), version)
+    }
+
+    Function("movementPose") { movement: Float64Array, fraction: Double, out: Float64Array ->
+      LibKg.movementPose(movement.toDirectBuffer(), fraction, out.toDirectBuffer())
+    }
+
+    Function("movementCurve") { movement: Float64Array, out: Float64Array ->
+      LibKg.movementCurve(movement.toDirectBuffer(), out.toDirectBuffer())
+    }
+
+    Function("movementWorkSize") { count: Int ->
+      LibKg.movementWorkSize(count)
+    }
+
+    Function("movementBuild") {
+        movement: Float64Array,
+        work: Uint8Array,
+        samples: Float64Array,
+        count: Int,
+        options: Float64Array,
+        text: Uint8Array,
+        textLength: Int,
+        out: Float64Array ->
+      LibKg.movementBuild(
+        movement.toDirectBuffer(),
+        work.toDirectBuffer(),
+        samples.toDirectBuffer(),
+        count,
+        options.toDirectBuffer(),
+        text.toDirectBuffer(),
+        textLength,
+        out.toDirectBuffer()
+      )
+    }
+
+    Function("scorerInit") { scorer: Float64Array, movement: Float64Array ->
+      LibKg.scorerInit(scorer.toDirectBuffer(), movement.toDirectBuffer())
+    }
+
+    Function("scorerPush") { scorer: Float64Array, sample: Float64Array, live: Float64Array ->
+      LibKg.scorerPush(scorer.toDirectBuffer(), sample.toDirectBuffer(), live.toDirectBuffer())
+    }
+
+    Function("scorerFinish") { scorer: Float64Array, live: Float64Array ->
+      LibKg.scorerFinish(scorer.toDirectBuffer(), live.toDirectBuffer())
+    }
+
+    Function("scorerResult") { scorer: Float64Array, total: Int, out: Float64Array ->
+      LibKg.scorerResult(scorer.toDirectBuffer(), total, out.toDirectBuffer())
+    }
+
+    Function("csvRead") { text: Uint8Array, length: Int, rows: Float64Array, capacity: Int ->
+      LibKg.csvRead(text.toDirectBuffer(), length, rows.toDirectBuffer(), capacity)
+    }
+
+    Function("sessionSummary") {
+        rows: Float64Array,
+        count: Int,
+        work: Float64Array,
+        out: Float64Array ->
+      LibKg.sessionSummary(
+        rows.toDirectBuffer(),
+        count,
+        work.toDirectBuffer(),
+        out.toDirectBuffer()
+      )
     }
   }
 }

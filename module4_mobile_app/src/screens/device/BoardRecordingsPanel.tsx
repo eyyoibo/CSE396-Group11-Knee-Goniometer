@@ -10,13 +10,14 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 
 import { BoardFiles, FileBoardFiles, Ledger, MemoryBoardFiles, recordingKey } from '../../board/BoardFiles';
 import { BoardError, BoardList, BoardLog, BoardRecording } from '../../board/BoardLog';
 import { deleteFromDevice, transferRecording, TransferResult } from '../../board/transfer';
-import { Button, Field, Notice, Panel, Row, Tone, ToggleRow } from '../../components/ui/primitives';
-import { sanitizeLabel } from '../../recording/csv';
+import { PersonRow } from '../../components/PeopleDialog';
+import { Button, Notice, Panel, Row, Tone, ToggleRow } from '../../components/ui/primitives';
+import { Text } from '../../components/ui/Text';
 import { useTelemetry } from '../../state/TelemetryContext';
 import { palette, radius, space, type } from '../../theme';
 import { formatBytes, formatDateTime, formatDuration } from '../../utils/format';
@@ -49,7 +50,7 @@ function resultMessage(result: TransferResult): Message {
 }
 
 export const BoardRecordingsPanel: React.FC<{ files?: BoardFiles }> = ({ files: givenFiles }) => {
-  const { client, connectionState, sourceKind, sessionStore, notifyHistoryChanged } = useTelemetry();
+  const { client, connectionState, settings, sourceKind, sessionStore, notifyHistoryChanged } = useTelemetry();
   const [files] = useState<BoardFiles>(() => givenFiles ?? (Platform.OS === 'web' ? new MemoryBoardFiles() : new FileBoardFiles()));
   const logRef = useRef<BoardLog | null>(null);
   const [list, setList] = useState<BoardList | null>(null);
@@ -58,7 +59,6 @@ export const BoardRecordingsPanel: React.FC<{ files?: BoardFiles }> = ({ files: 
   const [message, setMessage] = useState<Message | null>(null);
   const [progress, setProgress] = useState<{ key: string; done: number; total: number } | null>(null);
   const [keep, setKeep] = useState(false);
-  const [subject, setSubject] = useState('');
   const connected = connectionState === 'CONNECTED';
 
   /** Actions run one after the other, also across a lost connection: a copy is still being saved then. */
@@ -144,7 +144,8 @@ export const BoardRecordingsPanel: React.FC<{ files?: BoardFiles }> = ({ files: 
         files,
         store: sessionStore,
         sourceKind,
-        subject: sanitizeLabel(subject),
+        subject: settings.subject,
+        profileId: settings.profileId,
         keepOnDevice: keep,
         onProgress: (done, total) => setProgress({ key, done, total }),
       });
@@ -191,7 +192,7 @@ export const BoardRecordingsPanel: React.FC<{ files?: BoardFiles }> = ({ files: 
                 await (status.recording ? log.stop() : log.start());
                 return null;
               })} />
-            <Button label="Refresh" disabled={busy} style={styles.flex} onPress={() => run(async () => null)} />
+            <Button label="Refresh" disabled={busy} onPress={() => run(async () => null)} />
           </View>
           {recordings.length === 0 && <Text style={type.small}>No recordings on the device.</Text>}
           {recordings.map((r) => {
@@ -236,9 +237,8 @@ export const BoardRecordingsPanel: React.FC<{ files?: BoardFiles }> = ({ files: 
           })}
           {recordings.length > 0 && (
             <View style={styles.options}>
-              <Field label="Subject for fetched recordings" placeholder="Anonymous" value={subject} autoCapitalize="characters"
-                onChangeText={(t) => setSubject(t.slice(0, 24))} editable={!busy} />
-              <Text style={[type.small, styles.hint]}>A code such as SUBJ-01, no name. It stays on the phone; the device never gets it.</Text>
+              <PersonRow label="Fetched recordings belong to" />
+              <Text style={[type.small, styles.hint]}>This stays on the phone; the device never gets it.</Text>
               <ToggleRow label="Keep on the device" value={keep} onChange={setKeep} disabled={busy}
                 hint="Otherwise the device deletes a recording once the phone has checked its copy." />
             </View>
@@ -264,11 +264,8 @@ const styles = StyleSheet.create({
     gap: space.s,
     marginVertical: space.m,
   },
-  flex: {
-    flex: 1,
-  },
   wide: {
-    flex: 2,
+    flex: 1,
   },
   recording: {
     flexDirection: 'row',

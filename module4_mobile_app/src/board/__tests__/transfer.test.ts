@@ -51,7 +51,7 @@ async function setup(options: MockEsp32Options = {}) {
   const files = new MemoryBoardFiles();
   const store = new MemorySessionStore();
   const transfer = (more: Partial<TransferOptions> = {}): TransferOptions => ({
-    log, files, store, sourceKind: 'mock', subject: '', keepOnDevice: false, onProgress: () => {}, ...more,
+    log, files, store, sourceKind: 'mock', subject: '', profileId: null, keepOnDevice: false, onProgress: () => {}, ...more,
   });
   const record = async (seconds: number) => {
     await ok(log.start());

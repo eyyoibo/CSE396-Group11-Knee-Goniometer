@@ -8,6 +8,7 @@ import { Smoothing } from '../pose/filters';
 import { DEFAULT_DEVICE_SETTINGS, DeviceSettings, validateSettings } from '../protocol/deviceCommands';
 
 export type AngleUnit = 'deg' | 'rad';
+export type FigureKind = '2d' | '3d';
 
 export interface SavedDevice {
   name: string;
@@ -23,12 +24,20 @@ export interface AppSettings {
   lastSourceKind: DataSourceKind;
   /** Bluetooth device chosen last time. */
   lastDevice: SavedDevice | null;
-  /** Participant code and task for the next recording (file name, History). */
+  /** The person who is measured: id and code of the profile, null and '' = anonymous. */
+  profileId: string | null;
   subject: string;
+  /** Movement task for the next recording (file name, History). */
   task: string;
   /** Last values typed into the device settings panel. */
   device: DeviceSettings;
   camera: CameraSettings;
+  /** The person sits on a stool: resting pose of the figures and the simulated person. */
+  sitting: boolean;
+  /** The figure on the Camera tab: lines or the body model. */
+  figure: FigureKind;
+  /** The figures are seen from the front instead of from the side. */
+  fromFront: boolean;
 }
 
 export type CameraFacing = 'environment' | 'user';
@@ -69,10 +78,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   angleUnit: 'deg',
   lastSourceKind: 'mock',
   lastDevice: null,
+  profileId: null,
   subject: '',
   task: '',
   device: { ...DEFAULT_DEVICE_SETTINGS },
   camera: { ...DEFAULT_CAMERA_SETTINGS },
+  sitting: false,
+  figure: '3d',
+  fromFront: false,
 };
 
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T => (
@@ -129,6 +142,7 @@ export function sanitizeSettings(raw: unknown): AppSettings {
     return { ...DEFAULT_SETTINGS };
   }
   const device = raw.lastDevice;
+  const profileId = typeof raw.profileId === 'string' && raw.profileId !== '' ? raw.profileId : null;
   const lastDevice = isRecord(device)
     && typeof device.name === 'string'
     && typeof device.address === 'string'
@@ -141,9 +155,13 @@ export function sanitizeSettings(raw: unknown): AppSettings {
       ? raw.lastSourceKind
       : DEFAULT_SETTINGS.lastSourceKind,
     lastDevice,
-    subject: sanitizeLabelText(raw.subject),
+    profileId,
+    subject: profileId !== null && typeof raw.subject === 'string' ? raw.subject.slice(0, 40) : '',
     task: sanitizeLabelText(raw.task),
     device: sanitizeDevice(raw.device),
     camera: sanitizeCamera(raw.camera),
+    sitting: raw.sitting === true,
+    figure: pick(raw.figure, ['2d', '3d'], DEFAULT_SETTINGS.figure),
+    fromFront: raw.fromFront === true,
   };
 }

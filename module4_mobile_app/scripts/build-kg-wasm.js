@@ -55,7 +55,7 @@ async function main() {
   const output = await runClang([
     'clang', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-ffp-contract=off',
     '-ffunction-sections', '-Iinclude', '-Icpp', ...sources,
-    '-mexec-model=reactor', '-Wl,--gc-sections,--strip-all',
+    '-mexec-model=reactor', '-Wl,--gc-sections,--strip-all,-z,stack-size=262144',
     ...['__heap_base', ...functions].map((name) => `-Wl,--export=${name}`),
     '-o', 'kg.wasm',
   ], files, { stderr: (bytes) => bytes !== null && process.stderr.write(bytes) });

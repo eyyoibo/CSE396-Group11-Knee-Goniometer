@@ -14,6 +14,13 @@
 jest.mock('../../modules/knee-goniometer/src/native', () => (
   jest.requireActual('../../modules/knee-goniometer/src/native.web')
 ));
+jest.mock('../../modules/session-report/src/native', () => (
+  jest.requireActual('../../modules/session-report/src/native.web')
+));
+
+jest.mock('react-native-safe-area-context', () => (
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+));
 
 jest.mock('react-native-webview', () => {
   /* eslint-disable @typescript-eslint/no-require-imports */

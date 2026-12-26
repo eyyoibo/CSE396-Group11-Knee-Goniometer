@@ -5,14 +5,15 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { LayoutChangeEvent, Text, View } from 'react-native';
+import { LayoutChangeEvent, View } from 'react-native';
 import Svg, { Circle, Line, Text as SvgText } from 'react-native-svg';
 
 import { agreement } from '../../comparison/agreement';
+import { Text } from '../ui/Text';
 import { palette, type, svgFont } from '../../theme';
 import { niceStep } from './TraceChart';
 
-const PAD = { left: 38, right: 54, top: 10, bottom: 22 };
+const PAD = { left: 38, right: 54, top: 10, bottom: 36 };
 const MAX_POINTS = 600;
 
 export const BlandAltmanPlot: React.FC<{
@@ -60,15 +61,22 @@ export const BlandAltmanPlot: React.FC<{
   for (let v = Math.ceil(dLo / step) * step; v <= dHi; v += step) {
     ticks.push(Math.round(v * 100) / 100);
   }
+  const signed = (v: number) => `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}°`;
   const lines = [
-    { v: stats.bias, label: `bias ${stats.bias >= 0 ? '+' : ''}${stats.bias.toFixed(2)}°`, dash: undefined },
-    { v: stats.upperLoa, label: `+1.96 SD ${stats.upperLoa.toFixed(2)}°`, dash: '5,4' },
-    { v: stats.lowerLoa, label: `−1.96 SD ${stats.lowerLoa.toFixed(2)}°`, dash: '5,4' },
+    { v: stats.bias, name: 'bias', dash: undefined },
+    { v: stats.upperLoa, name: 'upper', dash: '5,4' },
+    { v: stats.lowerLoa, name: 'lower', dash: '5,4' },
   ];
+  const mStep = niceStep(mHi - mLo);
+  const mTicks: number[] = [];
+  for (let v = Math.ceil(mLo / mStep) * mStep; v <= mHi; v += mStep) {
+    mTicks.push(Math.round(v * 100) / 100);
+  }
 
   return (
     <View testID={testID} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}
       accessibilityLabel={`Bland-Altman plot, ${stats.n} pairs, bias ${stats.bias.toFixed(2)} degrees`}>
+      <Text style={type.small}>Camera minus encoder (degrees)</Text>
       {width > 0 && (
         <Svg width={width} height={height}>
           {ticks.map((v) => (
@@ -81,18 +89,22 @@ export const BlandAltmanPlot: React.FC<{
             <Circle key={i} cx={x(p.m)} cy={y(p.d)} r={2} fill={palette.camera} fillOpacity={0.45} />
           ))}
           {lines.map((l) => (
-            <React.Fragment key={l.label}>
+            <React.Fragment key={l.name}>
               <Line x1={PAD.left} x2={PAD.left + plotW} y1={y(l.v)} y2={y(l.v)} stroke={palette.text} strokeWidth={1.2}
                 strokeDasharray={l.dash} />
-              <SvgText fontFamily={svgFont} x={PAD.left + plotW + 4} y={y(l.v) + 4} fill={palette.muted} fontSize={9}>{l.label.split(' ').pop()}</SvgText>
+              <SvgText fontFamily={svgFont} x={PAD.left + plotW + 4} y={y(l.v) + 4} fill={palette.muted} fontSize={9}>{signed(l.v)}</SvgText>
             </React.Fragment>
           ))}
+          {mTicks.map((v) => (
+            <SvgText key={`m${v}`} fontFamily={svgFont} x={x(v)} y={PAD.top + plotH + 13} fill={palette.faint} fontSize={10}
+              textAnchor="middle">{`${v}`}</SvgText>
+          ))}
           <SvgText fontFamily={svgFont} x={PAD.left + plotW / 2} y={height - 4} fill={palette.faint} fontSize={10} textAnchor="middle">
-            Mean of encoder and camera (°)
+            Mean of camera and encoder (degrees)
           </SvgText>
         </Svg>
       )}
-      <Text style={type.small}>{`Camera − encoder, n = ${stats.n}. Lines: bias and 95 % limits of agreement.`}</Text>
+      <Text style={type.small}>{`${stats.n} pairs. Lines: bias, and the limits between which 95 % of the differences lie.`}</Text>
     </View>
   );
 };

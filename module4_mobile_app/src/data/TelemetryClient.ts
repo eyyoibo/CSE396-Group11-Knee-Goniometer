@@ -99,6 +99,11 @@ export class TelemetryClient {
     this.source.setManualKnee?.(angleDeg);
   }
 
+  /** Asks the simulated person to stand still; a real one is asked on the screen. */
+  setStanding(standing: boolean): void {
+    this.source.setStanding?.(standing);
+  }
+
   get supportsManualKnee(): boolean {
     return typeof this.source.setManualKnee === 'function';
   }
