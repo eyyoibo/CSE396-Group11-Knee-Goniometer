@@ -69,6 +69,8 @@ public:
 
     /** Simulator only: holds both knees at an angle, empty = automatic motion. */
     bool setManualKnee(std::optional<double> degrees);
+    /** Simulator only: the person stands still, or goes on with the squats. */
+    bool setStanding(bool standing);
 
     quint64 crcErrors() const;
     quint64 bytesDiscarded() const;

@@ -100,6 +100,7 @@ AppSettings AppSettings::load(const QString &iniFile)
     s.exportFolder = file.value("recording/export_folder").toString();
     s.oldRecordings = file.value("recording/old_folder").toString();
     s.geometry = file.value("window/geometry").toByteArray();
+    s.chartSplit = file.value("window/chart_split").toByteArray();
     return s;
 }
 
@@ -131,4 +132,5 @@ void AppSettings::save(const QString &iniFile) const
     file.setValue("recording/export_folder", exportFolder);
     file.setValue("recording/old_folder", oldRecordings);
     file.setValue("window/geometry", geometry);
+    file.setValue("window/chart_split", chartSplit);
 }

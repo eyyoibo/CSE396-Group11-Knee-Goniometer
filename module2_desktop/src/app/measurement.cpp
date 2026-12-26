@@ -46,11 +46,16 @@ Measurement::Measurement()
 
 void Measurement::clear()
 {
-    start_.reset();
     packet_.reset();
+    resetLinkStats();
+    forgetAngles();
+}
+
+void Measurement::forgetAngles()
+{
+    start_.reset();
     encoder_.clear();
     kg_encoder_history_reset(history_.get());
-    resetLinkStats();
     resetComparison();
 }
 

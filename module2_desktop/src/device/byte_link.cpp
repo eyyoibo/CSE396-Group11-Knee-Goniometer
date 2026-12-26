@@ -76,6 +76,13 @@ public:
         return true;
     }
 
+    bool setStanding(bool standing) override
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        kg_sim_board_set_standing(&board_, kg_vision::clock_seconds(), standing);
+        return true;
+    }
+
 private:
     double untilNextSample()
     {

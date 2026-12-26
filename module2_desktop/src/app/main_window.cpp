@@ -25,6 +25,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTime>
 #include <QToolButton>
 #include <cmath>
 #include <limits>
@@ -32,7 +33,7 @@
 
 #include "app/camera_guide.hpp"
 #include "app/export_dialog.hpp"
-#include "app/knee_gauge.hpp"
+#include "app/knee_reading.hpp"
 #include "app/panels.hpp"
 #include "app/people_dialog.hpp"
 #include "app/picture_view.hpp"
@@ -129,20 +130,26 @@ MainWindow::MainWindow(Environment environment, QWidget *parent)
     auto *work = new QHBoxLayout;
     work->setContentsMargins(0, 0, 0, 0);
     work->setSpacing(0);
-    work->addWidget(buildReadings());
-    auto *split = new QSplitter(Qt::Vertical);
+    split_ = new QSplitter(Qt::Vertical);
+    upper_ = new QWidget;
+    auto *above = new QHBoxLayout(upper_);
+    above->setContentsMargins(0, 0, 0, 0);
+    above->setSpacing(0);
+    above->addWidget(buildReadings());
     auto *pictures = new QSplitter(Qt::Horizontal);
     pictures->addWidget(buildFigure());
     pictures->addWidget(buildPicture());
     pictures->setStretchFactor(0, 3);
     pictures->setStretchFactor(1, 2);
     pictures->setChildrenCollapsible(false);
-    split->addWidget(pictures);
-    split->addWidget(buildPlots());
-    split->setStretchFactor(0, 3);
-    split->setStretchFactor(1, 2);
-    split->setChildrenCollapsible(false);
-    work->addWidget(split, 1);
+    above->addWidget(pictures, 1);
+    split_->addWidget(upper_);
+    split_->addWidget(buildPlots());
+    split_->setStretchFactor(0, 1);
+    split_->setStretchFactor(1, 1);
+    split_->setChildrenCollapsible(false);
+    split_->setSizes({1000, 1000}); // only the ratio counts
+    work->addWidget(split_, 1);
     work->addWidget(buildDrawer());
     rows->addLayout(work, 1);
     rows->addWidget(buildNotice());
@@ -166,6 +173,9 @@ MainWindow::MainWindow(Environment environment, QWidget *parent)
     resize(1280, 760);
     if (!settings_.geometry.isEmpty()) {
         restoreGeometry(settings_.geometry);
+    }
+    if (!settings_.chartSplit.isEmpty()) {
+        split_->restoreState(settings_.chartSplit);
     }
     if (!people_.problems().isEmpty()) {
         showNotice(people_.problems().join(QLatin1Char(' ')), {});
@@ -234,9 +244,9 @@ void MainWindow::onConnected()
     data_.clear();
     kg_side_pose_reset(&pose_);
     session_ = {};
-    for (KneeGauge *gauge : gauge_) {
-        gauge->clearReading();
-        gauge->resetRange();
+    zeroSince_.clear();
+    for (KneeReading *reading : reading_) {
+        reading->clearReading();
     }
     message(tr("Connected."));
 
@@ -248,6 +258,10 @@ void MainWindow::onConnected()
     }
     if (settings_.startAfterConnecting) {
         sendCommand("S");
+        // A simulated person can be asked to stand still, a real one is asked by the notice.
+        if (link_->portName() == DeviceLink::simulatorPort()) {
+            toggleZeroing();
+        }
     }
     updateConnection();
 }
@@ -261,6 +275,11 @@ void MainWindow::onPackets(const QVector<TelemetryPacket> &packets)
         const kg_session_row_t row = data_.addPacket(packet);
         if (recorder_.isRecording()) {
             recorder_.append(row);
+        }
+        if (isZeroing()) {
+            const std::int32_t count[2] = {packet.packet.left_count, packet.packet.right_count};
+            const double angle[2] = {packet.packet.left_angle, packet.packet.right_angle};
+            followZeroing(kg_zeroing_packet(&zeroing_, packet.hostTime, count, angle));
         }
     }
 }
@@ -303,6 +322,8 @@ void MainWindow::dropLink()
     }
     connected_ = false;
     streaming_ = false;
+    kg_zeroing_cancel(&zeroing_);
+    zeroSince_.clear();
     sentSettings_.reset();
     updateConnection();
 }
@@ -323,12 +344,73 @@ void MainWindow::sendCommand(const QString &command)
     } else if (command == "P") {
         streaming_ = false;
         message(tr("Stream paused."));
-    } else if (command == "Z") {
-        for (KneeGauge *gauge : gauge_) {
-            gauge->resetRange();
-        }
-        message(tr("The current position is now zero."));
     }
+    updateConnection();
+}
+
+void MainWindow::toggleZeroing()
+{
+    if (isZeroing()) {
+        kg_zeroing_cancel(&zeroing_);
+        link_->setStanding(false);
+        notice_->hide();
+        message(tr("The zero was not changed."));
+        updateConnection();
+        return;
+    }
+    if (!connected_ || recorder_.isRecording()) {
+        return;
+    }
+    if (!streaming_) {
+        sendCommand("S");
+    }
+    link_->setStanding(true);
+    kg_zeroing_start(&zeroing_, kg_vision::clock_seconds());
+    showNotice(tr("Setting zero: stand still with both knees straight..."), {});
+    updateConnection();
+}
+
+void MainWindow::followZeroing(kg_zero_state_t state)
+{
+    if (state == KG_ZERO_SEND) {
+        sendCommand("Z");
+        return;
+    }
+    if (isZeroing()) {
+        return;
+    }
+    if (link_ != nullptr) {
+        link_->setStanding(false);
+    }
+    switch (state) {
+    case KG_ZERO_DONE:
+        zeroSince_ = QTime::currentTime().toString("HH:mm");
+        data_.forgetAngles();
+        session_ = {};
+        for (KneeReading *reading : reading_) {
+            reading->resetRange();
+        }
+        notice_->hide();
+        message(tr("Zero set. Both knees read 0 degrees."));
+        break;
+    case KG_ZERO_MOVED:
+        showNotice(tr("The zero was not changed, because a knee moved. Stand still for a second "
+                      "with both knees straight and press Zero again."),
+                   {});
+        break;
+    case KG_ZERO_NO_DATA:
+        showNotice(tr("The zero was not changed, because the board sends no angles. Check the "
+                      "connection."),
+                   {});
+        break;
+    default:
+        zeroSince_.clear();
+        showNotice(tr("The board does not read 0 degrees after setting the zero. Stand still and "
+                      "press Zero again."),
+                   {});
+        break;
+    }
+    kg_zeroing_cancel(&zeroing_);
     updateConnection();
 }
 
@@ -384,8 +466,14 @@ void MainWindow::updateConnection()
     connect_->style()->polish(connect_);
     start_->setEnabled(connected_ && !streaming_);
     pause_->setEnabled(connected_ && streaming_ && !recorder_.isRecording());
-    zero_->setEnabled(connected_);
-    record_->setEnabled(connected_ || recorder_.isRecording());
+    zero_->setEnabled(connected_ && !recorder_.isRecording());
+    zero_->setText(isZeroing() ? tr("Cancel zero (Z)") : tr("Zero (Z)"));
+    zeroState_->setText(!connected_              ? QStringLiteral("\u2013")
+                        : zeroSince_.isEmpty() ? tr("not set")
+                                               : tr("set %1").arg(zeroSince_));
+    theme::setTextColor(zeroState_,
+                        connected_ && zeroSince_.isEmpty() ? theme::warning : QColor());
+    record_->setEnabled((connected_ && !isZeroing()) || recorder_.isRecording());
     record_->setChecked(recorder_.isRecording());
     record_->setText(recorder_.isRecording() ? tr("Stop recording (R)") : tr("Record (R)"));
     person_->setEnabled(!recorder_.isRecording());
@@ -577,7 +665,7 @@ void MainWindow::setRecording(bool on)
         RecordingOptions options;
         const auto person = people_.find(settings_.personId);
 
-        if (!connected_) {
+        if (!connected_ || isZeroing()) {
             updateConnection();
             return;
         }
@@ -674,9 +762,11 @@ void MainWindow::openSettings(int page)
         QString status;
         const bool sent = sendDeviceSettings(device, &status);
         if (sent) {
+            // Another filter, ratio or direction makes other angles of the same position.
+            zeroSince_.clear();
+            updateConnection();
             settings_.device = device;
-            status += QLatin1Char('\n') + tr("Press Zero with the knees straight if the filter "
-                                             "was changed.");
+            status += QLatin1Char('\n') + tr("Stand with both knees straight and press Zero.");
         }
         dialog.setDeviceStatus(status, !sent);
     });
@@ -778,6 +868,9 @@ void MainWindow::refresh()
 {
     const double now = kg_vision::clock_seconds();
 
+    if (isZeroing()) {
+        followZeroing(kg_zeroing_tick(&zeroing_, now));
+    }
     data_.processPairs(now);
     refreshFigure(now);
     if (tick_ % kPlotTicks == 0) {
@@ -803,11 +896,11 @@ void MainWindow::refreshFigure(double now)
     const PoseFramePtr frame = std::exchange(newFrame_, nullptr);
 
     if (live) {
-        gauge_[KG_LEFT]->setReading(knee[0], packet->left_count);
-        gauge_[KG_RIGHT]->setReading(knee[1], packet->right_count);
+        reading_[KG_LEFT]->setReading(knee[0]);
+        reading_[KG_RIGHT]->setReading(knee[1]);
     } else {
-        gauge_[KG_LEFT]->clearReading();
-        gauge_[KG_RIGHT]->clearReading();
+        reading_[KG_LEFT]->clearReading();
+        reading_[KG_RIGHT]->clearReading();
     }
 
     kg_side_input_t input = kg_side_input(now);
@@ -1090,6 +1183,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
     dropLink();
     settings_.task = task_->text().trimmed();
     settings_.geometry = saveGeometry();
+    if (!enlarge_->isChecked()) {
+        settings_.chartSplit = split_->saveState();
+    }
     settings_.save(iniFile_);
     event->accept();
 }

@@ -18,7 +18,7 @@
 #include <QtTest/QTest>
 #include <functional>
 
-#include "app/knee_gauge.hpp"
+#include "app/knee_reading.hpp"
 #include "app/main_window.hpp"
 #include "kg_test.h"
 
@@ -83,7 +83,7 @@ inline void checkLayout(const QWidget &window, QSize size)
     CHECK(window.height() <= size.height());
     for (const QWidget *w : window.findChildren<QWidget *>()) {
         const bool button = qobject_cast<const QAbstractButton *>(w) != nullptr;
-        if (!w->isVisible() || (!button && qobject_cast<const KneeGauge *>(w) == nullptr)) {
+        if (!w->isVisible() || (!button && qobject_cast<const KneeReading *>(w) == nullptr)) {
             continue;
         }
         const bool scrolled = [&] {

@@ -72,6 +72,8 @@ public:
 
     /** A new connection: everything starts again. */
     void clear();
+    /** After a new zero: curves and pairs from before belong to other angles. */
+    void forgetAngles();
     void resetComparison();
     void resetLinkStats();
 

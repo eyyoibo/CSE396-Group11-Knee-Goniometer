@@ -7,9 +7,11 @@
  */
 
 #include <QLineEdit>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QtTest/QTest>
+#include <algorithm>
 #include <cmath>
 
 #include "app/theme.hpp"
@@ -18,6 +20,13 @@
 #include "window_check.hpp"
 
 namespace {
+
+/** The simulated person stands still after connecting, and the window sets the zero. */
+bool waitForZero(const MainWindow &window)
+{
+    return waitFor([&] { return !window.isZeroing() && shows(window, "set "); }, 8000)
+           && !shows(window, "not set");
+}
 
 /** The whole way with keys: connect, zero, record, stop; the file is complete. */
 void test_measurement()
@@ -31,9 +40,10 @@ void test_measurement()
     CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
     CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
 
-    QTest::keyClick(&window, Qt::Key_Z);
+    CHECK(waitForZero(window));
     QTest::keyClick(&window, Qt::Key_R);
     CHECK(window.recorder().isRecording());
+    CHECK(!buttonWith(window, "Zero")->isEnabled());
     CHECK(!buttonWith(window, "Pause")->isEnabled());
     CHECK(waitFor([&] { return window.recorder().rowCount() >= 100; }));
     const QString path = window.recorder().path();
@@ -65,6 +75,64 @@ void test_measurement()
     CHECK(waitFor([&] { return shows(window, "Not connected"); }));
 }
 
+/**
+ * Zero while the person squats: the board gets it only when both knees keep still, so
+ * straight knees read 0 degrees afterwards. This went wrong when 'Z' was sent at once.
+ */
+void test_zero_waits_for_still_knees()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    window.measureWithSimulator();
+    CHECK(waitForZero(window));
+    CHECK(waitFor([&] { return window.measurement().lastPacket()->left_angle > 60.0f; }));
+
+    QTest::keyClick(&window, Qt::Key_Z);
+    CHECK(window.isZeroing());
+    CHECK(shows(window, "stand still"));
+    CHECK(!buttonWith(window, "Record (R)")->isEnabled());
+    CHECK(waitForZero(window));
+    float low[2] = {1e9f, 1e9f}, high[2] = {-1e9f, -1e9f};
+    waitFor([&] {
+        const auto &packet = window.measurement().lastPacket();
+        const float angle[2] = {packet->left_angle, packet->right_angle};
+        for (int side = 0; side < 2; side++) {
+            low[side] = std::min(low[side], angle[side]);
+            high[side] = std::max(high[side], angle[side]);
+        }
+        return false;
+    }, 2500);
+    for (int side = 0; side < 2; side++) {
+        CHECK(std::fabs(low[side]) < 4.0f);
+        CHECK(std::fabs(high[side] - 120.0f) < 5.0f);
+    }
+
+    /* A second press gives up; the zero stays. */
+    QTest::keyClick(&window, Qt::Key_Z);
+    QTest::keyClick(&window, Qt::Key_Z);
+    CHECK(!window.isZeroing());
+    CHECK(shows(window, "set "));
+}
+
+/** The charts can take the place of the figure and the picture. */
+void test_large_charts()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.show();
+    QTest::qWait(100);
+    auto *charts = window.findChild<QTabWidget *>();
+    const int before = charts->height();
+    CHECK(before > window.height() * 2 / 5);
+    QTest::keyClick(&window, Qt::Key_G);
+    QTest::qWait(100);
+    CHECK(charts->height() > before * 3 / 2);
+    QTest::keyClick(&window, Qt::Key_G);
+    QTest::qWait(100);
+    CHECK(charts->height() == before);
+}
+
 /** Letters typed into the task are text, not commands. */
 void test_typing_is_not_a_command()
 {
@@ -90,7 +158,7 @@ void test_disconnect_while_recording()
     MainWindow window(environment(folder));
     window.show();
     window.measureWithSimulator();
-    CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
+    CHECK(waitForZero(window));
     window.setRecording(true);
     CHECK(waitFor([&] { return window.recorder().rowCount() >= 20; }));
     const QString path = window.recorder().path();
@@ -174,6 +242,8 @@ int main(int argc, char **argv)
 
     theme::apply(app);
     test_measurement();
+    test_zero_waits_for_still_knees();
+    test_large_charts();
     test_typing_is_not_a_command();
     test_disconnect_while_recording();
     test_connect_again();

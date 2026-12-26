@@ -21,6 +21,7 @@
 #include "device/camera_worker.hpp"
 #include "device/device_link.hpp"
 #include "kg/side_pose.h"
+#include "kg/zeroing.h"
 #include "plot/chart_painter.hpp"
 #include "session/profile_store.hpp"
 #include "session/recorder.hpp"
@@ -30,7 +31,8 @@ class CameraPanel;
 class DevicePanel;
 class Figure2DWidget;
 class Figure3DWidget;
-class KneeGauge;
+class KneeReading;
+class QSplitter;
 class MovementStore;
 class MovementWindow;
 class PictureView;
@@ -61,12 +63,15 @@ public:
 
     const Measurement &measurement() const { return data_; }
     const Recorder &recorder() const { return recorder_; }
+    bool isZeroing() const { return kg_zeroing_active(&zeroing_) != 0; }
 
 public slots:
     void connectDevice();
     void disconnectDevice();
     /** "S", "P" or "Z". */
     void sendCommand(const QString &command);
+    /** Waits until both knees keep still, then sets the zero; again = cancel. */
+    void toggleZeroing();
     void toggleCamera();
     void stopCamera();
     void setRecording(bool on);
@@ -96,6 +101,7 @@ private:
     void onConnectionFailed(const QString &message);
     void onConnectionLost();
     void dropLink();
+    void followZeroing(kg_zero_state_t state);
     bool sendDeviceSettings(const DeviceSettings &settings, QString *status);
     void updateConnection();
 
@@ -147,6 +153,8 @@ private:
     bool connected_ = false;
     bool streaming_ = false;
     double connectedSince_ = 0.0;
+    kg_zeroing_t zeroing_{};
+    QString zeroSince_; ///< Time of the last zero, empty = none since connecting
     std::optional<DeviceSettings> sentSettings_; ///< What the board is known to use
 
     CameraWorker *camera_ = nullptr;
@@ -166,7 +174,8 @@ private:
     QLineEdit *task_;
     QToolButton *drawerButton_[3];
     /* readings */
-    KneeGauge *gauge_[2];
+    KneeReading *reading_[2];
+    QLabel *zeroState_;
     QLabel *compare_[6];
     /* figure and picture */
     QPushButton *figure2DButton_;
@@ -179,7 +188,10 @@ private:
     PictureView *picture_;
     QWidget *pictureBox_;
     /* plots */
+    QSplitter *split_;
+    QWidget *upper_; ///< Everything above the charts
     QTabWidget *plots_;
+    QToolButton *enlarge_;
     PlotWidget *anglePlot_;
     PlotWidget *differencePlot_;
     PlotWidget *anklePlot_;

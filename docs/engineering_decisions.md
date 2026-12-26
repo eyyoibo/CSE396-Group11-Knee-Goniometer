@@ -259,3 +259,17 @@ Left out on purpose:
   the figure would show another angle than the encoder. The number has to agree with the picture.
 - *Breathing and swaying.* In a measuring instrument, movement that nobody made looks like noise
   of the sensor.
+
+## 18. A zero that cannot go wrong unnoticed
+
+The board takes the position of the moment it gets the command as 0 degrees. The old program sent
+the command when the button was pressed. In a test with the simulator the button was pressed during
+a squat: every angle afterwards was wrong by the same amount, and only the figure looked odd. With a
+real person the same happens when somebody sways or is still standing up.
+
+The program now waits until both encoders have kept still for one second, sends the command and
+checks that both knees really read 0 degrees. If a knee moves for ten seconds, nothing is changed
+and the program says so. The main window shows when the zero was set, and warns if it was not set
+since the connection began. A zero in the middle of a recording is not possible any more.
+
+The program cannot know whether the still knees are straight; it can only ask for it.

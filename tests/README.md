@@ -60,6 +60,7 @@ environment variable `KG_TEST_PICTURES`. Look at them after a change of the layo
 | `core/test_side_pose.c` | The side pose with a synthetic person of known angles. |
 | `core/test_synthetic.c` | Synthetic squats against the original generator, and their noise. |
 | `core/test_visibility.c` | kg/visibility.h: leg selection, visibility hysteresis and the golden data of the Python reference. |
+| `core/test_zeroing.c` | kg/zeroing.h: the zero is taken only while both knees keep still, and checked afterwards. |
 | `module1_hardware_encoder/test_packet_core.c` | packet_core.c: CRC, counts to angles, the 28 bytes, agreement with config.h. |
 | `module2_desktop/test_app_dialogs.cpp` | The dialogs around a measurement: a person is measured, found again in People and Recordings, and exported with and without the name. |
 | `module2_desktop/test_app_window.cpp` | The main window with the simulated board and camera: a complete measurement, a lost person, and the layout at the sizes of usual screens. |

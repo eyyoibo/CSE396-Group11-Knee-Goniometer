@@ -21,6 +21,8 @@ void kg_sim_board_init(kg_sim_board_t *board, double now)
     kg_synthetic_config_t config;
 
     *board = (kg_sim_board_t){ .start = now,
+                               .motion_start = now,
+                               .stand_from = INFINITY,
                                .next = now,
                                .period = 1.0 / DEFAULT_RATE_HZ,
                                .count = { POWER_ON_COUNT[0], POWER_ON_COUNT[1] },
@@ -40,7 +42,8 @@ static void take_sample(kg_sim_board_t *board, double now)
         board->count[KG_RIGHT] = board->manual_count[KG_RIGHT];
         return;
     }
-    angle[KG_LEFT] = kg_synthetic_angle(&board->generator, now - board->start);
+    angle[KG_LEFT] = kg_synthetic_angle(&board->generator,
+                                        fmin(now, board->stand_from) - board->motion_start);
     angle[KG_RIGHT] = angle[KG_LEFT] + board->generator.config.left_right_offset_deg;
     for (int side = KG_LEFT; side <= KG_RIGHT; side++) {
         board->count[side] = POWER_ON_COUNT[side] + kg_synthetic_counts(angle[side]);
@@ -145,6 +148,20 @@ void kg_sim_board_write(kg_sim_board_t *board, double now, const char *data, siz
 {
     for (size_t i = 0; i < length; i++) {
         receive_byte(board, now, data[i]);
+    }
+}
+
+void kg_sim_board_set_standing(kg_sim_board_t *board, double now, bool standing)
+{
+    const double squat_s = 1.0 / board->generator.config.motion_hz;
+
+    if (standing && isinf(board->stand_from)) {
+        /* A squat that has hardly begun (3 degrees) is not finished first. */
+        const double squats = ceil((now - board->motion_start) / squat_s - 0.05);
+        board->stand_from = board->motion_start + squats * squat_s;
+    } else if (!standing && !isinf(board->stand_from)) {
+        board->motion_start += fmax(now - board->stand_from, 0.0);
+        board->stand_from = INFINITY;
     }
 }
 

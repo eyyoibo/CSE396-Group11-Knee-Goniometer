@@ -48,6 +48,7 @@ QString record(const QTemporaryDir &folder, const QString &personId)
     window.show();
     window.measureWithSimulator();
     CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+    CHECK(waitFor([&] { return !window.isZeroing(); }));
     window.setRecording(true);
     CHECK(waitFor([&] { return window.recorder().rowCount() >= 150; }));
     const QString path = window.recorder().path();
@@ -123,6 +124,15 @@ void test_person_from_recording_to_export()
         showAndCheck(recordings, "dialog_recordings.png");
         const auto *table = recordings.findChild<QTableWidget *>();
         CHECK(table != nullptr && table->rowCount() == 1);
+    }
+    {
+        /* Recorded without a person: it is in the list that opens first. */
+        const QString unassigned = record(folder, {});
+        CHECK(unassigned.contains("unassigned"));
+        RecordingsDialog recordings(&store, &settings, {});
+        recordings.show();
+        const auto *table = recordings.findChild<QTableWidget *>();
+        CHECK(table != nullptr && table->rowCount() == 2);
     }
     CHECK(exportText(csv, store, true).contains(kName));
     const QString anonymous = exportText(csv, store, false);

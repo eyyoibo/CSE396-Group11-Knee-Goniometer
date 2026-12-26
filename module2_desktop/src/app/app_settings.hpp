@@ -55,6 +55,7 @@ struct AppSettings {
     QString oldRecordings; ///< Folder with recordings of earlier versions
 
     QByteArray geometry;
+    QByteArray chartSplit; ///< Height of the charts, from QSplitter
 
     static AppSettings load(const QString &iniFile);
     void save(const QString &iniFile) const;

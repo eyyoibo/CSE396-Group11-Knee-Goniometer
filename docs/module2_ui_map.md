@@ -12,23 +12,23 @@ Frequency: **always** = during every measurement, **sometimes** = now and then,
 +--------------------------------------------------------------------------------+
 | Person [v] Task [SQUAT]  People Recordings Movements Guide | Camera Device ...  |
 +-------------+-------------------------------+----------------------+------------+
-| Left knee   |  Figure            [2D | 3D]  |  Camera picture      | Panel, one |
-|  gauge      |                               |                      | at a time: |
-| Right knee  |                               |                      | Camera,    |
-|  gauge      +-------------------------------+----------------------+ Device,    |
-| Encoder vs  |  Angles | Difference | Ankle | Counts | Speed |       | Analysis   |
-| camera      |  Bland-Altman                                        | (closed at |
-|             |                                                      | the start) |
-+-------------+------------------------------------------------------+------------+
+| Left  Right |  Figure            [2D | 3D]  |  Camera picture      | Panel, one |
+|  0.0   0.0  |                               |                      | at a time: |
+| Encoder vs  |                               |                      | Camera,    |
+| camera      |                               |                      | Device,    |
++-------------+-------------------------------+----------------------+ Analysis   |
+| Angles | Difference | Ankle | Counts | Speed | Bland-Altman  Large | (closed at |
+|                                                                    | the start) |
++--------------------------------------------------------------------+------------+
 | [port v] Connect | Start S | Pause P | Zero Z | Camera C |          Record R     |
 +--------------------------------------------------------------------------------+
 | messages                                   link, camera, recording, person      |
 +--------------------------------------------------------------------------------+
 ```
 
-The main screen is enough for a measurement. The gauges are drawn like the instrument
-the device replaces: a protractor per knee with the angle, and the range reached since
-the last reset.
+The main screen is enough for a measurement. The angles are plain numbers. Until December 2026
+each knee had a drawn protractor; the team found it childish, and it took the room that the
+charts now have.
 
 ## Controls
 
@@ -40,14 +40,14 @@ the last reset.
 | Device commands | Start, Pause, Zero | always | command bar, keys S, P, Z |
 | Device settings | Stream rate, glitch filter, brace ratio, directions, clamp, Apply | set-up | Settings, Device |
 | | Status of the last Apply | set-up | Settings, Device |
-| Live values | Angles | always | gauges |
-| | Raw counts | sometimes | under each gauge |
+| Live values | Angles | always | top left |
+| | Raw counts | sometimes | chart Counts |
 | Camera | Start / Stop | always | command bar, key C; Esc stops |
 | | Source, Rescan | sometimes | panel Camera |
 | | Leg, smoothing | sometimes | panel Camera |
 | | Status text | sometimes | panel Camera and status bar |
 | | Latency, exposure, backend, rotation, metrics on raw or smoothed angle | set-up | Settings, Camera |
-| Encoder vs camera | Leg, encoder, camera, difference, MAE, RMSE | always | below the gauges |
+| Encoder vs camera | Leg, encoder, camera, difference, MAE, RMSE | always | below the angles |
 | | Bias, valid pairs, session limits of agreement, peak difference, ankle | sometimes | panel Analysis |
 | | Reset comparison | sometimes | panel Analysis |
 | Stick figure | 2D / 3D | sometimes | above the figure; remembered |

@@ -146,18 +146,35 @@ CameraGuide::CameraGuide(QWidget *parent) : QDialog(parent)
                                   "degrees, a knee bent by 45 degrees is measured as about 41."),
                                true));
 
-    // TODO(issues 56, 68-73): show the calibration once the cameras have one.
+    // TODO(issues 56, 68-73): show the result here once the cameras are calibrated.
     auto *calibration = new QWidget;
-    auto *empty = new QVBoxLayout(calibration);
-    auto *title = new QLabel(tr("The cameras have not been calibrated yet"));
-    title->setProperty("role", "heading");
-    empty->addWidget(title);
-    empty->addWidget(paragraph(
-        tr("When they are, this page shows the date, the error in pixels and the exact distances "
-           "for your set-up. Until then the general distances under Placing the camera apply, and "
-           "the angle is measured in the picture plane of one camera."),
+    auto *parts = new QVBoxLayout(calibration);
+    const auto heading = [parts](const QString &text) {
+        auto *label = new QLabel(text);
+        label->setProperty("role", "heading");
+        parts->addWidget(label);
+    };
+    heading(tr("Encoders: set the zero"));
+    parts->addWidget(paragraph(tr(
+        "<ol style='margin-left:-18px'>"
+        "<li>Put on the brace; the encoder lies on the axis of the knee.</li>"
+        "<li>Stand with both knees straight and press <b>Zero (Z)</b>.</li>"
+        "<li>Stand still. The program waits until both knees have not moved for one second, "
+        "sets the zero and checks that both read 0 degrees.</li>"
+        "</ol>")));
+    parts->addWidget(paragraph(
+        tr("Do this again after every connection, when the brace has slipped, and when the "
+           "filter, the ratio or a direction was changed. The main window shows when the zero "
+           "was set."),
         true));
-    empty->addStretch(1);
+    parts->addSpacing(10);
+    heading(tr("Camera: nothing to set"));
+    parts->addWidget(paragraph(
+        tr("One camera measures the angle in its picture, so what counts is that it stands "
+           "exactly beside the person: see Placing the camera. A calibration of the lens or of "
+           "two cameras is not part of the program."),
+        true));
+    parts->addStretch(1);
 
     auto *tabs = new QTabWidget;
     tabs->addTab(placing, tr("Placing the camera"));

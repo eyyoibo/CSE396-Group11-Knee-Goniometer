@@ -22,17 +22,18 @@ camera**. On Linux: `cmake --preset linux && cmake --build --preset linux`, then
    `ESP32_GONIOMETER`, PIN `1234`. Windows creates two COM ports; the *outgoing* one is the
    right one (*More Bluetooth settings, COM Ports*).
 2. Choose the port at the bottom left and press **Connect**. Opening a Bluetooth port can take
-   ten seconds. The gauges move as soon as packets arrive.
+   ten seconds. The numbers change as soon as packets arrive.
 3. **People, New person**: enter a code such as `KG-01` and press *Measure this person*. The name
    is optional. Without a person the recording is stored as Anonymous.
-4. Stand with both knees straight and press **Zero (Z)**.
+4. Stand with both knees straight, press **Zero (Z)** and keep still. The program waits until
+   neither knee has moved for one second, sets the zero and checks that both read 0 degrees.
 5. Put the camera beside the person (button **Camera guide**), choose it in the panel **Camera**
    and press **Start camera (C)**.
 6. Enter the task, for example `SQUAT`, press **Record (R)**, do the exercise, press **R** again.
 7. The bar at the bottom offers **Show** (curves and results) and **Export** (CSV, text, Excel,
    graphs). Later both are in **Recordings** and in **People**.
 
-Keys: `S` start, `P` pause, `Z` zero, `C` camera, `R` record, `Esc` stops the camera. While a
+Keys: `S` start, `P` pause, `Z` zero, `C` camera, `R` record, `G` large charts, `Esc` stops the camera. While a
 text field has the cursor they are ordinary letters.
 
 ## The window
@@ -40,9 +41,9 @@ text field has the cursor they are ordinary letters.
 | Part | Content |
 |---|---|
 | Top | Person, task; People, Recordings, Movements, Camera guide; panels Camera, Device, Analysis; Settings |
-| Left | A protractor per knee with the angle, the raw count and the range reached since the last zero; camera against encoder with MAE and RMSE of the last 5 s (green below 3 degrees, yellow up to 6) |
+| Left | The angle of each knee as a number, the range since the last zero, and when the zero was set; camera against encoder with MAE and RMSE of the last 5 s (green below 3 degrees, yellow up to 6) |
 | Middle | The figure, **2D or 3D**, always from the side; it follows all landmarks of the camera, the knees follow the encoders, the camera's leg is drawn beside it. Next to it the camera picture |
-| Below | Angles, difference, ankle, counts, speed, Bland-Altman |
+| Below | Charts over the whole width: angles, difference, ankle, counts, speed, Bland-Altman. **Large (G)** lets them fill the window; the line above them can be dragged |
 | Bottom | Port, Connect, Start, Pause, Zero, Camera, Record |
 
 [`../docs/module2_ui_map.md`](../docs/module2_ui_map.md) says where every control is.
@@ -120,7 +121,7 @@ off, so the program sends them again after every connection.
 | `src/plot` | The charts, on the screen and on paper |
 | `src/figure`, `src/view3d` | The 2D figure (QPainter) and the 3D figure (OpenGL 3.3) |
 | `src/movement` | Movements: store, recording, scoring window |
-| `assets` | The 3D character, made by the team in Blender with `build_character.py` |
+| `assets` | The 3D character: `build_character.py` makes it in Blender from the base mesh of MPFB (CC0) |
 
 Parts without Qt are C11. `knee_goniometer --help` lists the options, for example `--data` for
 another data folder.

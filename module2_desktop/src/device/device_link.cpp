@@ -258,6 +258,12 @@ bool DeviceLink::setManualKnee(std::optional<double> degrees)
     return link_ != nullptr && link_->setManualKnee(degrees);
 }
 
+bool DeviceLink::setStanding(bool standing)
+{
+    const QMutexLocker lock(&linkMutex_);
+    return link_ != nullptr && link_->setStanding(standing);
+}
+
 quint64 DeviceLink::crcErrors() const
 {
     return crcErrors_ - crcBase_;

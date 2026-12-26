@@ -31,7 +31,7 @@ RecordingsDialog::RecordingsDialog(ProfileStore *store, AppSettings *settings,
 {
     setWindowTitle(tr("Recordings"));
     resize(860, 520);
-    group_->addItem(tr("All people"), Everybody);
+    group_->addItem(tr("All recordings"), Everybody);
     group_->addItem(tr("Unassigned"), Unassigned);
     group_->addItem(tr("Folder of an earlier version"), OldFolder);
     group_->setToolTip(tr("Unassigned: recorded as Anonymous"));
@@ -71,6 +71,9 @@ void RecordingsDialog::load()
     if (group == Everybody) {
         for (const Profile &p : store_->profiles()) {
             add(store_->sessionsFolder(p.id));
+        }
+        for (const QString &folder : store_->unassignedFolders()) {
+            add(folder);
         }
         sessions_->setEmptyText(tr("No recordings yet. Connect, then press Record."));
     } else if (group == Unassigned) {

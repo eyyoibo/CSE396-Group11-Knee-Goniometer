@@ -22,7 +22,7 @@
 #include <QVBoxLayout>
 
 #include "app/export_dialog.hpp"
-#include "app/knee_gauge.hpp"
+#include "app/knee_reading.hpp"
 #include "app/main_window.hpp"
 #include "app/panels.hpp"
 #include "app/picture_view.hpp"
@@ -132,10 +132,19 @@ QWidget *MainWindow::buildReadings()
 
     column->setFixedWidth(kReadingsWidth);
     layout->setContentsMargins(10, 8, 6, 8);
-    gauge_[KG_LEFT] = new KneeGauge(tr("Left knee"), chart_colors::left);
-    gauge_[KG_RIGHT] = new KneeGauge(tr("Right knee"), chart_colors::right);
-    layout->addWidget(gauge_[KG_LEFT], 3);
-    layout->addWidget(gauge_[KG_RIGHT], 3);
+    auto *knees = new QHBoxLayout;
+    knees->setSpacing(4);
+    reading_[KG_LEFT] = new KneeReading(tr("Left knee"), chart_colors::left);
+    reading_[KG_RIGHT] = new KneeReading(tr("Right knee"), chart_colors::right);
+    knees->addWidget(reading_[KG_LEFT]);
+    knees->addWidget(reading_[KG_RIGHT]);
+    layout->addLayout(knees);
+    auto *zero = new ValueList;
+    zeroState_ = zero->add(tr("Zero"), tr("When both straight knees were taken as 0 degrees.\n"
+                                          "Not set: the angles count from where the board was "
+                                          "switched on."));
+    layout->addWidget(zero);
+    layout->addStretch(1);
 
     auto *heading = new QLabel(tr("Camera and encoder"));
     heading->setProperty("role", "heading");
@@ -148,6 +157,7 @@ QWidget *MainWindow::buildReadings()
     compare_[5] = values->add(tr("RMSE, 5 s"), tr("Root mean square error of the last 5 seconds"));
     layout->addWidget(heading);
     layout->addWidget(values);
+    layout->addStretch(2);
     return column;
 }
 
@@ -256,6 +266,14 @@ QWidget *MainWindow::buildPlots()
     agreement.yLabel = tr("Camera minus encoder (degrees)");
     agreement.series = {pairs};
     agreementPlot_ = add(tr("Bland-Altman"), tr("Agreement of camera and encoder"), agreement);
+
+    enlarge_ = new QToolButton;
+    enlarge_->setText(tr("Large (G)"));
+    enlarge_->setToolTip(tr("The charts fill the window; again shows the figure and the picture"));
+    enlarge_->setCheckable(true);
+    enlarge_->setFocusPolicy(Qt::TabFocus);
+    plots_->setCornerWidget(enlarge_);
+    connect(enlarge_, &QToolButton::toggled, this, [this](bool on) { upper_->setHidden(on); });
     return plots_;
 }
 
@@ -362,8 +380,8 @@ QWidget *MainWindow::buildCommandBar()
     connect_->setMinimumWidth(100);
     start_ = button(tr("Start (S)"), tr("The board sends angles"));
     pause_ = button(tr("Pause (P)"), tr("The board stops sending; not possible while recording"));
-    zero_ = button(tr("Zero (Z)"), tr("Takes the current position as 0 degrees: stand with both "
-                                      "knees straight"));
+    zero_ = button(tr("Zero (Z)"), tr("Stand still with both knees straight; after one second "
+                                      "this position is 0 degrees"));
     cameraButton_ = button(tr("Start camera (C)"), tr("Switch the camera on or off; Esc stops it"));
     record_ = button(tr("Record (R)"), tr("Write all measured values to a file"));
     record_->setCheckable(true);
@@ -384,7 +402,7 @@ QWidget *MainWindow::buildCommandBar()
     connect(connect_, &QPushButton::clicked, this, &MainWindow::connectDevice);
     connect(start_, &QPushButton::clicked, this, [this] { sendCommand("S"); });
     connect(pause_, &QPushButton::clicked, this, [this] { sendCommand("P"); });
-    connect(zero_, &QPushButton::clicked, this, [this] { sendCommand("Z"); });
+    connect(zero_, &QPushButton::clicked, this, &MainWindow::toggleZeroing);
     connect(cameraButton_, &QPushButton::clicked, this, &MainWindow::toggleCamera);
     connect(record_, &QPushButton::clicked, this, &MainWindow::setRecording);
     return bar;
@@ -405,9 +423,9 @@ void MainWindow::buildStatusBar()
 /** The buttons decide whether a key does something at the moment. */
 void MainWindow::addShortcuts()
 {
-    const std::pair<Qt::Key, QPushButton *> keys[] = {
+    const std::pair<Qt::Key, QAbstractButton *> keys[] = {
         {Qt::Key_S, start_},        {Qt::Key_P, pause_},  {Qt::Key_Z, zero_},
-        {Qt::Key_C, cameraButton_}, {Qt::Key_R, record_},
+        {Qt::Key_C, cameraButton_}, {Qt::Key_R, record_}, {Qt::Key_G, enlarge_},
     };
     for (const auto &[key, target] : keys) {
         auto *shortcut = new QShortcut(key, this);

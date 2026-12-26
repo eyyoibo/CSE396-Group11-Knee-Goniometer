@@ -33,6 +33,8 @@ extern "C" {
 typedef struct {
     kg_synthetic_t generator;
     double start;
+    double motion_start; /**< When the squats began                          */
+    double stand_from;   /**< From then on the person stands; INFINITY = squats */
     double next;   /**< Time of the next sample */
     double period; /**< Seconds between samples */
     bool streaming;
@@ -70,6 +72,12 @@ void kg_sim_board_write(kg_sim_board_t *board, double now, const char *data, siz
  * does not move.
  */
 void kg_sim_board_set_manual_knee(kg_sim_board_t *board, double angle_deg);
+
+/**
+ * @brief The simulated person finishes the squat and then stands still, or goes
+ * on with the squats. A knee held by hand stays where it is.
+ */
+void kg_sim_board_set_standing(kg_sim_board_t *board, double now, bool standing);
 
 #ifdef __cplusplus
 }

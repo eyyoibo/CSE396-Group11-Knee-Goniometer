@@ -29,6 +29,9 @@ public:
 
     /** Holds the knees at an angle, empty = automatic; false if this is a real board. */
     virtual bool setManualKnee(std::optional<double>) { return false; }
+
+    /** The simulated person stands still or squats; false if this is a real board. */
+    virtual bool setStanding(bool) { return false; }
 };
 
 /** Opens a link; may take long. Returns null and a UTF-8 text in the argument on failure. */

@@ -195,6 +195,39 @@ static void test_manual_knee(void)
     CHECK(fabs(packet_of(&bench).left_angle - 90.0) > 20.0);
 }
 
+/** Asked to stand still, the person finishes the squat and stays at zero degrees. */
+static void test_standing(void)
+{
+    bench_t bench;
+    kg_packet_t packet;
+    double largest_step = 0.0;
+    double before;
+
+    power_on(&bench);
+    send(&bench, "S");
+    for (int i = 0; i < 30; i++) {
+        packet = packet_of(&bench);
+    }
+    before = packet.left_count * 0.018;
+    kg_sim_board_set_standing(&bench.board, bench.now, true);
+    for (int i = 0; i < 250; i++) {
+        packet = packet_of(&bench);
+        largest_step = fmax(largest_step, fabs(packet.left_count * 0.018 - before));
+        before = packet.left_count * 0.018;
+        if (i > 100) { /* a squat takes two seconds */
+            CHECK_NEAR((packet.left_count - 1500) * 0.018, 0.0, 2.0);
+        }
+    }
+    kg_sim_board_set_standing(&bench.board, bench.now, false);
+    for (int i = 0; i < 50; i++) {
+        packet = packet_of(&bench);
+        largest_step = fmax(largest_step, fabs(packet.left_count * 0.018 - before));
+        before = packet.left_count * 0.018;
+    }
+    CHECK(largest_step < 6.0); /* nobody jumps: 3.8 degrees per packet, and noise */
+    CHECK_NEAR((packet.left_count - 1500) * 0.018, 120.0, 3.0); /* half a squat later */
+}
+
 /** The caller slept for a second: the board does not send 50 packets at once. */
 static void test_late_caller(void)
 {
@@ -244,6 +277,7 @@ int main(void)
     test_settings();
     test_counts();
     test_manual_knee();
+    test_standing();
     test_late_caller();
     test_short_delay();
     return kg_test_result("test_device_board");
