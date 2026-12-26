@@ -322,7 +322,7 @@ bool CameraCapture::start()
     } else {
         std::vector<int> backends = system_.backends;
         if (options_.backend != "auto") {
-            backends = { api_of(options_.backend) };
+            backends.assign(1, api_of(options_.backend));
         }
         for (const int api : backends) {
             std::shared_ptr<CaptureDevice> device =

@@ -31,7 +31,8 @@ jobs:
         run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
-        run: cmake --build --preset ${{ matrix.preset }}
+        # Every error at once, not only the first one
+        run: cmake --build --preset ${{ matrix.preset }} -- -k 0
 
       - name: Check that no program was left out
         # Without a library CMake builds the rest and only prints a message.
