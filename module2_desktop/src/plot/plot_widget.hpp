@@ -50,6 +50,8 @@ public:
     /** Empty: automatic. */
     void setYRange(std::optional<std::pair<double, double>> range);
     void setTheme(const ChartTheme &theme);
+    /** Shown in the middle while no series has a value: what is missing. */
+    void setEmptyText(const QString &text);
     /** Removes the data and forgets the automatic y range. */
     void clearData();
 
@@ -68,11 +70,13 @@ protected:
 
 private:
     void paintCursor(QPainter &painter);
+    bool isEmpty() const;
 
     ChartSpec spec_;
     ChartTheme theme_ = ChartTheme::screen();
     ChartLayout layout_;
     CalmRange calmRange_;
+    QString emptyText_;
     std::optional<QPointF> mouse_;
     double lastPaintMs_ = 0;
 };

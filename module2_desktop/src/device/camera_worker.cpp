@@ -8,6 +8,7 @@
 #include "device/camera_worker.hpp"
 
 #include <QMutexLocker>
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <utility>
@@ -195,8 +196,10 @@ kg_vision::Landmarks toContract(const kg_landmark_t (&in)[KG_LANDMARK_COUNT])
 
 } // namespace
 
-SimulatedCamera::SimulatedCamera(const kg_encoder_history_t *history, QObject *parent)
-    : QObject(parent), history_(history), random_(1)
+SimulatedCamera::SimulatedCamera(const kg_encoder_history_t *history, QObject *parent,
+                                 kg_vision::Side side)
+    : QObject(parent), history_(history), side_(side),
+      random_(side == kg_vision::Side::Left ? 1 : 2)
 {
     timer_.setTimerType(Qt::PreciseTimer);
     timer_.setInterval(kFrameMs);
@@ -209,7 +212,9 @@ void SimulatedCamera::start()
 {
     if (!timer_.isActive()) {
         timer_.start();
-        emit opened(tr("Simulated camera: left encoder + 2° bias + noise"));
+        emit opened(side_ == kg_vision::Side::Left
+                        ? tr("Simulated camera: left encoder + 2° bias + noise")
+                        : tr("Simulated camera: right encoder + 2° bias + noise"));
     }
 }
 
@@ -220,29 +225,43 @@ void SimulatedCamera::stop()
 
 PoseFrame SimulatedCamera::frameAt(double now)
 {
-    const double left = kg_encoder_history_value_at(history_, now - kDelayS, KG_LEFT);
-    const double right = kg_encoder_history_value_at(history_, now - kDelayS, KG_RIGHT);
+    // At a low packet rate the next packet is not there yet: the person keeps the last pose.
+    const double newest = kg_encoder_history_latest(history_);
+    const double then = now - kDelayS;
+    const double t = then - newest < history_->max_gap_s ? std::min(then, newest) : then;
+    const double left = kg_encoder_history_value_at(history_, t, KG_LEFT);
+    const double right = kg_encoder_history_value_at(history_, t, KG_RIGHT);
     PoseFrame frame;
     kg_vision::PoseSample &sample = frame.sample;
 
     sample.t = now;
     sample.fps = kFps;
     sample.frame_aspect = kAspect;
-    if (!std::isfinite(left)) {
+    const bool isLeft = side_ == kg_vision::Side::Left;
+    const double measured = isLeft ? left : right;
+    const double other = isLeft ? right : left;
+    if (!std::isfinite(measured)) {
         return frame;
     }
     std::normal_distribution<double> noise;
     kg_landmark_t world[KG_LANDMARK_COUNT], image[KG_LANDMARK_COUNT];
-    const double knee = left + kKneeBiasDeg + kKneeNoiseDeg * noise(random_);
-    kg_sim_person_world(knee, std::isfinite(right) ? right : knee, world);
+    const double knee = measured + kKneeBiasDeg + kKneeNoiseDeg * noise(random_);
+    const double far = std::isfinite(other) ? other : knee;
+    kg_sim_person_world(isLeft ? knee : far, isLeft ? far : knee, world);
+    if (!isLeft) { // the same person, seen from the opposite side
+        for (kg_landmark_t &point : world) {
+            point.x = -point.x;
+            point.z = -point.z;
+        }
+    }
     kg_sim_person_image(world, kAspect, image);
 
-    sample.side = kg_vision::Side::Left;
+    sample.side = side_;
     sample.knee = sample.knee_filtered = knee;
     sample.ankle = sample.ankle_filtered =
         KG_SIM_ANKLE_PER_KNEE * knee + kAnkleNoiseDeg * noise(random_);
     sample.valid = sample.ankle_valid = true;
-    sample.visibility = image[KG_L_KNEE].visibility;
+    sample.visibility = image[isLeft ? KG_L_KNEE : KG_R_KNEE].visibility;
     sample.landmarks = toContract(image);
     sample.world_landmarks = toContract(world);
     return frame;

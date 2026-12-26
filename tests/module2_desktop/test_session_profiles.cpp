@@ -277,6 +277,8 @@ void testExport(const QString &root)
     CHECK(store.exportTo(p->id, target) == first + " (2)");
     CHECK(store.exportTo(p->id, store.sessionsFolder(p->id)).isEmpty());
     CHECK(!store.lastError().isEmpty());
+    CHECK(store.exportTo(p->id, root + "/new/deeper").isEmpty());
+    CHECK(!QFileInfo::exists(root + "/new")); // refused, and nothing was left behind
     CHECK(store.exportTo("unknown", target).isEmpty());
 }
 

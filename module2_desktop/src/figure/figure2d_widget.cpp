@@ -99,7 +99,8 @@ Figure2DWidget::Figure2DWidget(QWidget *parent) : QWidget(parent)
 
 /* ------------------------------------------------------------------ data */
 
-void Figure2DWidget::setCamera(const kg_landmark_t *image, double aspect, double t)
+void Figure2DWidget::setCamera(const kg_landmark_t *image, const kg_landmark_t *world,
+                               double aspect, double t)
 {
     if (t == frameTime_) {
         return;
@@ -108,6 +109,10 @@ void Figure2DWidget::setCamera(const kg_landmark_t *image, double aspect, double
     input_.camera = image != nullptr ? KG_CAMERA_PERSON : KG_CAMERA_NO_PERSON;
     if (image != nullptr) {
         std::copy_n(image, image_.size(), image_.begin());
+        input_.world = world != nullptr ? world_.data() : nullptr;
+        if (world != nullptr) {
+            std::copy_n(world, world_.size(), world_.begin());
+        }
         input_.aspect = aspect;
     }
 }
@@ -125,16 +130,26 @@ void Figure2DWidget::setKnees(double left, double right, bool fromEncoders)
     input_.knees_from_encoders = fromEncoders;
 }
 
-void Figure2DWidget::setCameraKnee(kg_side_t side, double kneeDeg)
+void Figure2DWidget::setCameraKnees(double left, double right)
 {
-    for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
-        cameraKnee_[s] = s == side ? kneeDeg : kNaN;
-    }
+    cameraKnee_[KG_LEFT] = left;
+    cameraKnee_[KG_RIGHT] = right;
 }
 
 void Figure2DWidget::setSitting(bool sitting)
 {
     input_.sitting = sitting;
+}
+
+void Figure2DWidget::setFromFront(bool front)
+{
+    if (front == input_.from_front) {
+        return;
+    }
+    input_.from_front = front;
+    dragged_ = KG_SIDE_NONE;
+    dirty_ = true;
+    unsetCursor();
 }
 
 void Figure2DWidget::setDragEnabled(bool enabled)
@@ -273,7 +288,7 @@ void Figure2DWidget::moveTags(double dt)
 /** The shank or foot under the pointer; the near leg first. */
 kg_side_t Figure2DWidget::legAt(const QPointF &position) const
 {
-    const kg_side_t near = figure_.near_side;
+    const kg_side_t near = kg_figure2d_near(&figure_);
     const double radius = kGrabRadius * scaleFactor();
 
     for (const kg_side_t side : {near, near == KG_LEFT ? KG_RIGHT : KG_LEFT}) {
@@ -305,7 +320,7 @@ void Figure2DWidget::updateCursor(const QPointF &position)
 {
     if (dragged_ != KG_SIDE_NONE) {
         setCursor(Qt::ClosedHandCursor);
-    } else if (dragEnabled_ && legAt(position) != KG_SIDE_NONE) {
+    } else if (canDrag() && legAt(position) != KG_SIDE_NONE) {
         setCursor(Qt::OpenHandCursor);
     } else {
         unsetCursor();
@@ -314,7 +329,7 @@ void Figure2DWidget::updateCursor(const QPointF &position)
 
 void Figure2DWidget::mousePressEvent(QMouseEvent *event)
 {
-    if (!dragEnabled_ || event->button() != Qt::LeftButton) {
+    if (!canDrag() || event->button() != Qt::LeftButton) {
         QWidget::mousePressEvent(event);
         return;
     }
@@ -350,7 +365,7 @@ void Figure2DWidget::mouseReleaseEvent(QMouseEvent *event)
 
 void Figure2DWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (dragEnabled_ && event->button() == Qt::LeftButton) {
+    if (canDrag() && event->button() == Qt::LeftButton) {
         dragged_ = KG_SIDE_NONE;
         emit automaticRequested();
     }
@@ -438,8 +453,11 @@ void Figure2DWidget::paintStool(QPainter &painter) const
     const QPointF hip = toPoint(drawing_.leg[figure_.near_side].hip);
     const double forward = figure_.near_side == KG_RIGHT ? 1.0 : -1.0;
     const double top = hip.y() + 7.0 * k;
-    const double back = hip.x() - forward * 0.13 * drawing_.scale;
-    const double front = hip.x() + forward * 0.17 * drawing_.scale;
+    // From the front the seat lies evenly about the middle of the hips.
+    const double middle = (drawing_.leg[KG_LEFT].hip.x + drawing_.leg[KG_RIGHT].hip.x) / 2.0;
+    const double side = middle + forward * 0.02 * (1.0 - drawing_.front) * drawing_.scale;
+    const double back = side - forward * 0.15 * drawing_.scale;
+    const double front = side + forward * 0.15 * drawing_.scale;
     const double inset = forward * 0.03 * drawing_.scale;
 
     painter.setPen(roundPen(withOpacity(kMuted, 0.8 * figure_.seat), 4.0 * k));
@@ -465,7 +483,7 @@ void Figure2DWidget::paintLeg(QPainter &painter, kg_side_t side) const
                              toPoint(leg.ankle)};
     painter.drawPolyline(foot, 4);
     if (leg.camera) {
-        QPen pen = roundPen(kCamera, 2.5 * k);
+        QPen pen = roundPen(withOpacity(kCamera, arcOpacity), 2.5 * k);
         pen.setDashPattern({2.4, 2.0});
         painter.setPen(pen);
         painter.drawLine(knee, toPoint(leg.camera_ankle));
@@ -539,9 +557,15 @@ void Figure2DWidget::paintTexts(QPainter &painter) const
         {tr("Left knee"), tr("Left"), degrees(legs[0].angle_deg, legs[0].known), kSide[0]},
         {tr("Right knee"), tr("Right"), degrees(legs[1].angle_deg, legs[1].known), kSide[1]},
     };
+    if (input_.from_front) {
+        items.swapItemsAt(0, 1); // in the order of the legs above
+    }
     for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
         if (legs[s].camera) {
-            items.append({tr("Camera"), tr("Camera"), degrees(cameraKnee_[s], true), kCamera});
+            const QString name = !(legs[0].camera && legs[1].camera) ? tr("Camera")
+                                 : s == KG_LEFT                      ? tr("Camera L")
+                                                                     : tr("Camera R");
+            items.append({name, name, degrees(cameraKnee_[s], true), kCamera});
         }
     }
     const auto text = [](const Item &item, bool shortened) {
@@ -576,7 +600,7 @@ void Figure2DWidget::paintTexts(QPainter &painter) const
         x += metrics.horizontalAdvance(text(item, shortened))
              + spare / static_cast<double>(items.size());
     }
-    if (dragEnabled_ && bottom + small.height() <= height()) {
+    if (canDrag() && bottom + small.height() <= height()) {
         const QRectF rest(kMargin, bottom, available, height() - bottom);
         QString hint = tr("Drag a shank to bend, double click: automatic");
 
@@ -593,7 +617,7 @@ void Figure2DWidget::paintTexts(QPainter &painter) const
 void Figure2DWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    const kg_side_t near = figure_.near_side;
+    const kg_side_t near = kg_figure2d_near(&figure_);
     const kg_side_t far = near == KG_LEFT ? KG_RIGHT : KG_LEFT;
 
     paintCount_++;

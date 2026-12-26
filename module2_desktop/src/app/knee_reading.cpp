@@ -40,8 +40,6 @@ KneeReading::KneeReading(const QString &name, const QColor &color, QWidget *pare
     theme::setTextColor(title, color);
     big.setPixelSize(kNumberPixels);
     big.setWeight(QFont::DemiBold);
-    // Digits of one width, so the number does not jump about while it changes.
-    big.setFeature("tnum", 1);
     angleText_->setFont(big);
     angleText_->setMinimumWidth(QFontMetrics(big).horizontalAdvance(QStringLiteral("188.8°")));
     rangeText_->setProperty("role", "muted");

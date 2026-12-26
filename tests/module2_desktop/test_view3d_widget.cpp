@@ -274,6 +274,37 @@ void testPictures(const QString &character, bool everySize)
         }
     }
 
+    // From the front: the same from both sides, with the labels, and back again.
+    for (const auto &pose : poses) {
+        widget.setSitting(pose.sitting);
+        setPoseAndLabels(widget, pose.angles);
+        const QImage side = take(widget, QStringLiteral("before_front"));
+        widget.setFromFront(true);
+        CHECK(widget.fromFront());
+        const QImage front =
+            take(widget, QStringLiteral("%1_front").arg(QLatin1String(pose.name)));
+        CHECK(front != side);
+        CHECK(drawnPixels(front) > front.width() * front.height() / 60);
+        CHECK(hasPlainEdge(front));
+        CHECK(similarPixels(front, QColor(0x1A, 0xA3, 0xD9), 24) > 40);
+        CHECK(similarPixels(front, QColor(0xD9, 0x82, 0x2B), 24) > 40);
+        widget.setFromFront(false);
+        CHECK(take(widget, QStringLiteral("before_front")) == side);
+    }
+
+    // An arm on its way up: the shoulder is looked at in these pictures.
+    for (const int arm : {60, 90, 120, 150, 180}) {
+        kg_side_angles_t angles = standing();
+        angles.shoulder[KG_LEFT] = arm;
+        widget.setSitting(false);
+        widget.setNearSide(KG_LEFT);
+        setPoseAndLabels(widget, angles);
+        const QImage side = take(widget, QStringLiteral("arm_%1_side").arg(arm));
+        widget.setFromFront(true);
+        CHECK(take(widget, QStringLiteral("arm_%1_front").arg(arm)) != side);
+        widget.setFromFront(false);
+    }
+
     // Each of the angles can be seen, also the smallest joint.
     widget.setSitting(false);
     kg_side_angles_t changed = lunge();
@@ -294,9 +325,9 @@ void testPictures(const QString &character, bool everySize)
     widget.setSitting(false);
     setPoseAndLabels(widget, squat());
     const int without = pinkPixels(take(widget, QStringLiteral("squat_again")));
-    widget.setCameraKnee(KG_RIGHT, 92.0);
+    widget.setCameraKnees(kNone, 92.0);
     CHECK(pinkPixels(take(widget, QStringLiteral("squat_camera"))) > without + 1000);
-    widget.setCameraKnee(KG_RIGHT, kNone);
+    widget.setCameraKnees(kNone, kNone);
     CHECK(pinkPixels(take(widget, QStringLiteral("squat_again"))) == without);
 
     // No labels without angles; a message at the bottom.
@@ -414,7 +445,7 @@ void testWindow(const QString &character)
 
     // The change of the side is a short cross-fade: other pictures between two still ones.
     setPoseAndLabels(*widget, lunge());
-    widget->setCameraKnee(KG_LEFT, 60.0);
+    widget->setCameraKnees(60.0, kNone);
     const QImage right = take(*widget, QStringLiteral("window_right"));
     widget->setNearSide(KG_LEFT);
     wait(110);
@@ -482,7 +513,8 @@ void testBrokenFiles(const QString &character, const QString &folder)
     widget.setPose(squat());
     widget.setNearSide(KG_LEFT);
     widget.setSitting(true);
-    widget.setCameraKnee(KG_LEFT, 20.0);
+    widget.setFromFront(true);
+    widget.setCameraKnees(20.0, kNone);
     widget.setKneeLabels(1.0, 2.0);
     widget.resize(300, 300);
     const auto *notice = widget.findChild<QLabel *>();

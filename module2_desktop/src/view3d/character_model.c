@@ -236,7 +236,7 @@ static bool read_vertices(reader_t *reader, kg_character_model_t *model, const i
         }
         vertex->muscle = reader->next[10];
         vertex->swell = reader->next[11];
-        if (vertex->muscle >= KG_MUSCLE_COUNT) {
+        if (vertex->muscle >= KG_SHAPE_GIRDLE) {
             return refuse(reader, "Vertex %d belongs to an unknown muscle.", i);
         }
         reader->next += 12;

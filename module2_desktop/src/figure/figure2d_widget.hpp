@@ -35,17 +35,20 @@ public:
     /**
      * A new camera frame.
      * @param image KG_LANDMARK_COUNT image landmarks (copied); nullptr = nobody.
+     * @param world The same in metres, for the view from the front; nullptr = none.
      * @param aspect Frame width / height.
      * @param t Time of the frame; a frame with the time of the last one is ignored.
      */
-    void setCamera(const kg_landmark_t *image, double aspect, double t);
+    void setCamera(const kg_landmark_t *image, const kg_landmark_t *world, double aspect, double t);
     /** The camera was switched off: back to the synthetic person without waiting. */
     void clearCamera();
     /** Encoder angles, NaN = none; they are only shown if @p fromEncoders is true. */
     void setKnees(double left, double right, bool fromEncoders);
-    /** The knee angle of the camera for the dashed leg; NaN or KG_SIDE_NONE = none. */
-    void setCameraKnee(kg_side_t side, double kneeDeg);
+    /** The knee angles of the camera for the dashed legs; NaN = none. */
+    void setCameraKnees(double left, double right);
     void setSitting(bool sitting);
+    /** Shows the person from the front instead of as the camera sees them. */
+    void setFromFront(bool front);
     void setDragEnabled(bool enabled);
     /** Lengths of the synthetic person, 0 = default. */
     void setProportions(double thighCm, double shankCm);
@@ -86,6 +89,8 @@ private:
     QFont textFont(double pixels, bool bold = false) const;
     QStringList captionLines() const;
     double captionHeight() const;
+    /** From the front a shank bends in the depth: there is no way to drag it. */
+    bool canDrag() const { return dragEnabled_ && !input_.from_front; }
     void updateDrawing();
     void moveTags(double dt);
     kg_side_t legAt(const QPointF &position) const;
@@ -102,6 +107,7 @@ private:
     kg_figure2d_input_t input_{};
     kg_figure2d_drawing_t drawing_{};
     std::array<kg_landmark_t, KG_LANDMARK_COUNT> image_{};
+    std::array<kg_landmark_t, KG_LANDMARK_COUNT> world_{};
     double frameTime_ = kNaN;
     double cameraKnee_[2] = {kNaN, kNaN};
     bool dragEnabled_ = false;

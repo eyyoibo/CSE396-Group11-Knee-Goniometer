@@ -19,21 +19,30 @@ layout(location = 2) in uvec4 a_joint;
 layout(location = 3) in vec4 a_weight;
 layout(location = 4) in uvec4 a_surface; // material, occlusion, muscle, swell
 
-uniform vec4 u_skin[JOINTS];     // cos, sin, y, z
+uniform vec4 u_skin[JOINTS];     // see kg_rig_skin()
 uniform float u_tension[TENSIONS]; // of each muscle, left and right
 uniform mat4 u_view;
 
+/** The movement of this vertex: cos, sin, y, z. */
 vec4 joint_mix()
 {
-    return a_weight.x * u_skin[a_joint.x] + a_weight.y * u_skin[a_joint.y]
-         + a_weight.z * u_skin[a_joint.z] + a_weight.w * u_skin[a_joint.w];
+    vec4 q = a_weight.x * u_skin[a_joint.x] + a_weight.y * u_skin[a_joint.y]
+           + a_weight.z * u_skin[a_joint.z] + a_weight.w * u_skin[a_joint.w];
+    return vec4(q.x * q.x - q.y * q.y, 2.0 * q.x * q.y, q.x * q.z - q.y * q.w,
+                q.y * q.z + q.x * q.w) / dot(q.xy, q.xy);
 }
 
-/** The place in the bind pose, moved outwards if its muscle is tense. */
+/** The place in the bind pose: outwards if its muscle is tense, inwards on a raised arm. */
 vec3 shaped()
 {
-    int muscle = 2 * int(a_surface.z) + (a_position.x > 0.0 ? 0 : 1);
-    return a_position + float(a_surface.w) / 255.0 * SWELL * u_tension[muscle] * a_normal;
+    int side = a_position.x > 0.0 ? 0 : 1;
+    float arm = dot(a_weight, vec4(greaterThanEqual(a_joint, uvec4(FIRST_ARM))));
+    float inwards = GIRDLE_IN + CAP_IN * smoothstep(CAP_LOW, CAP_HIGH, a_position.y);
+    vec3 p = a_position + float(a_surface.w) / 255.0 * SWELL
+                              * u_tension[2 * int(a_surface.z) + side] * a_normal;
+
+    p.x -= (side == 0 ? arm : -arm) * u_tension[2 * GIRDLE_SHAPE + side] * inwards;
+    return p;
 }
 
 vec3 moved(vec4 m, vec3 p)
@@ -72,7 +81,7 @@ void main()
                 + a_weight.z * u_joint_value[a_joint.z] + a_weight.w * u_joint_value[a_joint.w];
 
     v_position = moved(m, shaped());
-    v_normal = vec3(a_normal.x * dot(m.xy, m.xy), m.x * a_normal.y - m.y * a_normal.z,
+    v_normal = vec3(a_normal.x, m.x * a_normal.y - m.y * a_normal.z,
                     m.y * a_normal.y + m.x * a_normal.z);
     v_material = u_material[material];
     v_surface = vec2(float(a_surface.y) / 255.0, value);
@@ -281,7 +290,7 @@ inline constexpr char kFloorFragment[] = R"(
 in vec3 v_position;
 
 uniform float u_middle;
-uniform float u_reach; // half the depth that is lit, along z
+uniform vec2 u_reach; // half of what is lit, along x and z
 uniform vec4 u_from[CAPSULES]; // the body as a few capsules: end point, radius
 uniform vec3 u_to[CAPSULES];
 uniform float u_strength[CAPSULES];
@@ -301,7 +310,7 @@ float left_open(vec3 p, vec3 a, vec3 b, float radius)
 
 void main()
 {
-    vec2 from_middle = vec2(v_position.x / 1.55, (v_position.z - u_middle) / u_reach);
+    vec2 from_middle = vec2(v_position.x, v_position.z - u_middle) / u_reach;
     float fade = (1.0 - smoothstep(0.15, 1.0, length(from_middle))) * inside();
     float open = 1.0;
     float shadow = key_shadow(v_position, vec3(0.0, 1.0, 0.0), 0.016);

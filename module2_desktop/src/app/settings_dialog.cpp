@@ -101,10 +101,10 @@ QWidget *SettingsDialog::buildDevicePage(bool connected)
     clamp_->setToolTip(tr("Normally off: small negative angles show that the zero has drifted or\n"
                           "that the knee is stretched beyond straight."));
 
-    auto *apply = new QPushButton(tr("Apply to device"));
-    apply->setAutoDefault(false);
-    apply->setEnabled(connected);
-    apply->setToolTip(tr("Sends these values to the board. It forgets them when it is switched\n"
+    apply_ = new QPushButton(tr("Apply to device"));
+    apply_->setAutoDefault(false);
+    apply_->setEnabled(connected);
+    apply_->setToolTip(tr("Sends these values to the board. It forgets them when it is switched\n"
                          "off; they are sent again with the next connection."));
     deviceStatus_ = new QLabel(connected ? QString() : tr("Not connected."));
     deviceStatus_->setWordWrap(true);
@@ -118,9 +118,9 @@ QWidget *SettingsDialog::buildDevicePage(bool connected)
     form->addRow(tr("Left encoder"), leftDirection_);
     form->addRow(tr("Right encoder"), rightDirection_);
     form->addRow(clamp_);
-    form->addRow(apply);
+    form->addRow(apply_);
     form->addRow(deviceStatus_);
-    connect(apply, &QPushButton::clicked, this, [this] { emit applyToDevice(deviceSettings()); });
+    connect(apply_, &QPushButton::clicked, this, [this] { emit applyToDevice(deviceSettings()); });
     return page;
 }
 
@@ -223,6 +223,17 @@ AppSettings SettingsDialog::settings() const
     s.kneesFromEncoders = encoderKnees_->isChecked();
     s.showPicture = picture_->isChecked();
     return s;
+}
+
+void SettingsDialog::lockDevice(const QString &reason)
+{
+    for (QWidget *w : std::initializer_list<QWidget *>{rate_, filter_, ratio_, leftDirection_,
+                                                       rightDirection_, clamp_, apply_}) {
+        w->setEnabled(false);
+        w->setToolTip(reason);
+    }
+    theme::setTextColor(deviceStatus_, {});
+    deviceStatus_->setText(reason);
 }
 
 void SettingsDialog::setDeviceStatus(const QString &text, bool failed)

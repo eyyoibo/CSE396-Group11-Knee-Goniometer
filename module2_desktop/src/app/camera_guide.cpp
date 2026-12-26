@@ -141,9 +141,12 @@ CameraGuide::CameraGuide(QWidget *parent) : QDialog(parent)
         "<li>Light the person, not the camera. A dim room lowers 30 pictures per second to 10 to "
         "15.</li>"
         "<li>Nobody else in the picture; the knee is bare or in tight clothes.</li>"
+        "<li>A <b>second camera</b> goes to the other side in the same way and measures the other "
+        "leg.</li>"
         "</ol>")));
     steps->addWidget(paragraph(tr("Turning away from the side view makes the angle wrong: at 30 "
-                                  "degrees, a knee bent by 45 degrees is measured as about 41."),
+                                  "degrees, a knee bent by 45 degrees is measured as about 41. The figure can "
+                                  "be shown from the front all the same: switch Side | Front."),
                                true));
 
     // TODO(issues 56, 68-73): show the result here once the cameras are calibrated.
@@ -171,8 +174,9 @@ CameraGuide::CameraGuide(QWidget *parent) : QDialog(parent)
     heading(tr("Camera: nothing to set"));
     parts->addWidget(paragraph(
         tr("One camera measures the angle in its picture, so what counts is that it stands "
-           "exactly beside the person: see Placing the camera. A calibration of the lens or of "
-           "two cameras is not part of the program."),
+           "exactly beside the person: see Placing the camera. With two cameras each one measures "
+           "the leg on its side, so they need not know about each other. The program does not "
+           "calibrate them."),
         true));
     parts->addStretch(1);
 

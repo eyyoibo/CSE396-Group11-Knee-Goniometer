@@ -79,6 +79,8 @@ AppSettings AppSettings::load(const QString &iniFile)
     s.device.rightDirection = direction(file, "device/right_direction");
     s.device.clamp = file.value("device/clamp", false).toBool();
 
+    s.secondCamera = bounded(file, "camera/second", int(kNoCamera), int(kNoCamera),
+                             kg_vision::kMaxCameraIndex);
     s.leg = kg_vision::SideMode(bounded(file, "camera/leg", 0, 0, 2));
     s.smoothing = Smoothing(bounded(file, "camera/smoothing", int(Smoothing::Medium), 0, 3));
     s.latencyMs = bounded(file, "camera/latency_ms", 0, 0, 300);
@@ -91,6 +93,7 @@ AppSettings AppSettings::load(const QString &iniFile)
     s.compareSmoothed = file.value("camera/compare_smoothed", false).toBool();
 
     s.show3D = file.value("view/figure_3d", false).toBool();
+    s.fromFront = file.value("view/from_front", false).toBool();
     s.sitting = file.value("view/sitting", false).toBool();
     s.kneesFromEncoders = file.value("view/knees_from_encoders", true).toBool();
     s.showPicture = file.value("view/picture", true).toBool();
@@ -116,6 +119,7 @@ void AppSettings::save(const QString &iniFile) const
     file.setValue("device/left_direction", device.leftDirection);
     file.setValue("device/right_direction", device.rightDirection);
     file.setValue("device/clamp", device.clamp);
+    file.setValue("camera/second", secondCamera);
     file.setValue("camera/leg", int(leg));
     file.setValue("camera/smoothing", int(smoothing));
     file.setValue("camera/latency_ms", latencyMs);
@@ -124,6 +128,7 @@ void AppSettings::save(const QString &iniFile) const
     file.setValue("camera/rotation", rotation);
     file.setValue("camera/compare_smoothed", compareSmoothed);
     file.setValue("view/figure_3d", show3D);
+    file.setValue("view/from_front", fromFront);
     file.setValue("view/sitting", sitting);
     file.setValue("view/knees_from_encoders", kneesFromEncoders);
     file.setValue("view/picture", showPicture);

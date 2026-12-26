@@ -6,6 +6,7 @@
  * Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
  */
 
+#include <QComboBox>
 #include <QLineEdit>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -38,7 +39,7 @@ void test_measurement()
 
     window.measureWithSimulator();
     CHECK(waitFor([&] { return window.measurement().lastPacket().has_value(); }));
-    CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+    CHECK(waitFor([&] { return window.measurement().lastCamera(0).has_value(); }));
 
     CHECK(waitForZero(window));
     QTest::keyClick(&window, Qt::Key_R);
@@ -59,7 +60,7 @@ void test_measurement()
     CHECK(session && session->info.camera.has_value());
     CHECK(session && session->info.profileId.isEmpty());
 
-    CHECK(waitFor([&] { return window.measurement().pairedEncoder().size() > 30; }));
+    CHECK(waitFor([&] { return window.measurement().pairedEncoder(0).size() > 30; }));
     kg_agreement_t agreement;
     window.measurement().sessionStats(&agreement);
     CHECK(std::fabs(agreement.bias) < 6.0);
@@ -183,6 +184,72 @@ void test_connect_again()
     CHECK(waitFor([&] { return shows(window, "Hz"); }));
 }
 
+QComboBox *secondSource(const MainWindow &window)
+{
+    return window.findChild<QComboBox *>("secondSource");
+}
+
+/** Two simulated cameras: both knees are compared, shown and recorded. */
+void test_two_cameras()
+{
+    QTemporaryDir folder;
+    MainWindow window(environment(folder));
+    window.resize(1092, 590);
+    window.show();
+    CHECK(waitFor([&] { return window.isActiveWindow(); })); // before that no key works
+    window.measureWithSimulator(); // connects, and chooses the simulated camera
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QComboBox *second = secondSource(window);
+    CHECK(second != nullptr && second->currentText() == "None" && second->isEnabled());
+    second->setCurrentIndex(second->findText("Simulated camera"));
+    QTest::keyClick(&window, Qt::Key_C);
+    CHECK(!second->isEnabled());
+
+    const Measurement &data = window.measurement();
+    CHECK(waitForZero(window));
+    // The first picture after the zero may be older than the first angle: it shows no leg.
+    CHECK(waitFor([&] {
+        return data.lastCamera(0) && data.lastCamera(0)->side == kg_vision::Side::Left &&
+               data.lastCamera(1) && data.lastCamera(1)->side == kg_vision::Side::Right;
+    }));
+    QTest::keyClick(&window, Qt::Key_R);
+    CHECK(waitFor([&] {
+        return window.recorder().rowCount() >= 150 && data.pairedEncoder(1).size() > 30;
+    }));
+    CHECK(waitFor([&] { return shows(window, "Left | Right"); }));
+    checkLayout(window, {1092, 590});
+    savePicture(window, "two_cameras.png");
+    QTest::keyClick(&window, Qt::Key_V);
+    QTest::qWait(900);
+    savePicture(window, "two_cameras_front.png");
+
+    // Without the camera the choice stays locked: the file has its columns already.
+    QTest::keyClick(&window, Qt::Key_Escape);
+    CHECK(!second->isEnabled());
+    const QString path = window.recorder().path();
+    QTest::keyClick(&window, Qt::Key_R);
+    CHECK(second->isEnabled());
+
+    QString error;
+    const auto session = loadSession(path, &error);
+    CHECK(session && session->table.twoCameras());
+    if (session) {
+        const kg_session_summary_t &s = session->summary();
+        CHECK(s.camera_pairs[KG_LEFT] > 50 && s.camera_pairs[KG_RIGHT] > 50);
+        CHECK(std::fabs(s.agreement.bias) < 6.0);
+    }
+
+    // The choice is there again after a new start, and the view from the front too.
+    window.close();
+    MainWindow again(environment(folder));
+    again.show();
+    CHECK(waitFor([&] { return again.isActiveWindow(); }));
+    CHECK(secondSource(again)->currentText() == "Simulated camera");
+    CHECK(buttonWith(again, "Front")->isChecked() && !buttonWith(again, "Side")->isChecked());
+    QTest::keyClick(&again, Qt::Key_V);
+    CHECK(buttonWith(again, "Side")->isChecked());
+}
+
 /** The movements get the live angles and the camera's pose from the main window. */
 void test_movements()
 {
@@ -190,7 +257,7 @@ void test_movements()
     MainWindow window(environment(folder));
     window.show();
     window.measureWithSimulator();
-    CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+    CHECK(waitFor([&] { return window.measurement().lastCamera(0).has_value(); }));
     buttonWith(window, "Movements")->click();
     auto *movements = window.findChild<MovementWindow *>();
     CHECK(movements != nullptr && movements->isVisible());
@@ -247,6 +314,7 @@ int main(int argc, char **argv)
     test_typing_is_not_a_command();
     test_disconnect_while_recording();
     test_connect_again();
+    test_two_cameras();
     test_movements();
     test_layout({1092, 590}, -1); // 1366 x 768 at 125 %, without the task bar
     test_layout({1092, 590}, 0);

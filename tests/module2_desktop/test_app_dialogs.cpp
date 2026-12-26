@@ -47,7 +47,7 @@ QString record(const QTemporaryDir &folder, const QString &personId)
     MainWindow window(environment(folder));
     window.show();
     window.measureWithSimulator();
-    CHECK(waitFor([&] { return window.measurement().lastCamera().has_value(); }));
+    CHECK(waitFor([&] { return window.measurement().lastCamera(0).has_value(); }));
     CHECK(waitFor([&] { return !window.isZeroing(); }));
     window.setRecording(true);
     CHECK(waitFor([&] { return window.recorder().rowCount() >= 150; }));

@@ -166,26 +166,37 @@ QWidget *MainWindow::buildFigure()
     auto *box = new QWidget;
     auto *layout = new QVBoxLayout(box);
     auto *row = new QHBoxLayout;
-    auto *group = new QButtonGroup(box);
+    /* Two buttons that belong together: one of them is always pressed. */
+    const auto addSwitch = [&](QPushButton *left, QPushButton *right) {
+        auto *group = new QButtonGroup(box);
+        left->setProperty("segment", "left");
+        right->setProperty("segment", "right");
+        for (QPushButton *b : {left, right}) {
+            b->setProperty("role", "segment");
+            b->setCheckable(true);
+            group->addButton(b);
+            row->addWidget(b);
+        }
+    };
 
     layout->setContentsMargins(6, 8, 4, 4);
     row->setSpacing(0);
-    figure2DButton_ = button(tr("2D"), tr("Line figure from the side with the angles drawn in"));
-    figure3DButton_ = button(tr("3D"), tr("Body model from the side"));
-    figure2DButton_->setProperty("segment", "left");
-    figure3DButton_->setProperty("segment", "right");
-    for (QPushButton *b : {figure2DButton_, figure3DButton_}) {
-        b->setProperty("role", "segment");
-        b->setCheckable(true);
-        group->addButton(b);
-        row->addWidget(b);
-    }
+    figure2DButton_ = button(tr("2D"), tr("Line figure with the angles drawn in"));
+    figure3DButton_ = button(tr("3D"), tr("Body model"));
+    sideButton_ = button(tr("Side"), tr("Look at the figure from the side (V)"));
+    frontButton_ = button(tr("Front"),
+                          tr("Look at the figure from the front (V).\n"
+                             "A knee bends towards you there: read the angle from the number.\n"
+                             "If the camera stands at the side, the widths are only estimated."));
+    addSwitch(figure2DButton_, figure3DButton_);
     posture_ = new QComboBox;
     posture_->addItems({tr("Standing"), tr("Sitting")});
     posture_->setCurrentIndex(settings_.sitting ? 1 : 0);
     posture_->setToolTip(tr("How the figure stands while the camera sees nobody"));
-    row->addStretch(1);
+    row->addSpacing(8);
     row->addWidget(posture_);
+    row->addStretch(1);
+    addSwitch(sideButton_, frontButton_);
 
     figure2D_ = new Figure2DWidget;
     figures_ = new QStackedWidget;
@@ -200,6 +211,8 @@ QWidget *MainWindow::buildFigure()
 
     connect(figure2DButton_, &QPushButton::clicked, this, [this] { show3D(false); });
     connect(figure3DButton_, &QPushButton::clicked, this, [this] { show3D(true); });
+    connect(sideButton_, &QPushButton::clicked, this, [this] { showFront(false); });
+    connect(frontButton_, &QPushButton::clicked, this, [this] { showFront(true); });
     connect(posture_, &QComboBox::currentIndexChanged, this, [this](int index) {
         settings_.sitting = index == 1;
         applyViewSettings();
@@ -220,11 +233,14 @@ QWidget *MainWindow::buildFigure()
 QWidget *MainWindow::buildPicture()
 {
     pictureBox_ = new QWidget;
-    auto *layout = new QVBoxLayout(pictureBox_);
+    auto *layout = new QHBoxLayout(pictureBox_);
 
     layout->setContentsMargins(4, 8, 8, 4);
-    picture_ = new PictureView;
-    layout->addWidget(picture_);
+    for (PictureView *&picture : picture_) {
+        picture = new PictureView;
+        layout->addWidget(picture);
+    }
+    picture_[1]->hide();
     return pictureBox_;
 }
 
@@ -233,13 +249,19 @@ QWidget *MainWindow::buildPlots()
     const ChartSeries left{tr("Left"), chart_colors::left, false, 2, false, {}, {}};
     const ChartSeries right{tr("Right"), chart_colors::right, false, 2, false, {}, {}};
     const ChartSeries camera{tr("Camera"), chart_colors::camera, true, 2, false, {}, {}};
+    const ChartSeries camera2{{}, chart_colors::camera2, true, 2, false, {}, {}};
     ChartSeries difference = camera;
+    ChartSeries difference2 = camera2;
     ChartSeries pairs = camera;
+    ChartSeries pairs2 = camera2;
 
     difference.dashed = false;
+    difference2.dashed = false;
     pairs.name = tr("Pairs");
     pairs.dashed = false;
     pairs.points = true;
+    pairs2.dashed = false;
+    pairs2.points = true;
     plots_ = new QTabWidget;
     plots_->setDocumentMode(true);
     plots_->setUsesScrollButtons(true);
@@ -251,12 +273,13 @@ QWidget *MainWindow::buildPlots()
     };
 
     anglePlot_ = add(tr("Angles"), tr("Knee flexion of both legs and of the camera"),
-                     liveChart(tr("Knee angle (degrees)"), {left, right, camera}));
-    ChartSpec differenceSpec = liveChart(tr("Camera minus encoder (degrees)"), {difference});
+                     liveChart(tr("Knee angle (degrees)"), {left, right, camera, camera2}));
+    ChartSpec differenceSpec = liveChart(tr("Camera minus encoder (degrees)"),
+                                         {difference, difference2});
     differenceSpec.lines = {{0.0, QString(), theme::muted, false}};
     differencePlot_ = add(tr("Difference"), tr("Camera minus encoder over time"), differenceSpec);
     anklePlot_ = add(tr("Ankle"), tr("From the camera: + toes up, - toes down"),
-                     liveChart(tr("Ankle (degrees)"), {difference}));
+                     liveChart(tr("Ankle (degrees)"), {difference, difference2}));
     countPlot_ = add(tr("Counts"), tr("Raw counts of the encoders"),
                      liveChart(tr("Counts"), {left, right}));
     speedPlot_ = add(tr("Speed"), tr("Counts from one packet to the next"),
@@ -264,8 +287,16 @@ QWidget *MainWindow::buildPlots()
     ChartSpec agreement;
     agreement.xLabel = tr("Mean of camera and encoder (degrees)");
     agreement.yLabel = tr("Camera minus encoder (degrees)");
-    agreement.series = {pairs};
+    agreement.series = {pairs, pairs2};
     agreementPlot_ = add(tr("Bland-Altman"), tr("Agreement of camera and encoder"), agreement);
+
+    for (PlotWidget *plot : {anglePlot_, countPlot_, speedPlot_}) {
+        plot->setEmptyText(tr("Connect the board or the simulator to see values here."));
+    }
+    anklePlot_->setEmptyText(tr("Start the camera to see values here."));
+    for (PlotWidget *plot : {differencePlot_, agreementPlot_}) {
+        plot->setEmptyText(tr("Connect the board and start the camera: this chart compares them."));
+    }
 
     enlarge_ = new QToolButton;
     enlarge_->setText(tr("Large (G)"));
@@ -295,16 +326,16 @@ QWidget *MainWindow::buildDrawer()
     pages_->addWidget(analysisPanel_);
     scroll->setWidget(pages_);
     drawer_->hide();
+    showSecondCamera();
 
     connect(cameraPanel_, &CameraPanel::scanRequested, this, &MainWindow::scanCameras);
+    connect(cameraPanel_, &CameraPanel::secondSourceChanged, this, &MainWindow::showSecondCamera);
     connect(cameraPanel_, &CameraPanel::guideRequested, this, &MainWindow::openGuide);
     connect(cameraPanel_, &CameraPanel::moreSettings, this,
             [this] { openSettings(SettingsDialog::CameraPage); });
     connect(cameraPanel_, &CameraPanel::legChanged, this, [this] {
         settings_.leg = cameraPanel_->leg();
-        if (camera_ != nullptr) {
-            camera_->setSide(settings_.leg);
-        }
+        cameras_->setSide(settings_.leg);
         data_.resetComparison();
         session_ = {};
         if (recorder_.isRecording()) {
@@ -313,9 +344,7 @@ QWidget *MainWindow::buildDrawer()
     });
     connect(cameraPanel_, &CameraPanel::smoothingChanged, this, [this] {
         settings_.smoothing = cameraPanel_->smoothing();
-        if (camera_ != nullptr) {
-            camera_->setSmoothing(smoothingFilters(settings_.smoothing));
-        }
+        cameras_->setSmoothing(smoothingFilters(settings_.smoothing));
         if (recorder_.isRecording()) {
             recorder_.setCamera(cameraSettings());
         }
@@ -432,6 +461,9 @@ void MainWindow::addShortcuts()
         shortcut->setAutoRepeat(false);
         connect(shortcut, &QShortcut::activated, target, [target = target] { target->click(); });
     }
+    auto *turn = new QShortcut(Qt::Key_V, this);
+    turn->setAutoRepeat(false);
+    connect(turn, &QShortcut::activated, this, [this] { showFront(!settings_.fromFront); });
     connect(new QShortcut(Qt::Key_Escape, this), &QShortcut::activated, this, [this] {
         if (cameraOn()) {
             stopCamera();

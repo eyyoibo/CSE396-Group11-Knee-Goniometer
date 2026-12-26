@@ -18,6 +18,8 @@ constexpr double kGapSeconds = 0.1;          // a longer pause breaks the curve
 constexpr double kCameraMatchSeconds = 0.05; // oldest camera sample in a CSV row
 constexpr double kWindowSeconds = 5.0;
 constexpr double kPairWaitSeconds = 0.5;
+constexpr double kInterpolateSeconds = 0.06; // two lost packets at 50 Hz
+constexpr double kFreshSeconds = 0.5;
 constexpr double kKeepSeconds = Measurement::kPlotSeconds + 2.0;
 
 kg_side_t toSide(kg_vision::Side side)
@@ -36,12 +38,34 @@ kg_side_t toSide(kg_vision::Side side)
 } // namespace
 
 Measurement::Measurement()
-    : lastDifference_(kNaN), history_(new kg_encoder_history_t), pairer_(new kg_camera_pairer_t),
-      window_(new kg_comparison_window_t), stats_(new kg_link_stats_t)
+    : history_(new kg_encoder_history_t), stats_(new kg_link_stats_t)
 {
+    for (Camera &camera : cameras_) {
+        camera.pairer = std::make_unique<kg_camera_pairer_t>();
+        camera.window = std::make_unique<kg_comparison_window_t>();
+    }
     kg_encoder_history_init(history_.get());
     kg_link_stats_init(stats_.get());
     resetComparison();
+}
+
+double Measurement::patience(double shortest, int rateHz)
+{
+    return std::max(shortest, 2.5 / std::max(rateHz, 1));
+}
+
+void Measurement::setRate(int hz)
+{
+    rateHz_ = hz;
+    history_->max_gap_s = patience(kInterpolateSeconds, hz);
+    for (Camera &camera : cameras_) {
+        camera.pairer->max_wait_s = patience(kPairWaitSeconds, hz);
+    }
+}
+
+bool Measurement::isFresh(double now) const
+{
+    return packet_ && now - packetTime_ < patience(kFreshSeconds, rateHz_);
 }
 
 void Measurement::clear()
@@ -61,13 +85,16 @@ void Measurement::forgetAngles()
 
 void Measurement::resetComparison()
 {
-    cameraCurves_.clear();
-    difference_.clear();
-    pairedEncoder_.clear();
-    pairedCamera_.clear();
-    lastDifference_ = kNaN;
-    kg_camera_pairer_init(pairer_.get(), kPairWaitSeconds);
-    kg_comparison_window_init(window_.get(), kWindowSeconds);
+    for (Camera &camera : cameras_) {
+        camera.curves.clear();
+        camera.difference.clear();
+        camera.encoder.clear();
+        camera.pairs = 0;
+        camera.camera.clear();
+        camera.lastDifference = kNaN;
+        kg_camera_pairer_init(camera.pairer.get(), patience(kPairWaitSeconds, rateHz_));
+        kg_comparison_window_init(camera.window.get(), kWindowSeconds);
+    }
 }
 
 void Measurement::resetLinkStats()
@@ -85,13 +112,26 @@ double Measurement::relative(double t)
 
 double Measurement::latest() const
 {
-    const double a = encoder_.t.empty() ? 0.0 : encoder_.t.back();
-    const double b = cameraCurves_.t.empty() ? 0.0 : cameraCurves_.t.back();
+    double end = encoder_.t.empty() ? 0.0 : encoder_.t.back();
 
-    return std::max(a, b);
+    for (const Camera &camera : cameras_) {
+        end = std::max(end, camera.curves.t.empty() ? 0.0 : camera.curves.t.back());
+    }
+    return end;
 }
 
-kg_session_row_t Measurement::addPacket(const TelemetryPacket &telemetry)
+/** The last sample if it belongs to this moment, otherwise empty cells. */
+kg_session_camera_t Measurement::cells(const Camera &camera, double now)
+{
+    if (!camera.sample || std::fabs(now - camera.sample->t) > kCameraMatchSeconds) {
+        return {KG_SIDE_NONE, kNaN, kNaN, kNaN, false};
+    }
+    const kg_vision::PoseSample &s = *camera.sample;
+    return {toSide(s.side), s.knee, s.ankle, s.visibility, s.valid};
+}
+
+kg_session_row_t Measurement::addPacket(const TelemetryPacket &telemetry,
+                                        kg_session_camera_t *second)
 {
     const kg_packet_t &p = telemetry.packet;
     const double now = telemetry.hostTime;
@@ -101,7 +141,7 @@ kg_session_row_t Measurement::addPacket(const TelemetryPacket &telemetry)
     processPairs(now);
 
     const double t = relative(now);
-    const bool gap = !encoder_.t.empty() && t - encoder_.t.back() > kGapSeconds;
+    const bool gap = !encoder_.t.empty() && t - encoder_.t.back() > patience(kGapSeconds, rateHz_);
     if (gap) {
         encoder_.add(encoder_.t.back() + kGapSeconds / 2, {kNaN, kNaN, kNaN, kNaN, kNaN, kNaN});
     }
@@ -112,6 +152,7 @@ kg_session_row_t Measurement::addPacket(const TelemetryPacket &telemetry)
                      delta ? double(p.right_count) - double(packet_->right_count) : kNaN});
     encoder_.trim(t - kKeepSeconds);
     packet_ = p;
+    packetTime_ = now;
 
     kg_session_row_t row{};
     row.timestamp_ms = p.timestamp_ms;
@@ -120,48 +161,52 @@ kg_session_row_t Measurement::addPacket(const TelemetryPacket &telemetry)
     row.right_count = p.right_count;
     row.left_angle = p.left_angle;
     row.right_angle = p.right_angle;
-    row.camera_side = KG_SIDE_NONE;
-    row.camera_angle = row.camera_ankle = row.visibility = kNaN;
-    if (camera_ && std::fabs(now - camera_->t) <= kCameraMatchSeconds) {
-        row.camera_side = toSide(camera_->side);
-        row.camera_angle = camera_->knee;
-        row.camera_ankle = camera_->ankle;
-        row.visibility = camera_->visibility;
-        row.valid = camera_->valid;
+    const kg_session_camera_t first = cells(cameras_[0], now);
+    row.camera_side = first.side;
+    row.camera_angle = first.angle;
+    row.camera_ankle = first.ankle;
+    row.visibility = first.visibility;
+    row.valid = first.valid;
+    if (second != nullptr) {
+        *second = cells(cameras_[1], now);
     }
     return row;
 }
 
-void Measurement::addCamera(const kg_vision::PoseSample &sample, double latency, bool smoothed,
-                            bool pair)
+void Measurement::addCamera(int slot, const kg_vision::PoseSample &sample, double latency,
+                            bool smoothed, bool pair)
 {
+    Camera &camera = cameras_[slot];
     const double measured = sample.t - latency;
 
-    camera_ = sample;
+    camera.sample = sample;
     if (pair) {
-        kg_camera_pairer_push(pairer_.get(), measured, toSide(sample.side),
+        kg_camera_pairer_push(camera.pairer.get(), measured, toSide(sample.side),
                               smoothed ? sample.knee_filtered : sample.knee);
     }
     const double t = relative(measured);
-    if (!cameraCurves_.t.empty() && t <= cameraCurves_.t.back()) {
+    if (!camera.curves.t.empty() && t <= camera.curves.t.back()) {
         return; // the latency was just raised: the curve must not run backwards
     }
-    cameraCurves_.add(t, {sample.knee_filtered, sample.ankle_filtered});
-    cameraCurves_.trim(t - kKeepSeconds);
+    camera.curves.add(t, {sample.knee_filtered, sample.ankle_filtered});
+    camera.curves.trim(t - kKeepSeconds);
 }
 
 void Measurement::processPairs(double now)
 {
     kg_angle_pair_t pair;
 
-    while (kg_camera_pairer_next(pairer_.get(), history_.get(), now, &pair)) {
-        kg_comparison_window_add(window_.get(), pair.t, pair.encoder, pair.camera);
-        pairedEncoder_.push_back(pair.encoder);
-        pairedCamera_.push_back(pair.camera);
-        lastDifference_ = pair.camera - pair.encoder;
-        const double t = relative(pair.t);
-        difference_.add(t, {lastDifference_});
-        difference_.trim(t - kKeepSeconds);
+    for (Camera &camera : cameras_) {
+        while (kg_camera_pairer_next(camera.pairer.get(), history_.get(), now, &pair)) {
+            kg_comparison_window_add(camera.window.get(), pair.t, pair.encoder, pair.camera);
+            camera.encoder.push_back(pair.encoder);
+            camera.camera.push_back(pair.camera);
+            camera.lastDifference = pair.camera - pair.encoder;
+            camera.pairs += std::isfinite(camera.lastDifference) ? 1 : 0;
+            const double t = relative(pair.t);
+            camera.difference.add(t, {camera.lastDifference});
+            camera.difference.trim(t - kKeepSeconds);
+        }
     }
 }
 
@@ -173,12 +218,33 @@ kg_link_snapshot_t Measurement::link(double now)
     return snapshot;
 }
 
-double Measurement::windowStats(kg_agreement_t *out) const
+double Measurement::windowStats(int slot, kg_agreement_t *out) const
 {
-    return kg_comparison_window_stats(window_.get(), out);
+    return kg_comparison_window_stats(cameras_[slot].window.get(), out);
+}
+
+std::size_t Measurement::pairCount() const
+{
+    std::size_t count = 0;
+
+    for (const Camera &camera : cameras_) {
+        count += camera.pairs;
+    }
+    return count;
 }
 
 void Measurement::sessionStats(kg_agreement_t *out) const
 {
-    kg_agreement(pairedEncoder_.data(), pairedCamera_.data(), pairedEncoder_.size(), out);
+    const Camera &first = cameras_[0];
+    const Camera &second = cameras_[1];
+
+    if (second.encoder.empty()) {
+        kg_agreement(first.encoder.data(), first.camera.data(), first.encoder.size(), out);
+        return;
+    }
+    std::vector<double> encoder = first.encoder;
+    std::vector<double> camera = first.camera;
+    encoder.insert(encoder.end(), second.encoder.begin(), second.encoder.end());
+    camera.insert(camera.end(), second.camera.begin(), second.camera.end());
+    kg_agreement(encoder.data(), camera.data(), encoder.size(), out);
 }

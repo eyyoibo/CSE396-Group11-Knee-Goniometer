@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPainter>
+#include <QScreen>
 #include <QSplitter>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -44,6 +45,7 @@
 #include "app/theme.hpp"
 #include "figure/figure2d_widget.hpp"
 #include "kg/commands.h"
+#include "kg/two_views.h"
 #include "movement/movement_store.hpp"
 #include "movement/movement_window.hpp"
 #include "plot/plot_widget.hpp"
@@ -52,6 +54,7 @@
 namespace {
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr int kTitleBar = 40;
 constexpr int kTickMs = 33;
 /* Work that needs no 30 updates per second, in ticks. */
 constexpr int kPlotTicks = 2;
@@ -59,7 +62,7 @@ constexpr int kComparisonTicks = 5;
 constexpr int kStatusTicks = 9;
 constexpr int kBlandAltmanTicks = 15;
 constexpr std::size_t kBlandAltmanPoints = 3000;
-/** Longer without a packet: the angles are not shown as live any more. */
+/** Longer without a picture: the camera's angle is not shown as live any more. */
 constexpr double kStaleSeconds = 0.5;
 constexpr double kLostSeconds = 1.0; // before "Nobody in the picture"
 /* Mean absolute error in degrees: good, acceptable (project specification). */
@@ -96,6 +99,19 @@ bool sameSettings(const DeviceSettings &a, const DeviceSettings &b)
            a.clamp == b.clamp;
 }
 
+/** Another filter can move the count; ratio and direction change every angle. */
+bool sameAngles(const DeviceSettings &a, const DeviceSettings &b)
+{
+    return a.filterNs == b.filterNs && a.ratio == b.ratio && a.leftDirection == b.leftDirection &&
+           a.rightDirection == b.rightDirection;
+}
+
+/** "12.3°", or "12.3° | 45.6°" with two cameras. */
+QString pairText(const QString &first, const QString &second)
+{
+    return second.isEmpty() ? first : first + QStringLiteral(" | ") + second;
+}
+
 /** The landmarks for libkg; empty if there are none. */
 std::vector<kg_landmark_t> points(const std::optional<kg_vision::Landmarks> &landmarks)
 {
@@ -117,6 +133,11 @@ MainWindow::MainWindow(Environment environment, QWidget *parent)
       settings_(AppSettings::load(iniFile_)), people_(environment_.dataFolder),
       movements_(std::make_unique<MovementStore>(environment_.dataFolder))
 {
+    cameras_ = new CameraSet(environment_.openCamera, data_.history(), this);
+    connect(cameras_, &CameraSet::opened, this, &MainWindow::onCameraOpened);
+    connect(cameras_, &CameraSet::failed, this, &MainWindow::onCameraFailed);
+    connect(cameras_, &CameraSet::frameReady, this, &MainWindow::onCameraFrame);
+    connect(cameras_, &CameraSet::closed, this, &MainWindow::updateCamera);
     kg_side_pose_init(&pose_);
     kg_agreement_t none{};
     session_ = none;
@@ -168,9 +189,12 @@ MainWindow::MainWindow(Environment environment, QWidget *parent)
     fillPeople();
     applyViewSettings();
     show3D(settings_.show3D);
+    showFront(settings_.fromFront);
     updateConnection();
-    updateCamera();
+    stopCamera(); // shows that it is off
     resize(1280, 760);
+    // The first start on a small screen: all of the window can be seen.
+    resize(size().boundedTo(screen()->availableSize() - QSize(0, kTitleBar)));
     if (!settings_.geometry.isEmpty()) {
         restoreGeometry(settings_.geometry);
     }
@@ -193,8 +217,13 @@ MainWindow::~MainWindow()
     // The threads still deliver to this window until they have ended.
     timer_.stop();
     dropLink();
-    delete camera_;
-    camera_ = nullptr;
+    disconnect(cameras_, nullptr, this, nullptr);
+    delete cameras_; // waits for the cameras, also for one that is still closing
+    // Their end must not reach a window whose members are gone already.
+    for (QThread *thread : findChildren<QThread *>(Qt::FindDirectChildrenOnly)) {
+        disconnect(thread, nullptr, this, nullptr);
+        delete thread;
+    }
 }
 
 /* ------------------------------------------------------------------ device */
@@ -226,6 +255,7 @@ void MainWindow::connectDevice()
         disconnectDevice();
         return;
     }
+    hideNotice(Topic::Device);
     settings_.port = port_->currentData().toString();
     link_ = new DeviceLink(settings_.port, this);
     connect(link_, &DeviceLink::connected, this, &MainWindow::onConnected);
@@ -272,9 +302,10 @@ void MainWindow::onPackets(const QVector<TelemetryPacket> &packets)
         return; // from a link that was closed meanwhile
     }
     for (const TelemetryPacket &packet : packets) {
-        const kg_session_row_t row = data_.addPacket(packet);
+        kg_session_camera_t second;
+        const kg_session_row_t row = data_.addPacket(packet, &second);
         if (recorder_.isRecording()) {
-            recorder_.append(row);
+            recorder_.append(row, second);
         }
         if (isZeroing()) {
             const std::int32_t count[2] = {packet.packet.left_count, packet.packet.right_count};
@@ -288,15 +319,23 @@ void MainWindow::onConnectionFailed(const QString &text)
 {
     dropLink();
     statusBar()->clearMessage();
-    showNotice(tr("Could not connect. %1").arg(text), {});
+    showNotice(tr("Could not connect. %1").arg(text), {}, Topic::Device);
 }
 
 void MainWindow::onConnectionLost()
 {
+    const QString recording = busyPath();
+    QString text = tr("The connection to the board was lost. Check the cable or Bluetooth and "
+                      "connect again.");
+
     dropLink();
-    showNotice(tr("The connection to the board was lost. Check the cable or Bluetooth and "
-                  "connect again."),
-               {});
+    if (recording.isEmpty()) {
+        showNotice(text, {}, Topic::Device);
+    } else if (recorder_.error().isEmpty()) {
+        showNotice(text + tr(" The recording until then is saved."), recording);
+    } else {
+        showNotice(text + tr(" The recording has a problem: %1").arg(recorder_.error()), {});
+    }
 }
 
 void MainWindow::disconnectDevice()
@@ -322,20 +361,24 @@ void MainWindow::dropLink()
     }
     connected_ = false;
     streaming_ = false;
-    kg_zeroing_cancel(&zeroing_);
+    if (isZeroing()) {
+        kg_zeroing_cancel(&zeroing_);
+        notice_->hide(); // nobody has to stand still any more
+    }
     zeroSince_.clear();
     sentSettings_.reset();
     updateConnection();
 }
 
-void MainWindow::sendCommand(const QString &command)
+bool MainWindow::sendCommand(const QString &command)
 {
     if (!connected_) {
-        return;
+        return false;
     }
     if (!link_->sendCommand(command)) {
-        showNotice(tr("The board did not take the command. Check the connection."), {});
-        return;
+        showNotice(tr("The board did not take the command. Check the connection."), {},
+                   Topic::Device);
+        return false;
     }
     if (command == "S") {
         streaming_ = true;
@@ -343,26 +386,44 @@ void MainWindow::sendCommand(const QString &command)
         message(tr("Stream started."));
     } else if (command == "P") {
         streaming_ = false;
+        if (isZeroing()) { // needs the angles that are not sent any more
+            cancelZeroing();
+        }
         message(tr("Stream paused."));
     }
     updateConnection();
+    return true;
+}
+
+void MainWindow::cancelZeroing()
+{
+    kg_zeroing_cancel(&zeroing_);
+    link_->setStanding(false);
+    notice_->hide();
+    message(tr("The zero was not changed."));
+    updateConnection();
+}
+
+void MainWindow::forgetAngles()
+{
+    data_.forgetAngles();
+    session_ = {};
+    for (KneeReading *reading : reading_) {
+        reading->resetRange();
+    }
 }
 
 void MainWindow::toggleZeroing()
 {
     if (isZeroing()) {
-        kg_zeroing_cancel(&zeroing_);
-        link_->setStanding(false);
-        notice_->hide();
-        message(tr("The zero was not changed."));
-        updateConnection();
+        cancelZeroing();
         return;
     }
     if (!connected_ || recorder_.isRecording()) {
         return;
     }
-    if (!streaming_) {
-        sendCommand("S");
+    if (!streaming_ && !sendCommand("S")) {
+        return;
     }
     link_->setStanding(true);
     kg_zeroing_start(&zeroing_, kg_vision::clock_seconds());
@@ -373,7 +434,12 @@ void MainWindow::toggleZeroing()
 void MainWindow::followZeroing(kg_zero_state_t state)
 {
     if (state == KG_ZERO_SEND) {
-        sendCommand("Z");
+        if (!link_->sendCommand(QStringLiteral("Z"))) { // else old angles near 0 would look set
+            cancelZeroing();
+            showNotice(tr("The zero was not changed, because the board did not take the command. "
+                          "Check the connection."),
+                       {}, Topic::Device);
+        }
         return;
     }
     if (isZeroing()) {
@@ -385,11 +451,7 @@ void MainWindow::followZeroing(kg_zero_state_t state)
     switch (state) {
     case KG_ZERO_DONE:
         zeroSince_ = QTime::currentTime().toString("HH:mm");
-        data_.forgetAngles();
-        session_ = {};
-        for (KneeReading *reading : reading_) {
-            reading->resetRange();
-        }
+        forgetAngles();
         notice_->hide();
         message(tr("Zero set. Both knees read 0 degrees."));
         break;
@@ -442,9 +504,17 @@ bool MainWindow::sendDeviceSettings(const DeviceSettings &s, QString *status)
         }
         if (built[i] == KG_OK && link_->sendCommand(QString::fromLatin1(line[i]).trimmed())) {
             applied << QString::fromUtf8(text);
+            if (i == 4) {
+                data_.setRate(s.rateHz);
+            }
         } else {
             refused << QString::fromUtf8(text);
         }
+    }
+    if (sentSettings_ && !sameAngles(*sentSettings_, s) && !applied.isEmpty()) {
+        zeroSince_.clear();
+        forgetAngles();
+        updateConnection();
     }
     if (!refused.isEmpty()) {
         *status = tr("Not sent: %1.").arg(refused.join(QStringLiteral(", ")));
@@ -478,6 +548,7 @@ void MainWindow::updateConnection()
     record_->setText(recorder_.isRecording() ? tr("Stop recording (R)") : tr("Record (R)"));
     person_->setEnabled(!recorder_.isRecording());
     task_->setEnabled(!recorder_.isRecording());
+    cameraPanel_->setSecondLocked(recorder_.isRecording());
     figure2D_->setDragEnabled(connected_ && link_->portName() == DeviceLink::simulatorPort());
     if (movementWindow_) {
         movementWindow_->setLiveState(connected_ && streaming_, cameraOn());
@@ -498,11 +569,6 @@ void MainWindow::measureWithSimulator()
 
 /* ------------------------------------------------------------------ camera */
 
-bool MainWindow::cameraOn() const
-{
-    return camera_ != nullptr || simulatedCamera_ != nullptr;
-}
-
 void MainWindow::toggleCamera()
 {
     if (cameraOn()) {
@@ -514,89 +580,122 @@ void MainWindow::toggleCamera()
 
 void MainWindow::startCamera()
 {
-    const std::optional<int> source = cameraPanel_->source();
-
-    if (cameraClosing_ > 0) {
+    if (cameras_->isClosing()) {
         return;
     }
-    picture_->setText(tr("Starting the camera..."));
-    if (!source) {
-        simulatedCamera_ = new SimulatedCamera(data_.history(), this);
-        connect(simulatedCamera_, &SimulatedCamera::opened, cameraPanel_, &CameraPanel::setStatus);
-        connect(simulatedCamera_, &SimulatedCamera::frameReady, this, &MainWindow::onCameraFrame);
-        simulatedCamera_->start();
-    } else {
-        kg_vision::PoseStreamOptions options;
-        options.source = *source;
-        options.side = cameraPanel_->leg();
-        options.smoothing = smoothingFilters(cameraPanel_->smoothing());
-        options.backend = settings_.backend.toStdString();
-        options.rotate = settings_.rotation;
-        if (!settings_.lockControls) {
-            options.controls.exposure.mode = kg_vision::ControlSetting::Mode::Auto;
-            options.controls.white_balance.mode = kg_vision::ControlSetting::Mode::Auto;
-            options.controls.focus.mode = kg_vision::ControlSetting::Mode::Auto;
-        }
-        camera_ = new CameraWorker(options, environment_.openCamera, this);
-        connect(camera_, &CameraWorker::opened, cameraPanel_, &CameraPanel::setStatus);
-        connect(camera_, &CameraWorker::failed, this, &MainWindow::onCameraFailed);
-        connect(camera_, &CameraWorker::frameReady, this, &MainWindow::onCameraFrame);
-        camera_->start();
+    kg_vision::PoseStreamOptions options;
+    options.side = cameraPanel_->leg();
+    options.smoothing = smoothingFilters(cameraPanel_->smoothing());
+    options.backend = settings_.backend.toStdString();
+    options.rotate = settings_.rotation;
+    if (!settings_.lockControls) {
+        options.controls.exposure.mode = kg_vision::ControlSetting::Mode::Auto;
+        options.controls.white_balance.mode = kg_vision::ControlSetting::Mode::Auto;
+        options.controls.focus.mode = kg_vision::ControlSetting::Mode::Auto;
     }
+    std::vector<CameraSet::Source> sources{cameraPanel_->source()};
+    if (const auto second = cameraPanel_->secondSource()) {
+        sources.push_back(*second);
+    }
+
+    hideNotice(Topic::Camera);
     data_.resetComparison();
     session_ = {};
-    lastFrameTime_ = kNaN;
+    for (int slot = 0; slot < CameraSet::kMax; slot++) {
+        lastFrameTime_[slot] = kNaN;
+        cameraInfo_[slot].clear();
+        picture_[slot]->setText(tr("Starting the camera..."));
+    }
+    cameras_->start(sources, options);
     updateCamera();
 }
 
 void MainWindow::stopCamera()
 {
-    if (camera_ != nullptr) {
-        disconnect(camera_, nullptr, this, nullptr);
-        disconnect(camera_, nullptr, cameraPanel_, nullptr);
-        // The same camera cannot be opened again before the thread has let it go.
-        cameraClosing_++;
-        connect(camera_, &QObject::destroyed, this, [this] {
-            cameraClosing_--;
-            updateCamera();
-        });
-        camera_->stopAndDelete();
-        camera_ = nullptr;
+    cameras_->stop();
+    for (int slot = 0; slot < CameraSet::kMax; slot++) {
+        data_.forgetCamera(slot);
+        newFrame_[slot].reset();
+        picture_[slot]->setText(tr("The camera is off.\nPress C to start it."));
+        picture_[slot]->setCaption({});
     }
-    delete simulatedCamera_;
-    simulatedCamera_ = nullptr;
-    data_.forgetCamera();
-    newFrame_.reset();
     recorder_.setCamera(std::nullopt);
+    cameraPanel_->setStatus({});
     updateCamera();
 }
 
-void MainWindow::onCameraFrame(const PoseFramePtr &frame)
+void MainWindow::onCameraOpened(int slot, const QString &info)
 {
-    const bool first = !std::isfinite(lastFrameTime_);
+    cameraInfo_[slot] = info;
+    cameraPanel_->setStatus(
+        !cameraPanel_->secondSource()
+            ? info
+            : tr("1: %1\n2: %2").arg(cameraInfo_[0], cameraInfo_[1]));
+}
+
+void MainWindow::onCameraFrame(int slot, const PoseFramePtr &frame)
+{
+    const bool first = !std::isfinite(lastFrameTime_[slot]);
 
     if (first) {
         lastPersonTime_ = kg_vision::clock_seconds(); // time to find somebody
     }
 
-    lastFrameTime_ = kg_vision::clock_seconds();
-    data_.addCamera(frame->sample, settings_.latencyMs / 1000.0, settings_.compareSmoothed,
-                    connected_);
-    newFrame_ = frame;
+    lastFrameTime_[slot] = kg_vision::clock_seconds();
+    data_.addCamera(slot, frame->sample, settings_.latencyMs / 1000.0, settings_.compareSmoothed,
+                    connected_ && streaming_);
+    newFrame_[slot] = frame;
     if (settings_.showPicture) {
-        picture_->setFrame(frame);
+        picture_[slot]->setFrame(frame);
+        if (cameraPanel_->secondSource()) {
+            const kg_side_t leg = cameraSide(frame->sample.side);
+            picture_[slot]->setCaption(leg == KG_SIDE_NONE
+                                           ? QString::number(slot + 1)
+                                           : tr("%1: %2 leg").arg(slot + 1).arg(legName(leg)));
+        }
     }
     if (first) {
         updateCamera();
     }
 }
 
-void MainWindow::onCameraFailed(const QString &text)
+void MainWindow::onCameraFailed(int slot, const QString &text)
 {
-    stopCamera();
-    cameraPanel_->setStatus(text);
-    picture_->setText(tr("No picture. %1").arg(text));
-    showNotice(tr("Camera: %1").arg(text), {});
+    const QString name = cameraPanel_->secondSource() ? tr("Camera %1").arg(slot + 1) : tr("Camera");
+
+    if (cameraOn()) { // the other one goes on
+        data_.forgetCamera(slot);
+        newFrame_[slot].reset();
+        onCameraOpened(slot, text);
+        updateCamera();
+        showNotice(tr("%1: %2 The other camera goes on alone.").arg(name, text), {}, Topic::Camera);
+    } else {
+        stopCamera();
+        cameraPanel_->setStatus(text);
+        showNotice(tr("%1: %2").arg(name, text), {}, Topic::Camera);
+    }
+    picture_[slot]->setCaption({});
+    picture_[slot]->setText(tr("No picture. %1").arg(text));
+}
+
+void MainWindow::showSecondCamera()
+{
+    const bool two = cameraPanel_->secondSource().has_value();
+
+    settings_.secondCamera = cameraPanel_->secondChoice();
+    picture_[1]->setVisible(two);
+    // A curve without a name is not in the legend.
+    for (PlotWidget *plot : {anglePlot_, differencePlot_, anklePlot_, agreementPlot_}) {
+        ChartSpec spec = plot->spec();
+        spec.series.back().name = two ? tr("Camera 2") : QString();
+        plot->setSpec(std::move(spec));
+    }
+}
+
+bool MainWindow::sees(int slot, double now) const
+{
+    return cameras_->isRunning(slot) && data_.lastCamera(slot)
+           && now - lastFrameTime_[slot] < kStaleSeconds;
 }
 
 void MainWindow::updateCamera()
@@ -604,12 +703,8 @@ void MainWindow::updateCamera()
     const bool on = cameraOn();
 
     cameraButton_->setText(on ? tr("Stop camera (C)") : tr("Start camera (C)"));
-    cameraButton_->setEnabled(cameraClosing_ == 0);
+    cameraButton_->setEnabled(!cameras_->isClosing());
     cameraPanel_->setRunning(on);
-    if (!on) {
-        picture_->setText(tr("The camera is off.\nPress C to start it."));
-        cameraPanel_->setStatus({});
-    }
     if (on && recorder_.isRecording()) {
         recorder_.setCamera(cameraSettings());
     }
@@ -623,6 +718,7 @@ std::optional<CameraSettings> MainWindow::cameraSettings() const
     }
     CameraSettings c;
     c.source = cameraPanel_->sourceName();
+    c.secondSource = cameraPanel_->secondSourceName();
     c.leg = legName(cameraPanel_->leg());
     c.latencyMs = settings_.latencyMs;
     c.smoothing = smoothingName(cameraPanel_->smoothing());
@@ -641,10 +737,17 @@ void MainWindow::scanCameras()
     cameraPanel_->setScanning(true);
     connect(scanner_, &CameraScanner::found, this,
             [this](const std::vector<kg_vision::CameraInfo> &cameras) {
+                if (cameraOn()) {
+                    return; // started meanwhile: its name and status count, and it is not found
+                }
                 cameraPanel_->setCameras(cameras);
                 cameraPanel_->setStatus(cameras.empty() ? tr("No camera found.") : QString());
             });
-    connect(scanner_, &CameraScanner::failed, cameraPanel_, &CameraPanel::setStatus);
+    connect(scanner_, &CameraScanner::failed, this, [this](const QString &text) {
+        if (!cameraOn()) {
+            cameraPanel_->setStatus(text);
+        }
+    });
     connect(scanner_, &QThread::finished, this, [this] {
         scanner_->deleteLater();
         scanner_ = nullptr;
@@ -679,6 +782,7 @@ void MainWindow::setRecording(bool on)
         options.device = sentSettings_ ? *sentSettings_ : settings_.device;
         options.device->port = link_->portName();
         options.camera = cameraSettings();
+        options.twoCameras = cameraPanel_->secondSource().has_value();
         if (!recorder_.start(options)) {
             showNotice(tr("Could not record. %1").arg(recorder_.error()), {});
             updateConnection();
@@ -725,11 +829,17 @@ void MainWindow::openPeople()
         settings_.personId = dialog.chosen();
     }
     fillPeople();
+    if (!noticePath_.isEmpty() && !QFileInfo::exists(noticePath_)) {
+        notice_->hide(); // the recording it is about was deleted
+    }
 }
 
 void MainWindow::openRecordings()
 {
     RecordingsDialog(&people_, &settings_, busyPath(), this).exec();
+    if (!noticePath_.isEmpty() && !QFileInfo::exists(noticePath_)) {
+        notice_->hide(); // the recording it is about was deleted
+    }
 }
 
 void MainWindow::openGuide()
@@ -758,14 +868,16 @@ void MainWindow::openSettings(int page)
 {
     SettingsDialog dialog(settings_, connected_, cameraOn(), SettingsDialog::Page(page), this);
 
+    if (recorder_.isRecording()) {
+        dialog.lockDevice(tr("Not possible during a recording: a file has one set of values."));
+    }
     connect(&dialog, &SettingsDialog::applyToDevice, this, [&](const DeviceSettings &device) {
         QString status;
         const bool sent = sendDeviceSettings(device, &status);
         if (sent) {
-            // Another filter, ratio or direction makes other angles of the same position.
-            zeroSince_.clear();
-            updateConnection();
             settings_.device = device;
+        }
+        if (zeroSince_.isEmpty()) {
             status += QLatin1Char('\n') + tr("Stand with both knees straight and press Zero.");
         }
         dialog.setDeviceStatus(status, !sent);
@@ -774,8 +886,10 @@ void MainWindow::openSettings(int page)
         return;
     }
     const bool metric = settings_.compareSmoothed;
+    const int latency = settings_.latencyMs;
     const AppSettings chosen = dialog.settings();
-    const bool unsent = connected_ && sentSettings_ && !sameSettings(*sentSettings_, chosen.device);
+    const bool unsent = connected_ && !recorder_.isRecording() && sentSettings_ &&
+                        !sameSettings(*sentSettings_, chosen.device);
     const DeviceSettings now = settings_.device;
     settings_.startAfterConnecting = chosen.startAfterConnecting;
     settings_.device = chosen.device;
@@ -787,13 +901,18 @@ void MainWindow::openSettings(int page)
     settings_.kneesFromEncoders = chosen.kneesFromEncoders;
     settings_.showPicture = chosen.showPicture;
     if (unsent) {
+        const bool hadZero = !zeroSince_.isEmpty();
         QString status;
         if (!sendDeviceSettings(settings_.device, &status)) {
             settings_.device = now;
-            showNotice(status, {});
+            showNotice(status, {}, Topic::Device);
+        } else if (hadZero && zeroSince_.isEmpty()) {
+            showNotice(tr("The new settings change the angles. Stand with both knees straight and "
+                          "press Zero."),
+                       {}, Topic::Device);
         }
     }
-    if (metric != settings_.compareSmoothed) {
+    if (metric != settings_.compareSmoothed || latency != settings_.latencyMs) {
         data_.resetComparison();
         session_ = {};
     }
@@ -828,6 +947,17 @@ void MainWindow::show3D(bool on)
     figure2DButton_->setChecked(!on);
     figure3DButton_->setChecked(on);
     figures_->setCurrentWidget(on ? static_cast<QWidget *>(figure3D_) : figure2D_);
+}
+
+void MainWindow::showFront(bool on)
+{
+    settings_.fromFront = on;
+    sideButton_->setChecked(!on);
+    frontButton_->setChecked(on);
+    figure2D_->setFromFront(on);
+    if (figure3D_ != nullptr) {
+        figure3D_->setFromFront(on);
+    }
 }
 
 void MainWindow::fillPeople()
@@ -877,7 +1007,7 @@ void MainWindow::refresh()
         refreshPlots();
     }
     if (tick_ % kComparisonTicks == 0) {
-        refreshComparison();
+        refreshComparison(now);
     }
     if (tick_ % kStatusTicks == 0) {
         refreshStatus(now);
@@ -888,24 +1018,39 @@ void MainWindow::refresh()
     tick_++;
 }
 
+bool MainWindow::showsAngles(double now) const
+{
+    // Pause keeps the last numbers; a board that falls silent does not.
+    return connected_ && data_.lastPacket() && (!streaming_ || data_.isFresh(now));
+}
+
 void MainWindow::refreshFigure(double now)
 {
     const auto &packet = data_.lastPacket();
-    const bool live = connected_ && packet.has_value();
+    const bool shown = showsAngles(now);
+    const bool measured = shown && streaming_;
+    const int main = std::max(0, cameras_->mainSlot());
+    const PoseFramePtr frame = std::exchange(newFrame_[main], nullptr);
+    const bool stands = cameraOn() && now - lastFrameTime_[main] > kLostSeconds;
+    // While the board is paused the figure follows the person in the picture, if there is one.
+    const bool live = measured || (shown && !(cameraOn() && !stands
+                                              && now - lastPersonTime_ < kLostSeconds));
     const double knee[2] = {live ? packet->left_angle : kNaN, live ? packet->right_angle : kNaN};
-    const PoseFramePtr frame = std::exchange(newFrame_, nullptr);
 
-    if (live) {
-        reading_[KG_LEFT]->setReading(knee[0]);
-        reading_[KG_RIGHT]->setReading(knee[1]);
-    } else {
-        reading_[KG_LEFT]->clearReading();
-        reading_[KG_RIGHT]->clearReading();
+    for (int leg = 0; leg < 2; leg++) {
+        if (!connected_) {
+            reading_[leg]->clearReading();
+        } else {
+            reading_[leg]->setReading(!shown           ? kNaN
+                                      : leg == KG_LEFT ? packet->left_angle
+                                                       : packet->right_angle);
+        }
     }
 
     kg_side_input_t input = kg_side_input(now);
     std::vector<kg_landmark_t> world;
     std::vector<kg_landmark_t> image;
+    std::vector<kg_landmark_t> seen; // the picture, with what the second camera sees as well
     input.knee_deg[0] = knee[0];
     input.knee_deg[1] = knee[1];
     input.knees_from_encoders = settings_.kneesFromEncoders;
@@ -921,16 +1066,32 @@ void MainWindow::refreshFigure(double now)
         input.image = image.empty() ? nullptr : image.data();
         input.aspect = sample.frame_aspect;
         input.camera = input.image != nullptr ? KG_CAMERA_PERSON : KG_CAMERA_NO_PERSON;
+        if (main == 0 && input.image != nullptr && input.world != nullptr && sees(1, now)) {
+            const kg_vision::PoseSample &other = *data_.lastCamera(1);
+            const std::vector<kg_landmark_t> view = points(other.world_landmarks);
+            const kg_side_t leg = cameraSide(other.side);
+            if (other.valid && !view.empty() && kg_take_leg(world.data(), view.data(), leg)) {
+                seen = image;
+                for (int i = KG_L_HIP + leg; i < KG_LANDMARK_COUNT; i += 2) {
+                    seen[i].visibility = std::max(seen[i].visibility, view[i].visibility);
+                }
+                input.image = seen.data();
+            }
+        }
     }
     const kg_side_output_t out = kg_side_pose_update(&pose_, &input);
 
     /* The camera's leg is drawn beside the encoder's, not instead of it. */
-    const auto &camera = data_.lastCamera();
-    const bool ghost = cameraOn() && settings_.kneesFromEncoders && live && camera &&
-                       camera->valid && camera->side != kg_vision::Side::None &&
-                       now - lastFrameTime_ < kStaleSeconds;
-    const kg_side_t ghostSide = ghost ? cameraSide(camera->side) : KG_SIDE_NONE;
-    const double ghostKnee = ghost ? camera->knee_filtered : kNaN;
+    double ghost[2] = {kNaN, kNaN};
+    for (int slot = CameraSet::kMax - 1; slot >= 0; slot--) { // the first camera has the last word
+        if (settings_.kneesFromEncoders && live && sees(slot, now)) {
+            const kg_vision::PoseSample &camera = *data_.lastCamera(slot);
+            const kg_side_t leg = cameraSide(camera.side);
+            if (camera.valid && leg != KG_SIDE_NONE) {
+                ghost[leg] = camera.knee_filtered;
+            }
+        }
+    }
     double label[2];
     for (int leg = 0; leg < 2; leg++) {
         label[leg] = settings_.kneesFromEncoders && live ? knee[leg] : out.camera_knee_deg[leg];
@@ -940,14 +1101,16 @@ void MainWindow::refreshFigure(double now)
         if (!cameraOn()) {
             figure2D_->clearCamera();
         } else if (frame) {
-            figure2D_->setCamera(input.image, input.aspect, now);
+            figure2D_->setCamera(image.empty() ? nullptr : image.data(), input.world, input.aspect, now);
+        } else if (stands) {
+            figure2D_->setCamera(nullptr, nullptr, 1.0, now); // the old picture says nothing
         }
         figure2D_->setKnees(knee[0], knee[1], settings_.kneesFromEncoders);
-        figure2D_->setCameraKnee(ghostSide, ghostKnee);
+        figure2D_->setCameraKnees(ghost[KG_LEFT], ghost[KG_RIGHT]);
     } else {
         figure3D_->setNearSide(out.near_side);
         figure3D_->setPose(out.angles);
-        figure3D_->setCameraKnee(ghostSide, ghostKnee);
+        figure3D_->setCameraKnees(ghost[KG_LEFT], ghost[KG_RIGHT]);
         figure3D_->setKneeLabels(label[0], label[1]);
     }
 
@@ -955,12 +1118,14 @@ void MainWindow::refreshFigure(double now)
         lastPersonTime_ = now;
     }
     const bool lost =
-        cameraOn() && std::isfinite(lastFrameTime_) && now - lastPersonTime_ > kLostSeconds;
+        cameraOn() && std::isfinite(lastFrameTime_[main]) && now - lastPersonTime_ > kLostSeconds;
     const QString note = !lost ? QString()
-                         : simulatedCamera_ != nullptr && !live
-                             ? tr("The simulated camera needs a connected board.")
+                         : cameras_->isSimulated(main) && !measured
+                             ? tr("The simulated camera follows the board: connect it and press "
+                                  "Start.")
+                         : stands ? tr("The camera sends no pictures.")
                              : tr("Nobody in the picture. Head to feet must be visible.");
-    picture_->setNote(note);
+    picture_[main]->setNote(note);
     if (figure3D_ != nullptr) {
         figure3D_->setMessage(note);
     }
@@ -972,8 +1137,8 @@ void MainWindow::refreshFigure(double now)
         sample.pose_from_camera = out.state == KG_BODY_TRACKING;
         for (int leg = 0; leg < 2; leg++) {
             sample.leg_seen[leg] = sample.pose_from_camera && out.seen[leg];
-            sample.knee_deg[leg] = live ? knee[leg] : out.camera_knee_deg[leg];
-            sample.knee_source[leg] = live ? KG_KNEE_ENCODER : KG_KNEE_CAMERA;
+            sample.knee_deg[leg] = measured ? knee[leg] : out.camera_knee_deg[leg];
+            sample.knee_source[leg] = measured ? KG_KNEE_ENCODER : KG_KNEE_CAMERA;
         }
         movementWindow_->addSample(sample);
     }
@@ -985,7 +1150,10 @@ void MainWindow::refreshPlots()
     const double from = std::max(0.0, latest - Measurement::kPlotSeconds);
     auto *plot = static_cast<PlotWidget *>(plots_->currentWidget());
     const auto &e = data_.encoderCurves();
-    const auto &c = data_.cameraCurves();
+    const auto &c = data_.cameraCurves(0);
+    const auto &c2 = data_.cameraCurves(1);
+    const auto &d = data_.differenceCurve(0);
+    const auto &d2 = data_.differenceCurve(1);
 
     if (plot == agreementPlot_) {
         return;
@@ -994,10 +1162,13 @@ void MainWindow::refreshPlots()
         plot->setSeriesData(0, e.t, e.y[Measurement::LeftAngle]);
         plot->setSeriesData(1, e.t, e.y[Measurement::RightAngle]);
         plot->setSeriesData(2, c.t, c.y[Measurement::Knee]);
+        plot->setSeriesData(3, c2.t, c2.y[Measurement::Knee]);
     } else if (plot == differencePlot_) {
-        plot->setSeriesData(0, data_.differenceCurve().t, data_.differenceCurve().y[0]);
+        plot->setSeriesData(0, d.t, d.y[0]);
+        plot->setSeriesData(1, d2.t, d2.y[0]);
     } else if (plot == anklePlot_) {
         plot->setSeriesData(0, c.t, c.y[Measurement::Ankle]);
+        plot->setSeriesData(1, c2.t, c2.y[Measurement::Ankle]);
     } else if (plot == countPlot_) {
         plot->setSeriesData(0, e.t, e.y[Measurement::LeftCount]);
         plot->setSeriesData(1, e.t, e.y[Measurement::RightCount]);
@@ -1008,32 +1179,55 @@ void MainWindow::refreshPlots()
     plot->setXRange(from, std::max(from + Measurement::kPlotSeconds, latest));
 }
 
-void MainWindow::refreshComparison()
+void MainWindow::refreshComparison(double now)
 {
-    const auto &camera = data_.lastCamera();
     const auto &packet = data_.lastPacket();
-    const kg_side_t side = camera ? cameraSide(camera->side) : KG_SIDE_NONE;
-    kg_agreement_t window;
-    const double share = data_.windowStats(&window);
-    double encoder = kNaN;
+    const int count = cameraPanel_->secondSource() ? 2 : 1;
+    QString text[6][2];
+    kg_agreement_t window[2];
+    QString ankle[2];
+    double share = 0.0;
+    double worst = kNaN; // of the mean absolute errors: it decides the colour
 
-    if (packet && side != KG_SIDE_NONE) {
-        encoder = side == KG_LEFT ? packet->left_angle : packet->right_angle;
+    for (int slot = 0; slot < count; slot++) {
+        const auto &camera = data_.lastCamera(slot);
+        const bool seen = sees(slot, now);
+        const kg_side_t side = camera ? cameraSide(camera->side) : KG_SIDE_NONE;
+        double encoder = kNaN;
+
+        if (connected_ && seen) {
+            const double valid = data_.windowStats(slot, &window[slot]);
+            share = slot == 0 ? valid : std::min(share, valid);
+        } else {
+            kg_agreement(nullptr, nullptr, 0, &window[slot]); // nothing is compared at the moment
+        }
+        if (showsAngles(now) && side != KG_SIDE_NONE) {
+            encoder = side == KG_LEFT ? packet->left_angle : packet->right_angle;
+        }
+        text[0][slot] = legName(side);
+        text[1][slot] = degreeText(encoder);
+        text[2][slot] = degreeText(!seen || !camera->valid ? kNaN
+                                   : settings_.compareSmoothed ? camera->knee_filtered
+                                                               : camera->knee);
+        text[3][slot] = degreeText(
+            seen && camera->valid && std::isfinite(encoder) ? data_.lastDifference(slot) : kNaN, true);
+        text[4][slot] = degreeText(window[slot].mae);
+        text[5][slot] = degreeText(window[slot].rmse);
+        ankle[slot] = degreeText(seen ? camera->ankle_filtered : kNaN, true);
+        worst = std::isfinite(worst) ? std::fmax(worst, window[slot].mae) : window[slot].mae;
     }
-    compare_[0]->setText(legName(side));
-    compare_[1]->setText(degreeText(encoder));
-    compare_[2]->setText(degreeText(!camera || !camera->valid ? kNaN
-                                    : settings_.compareSmoothed ? camera->knee_filtered
-                                                                : camera->knee));
-    compare_[3]->setText(degreeText(camera ? data_.lastDifference() : kNaN, true));
-    compare_[4]->setText(degreeText(window.mae));
-    theme::setTextColor(compare_[4], !std::isfinite(window.mae)       ? QColor()
-                                     : window.mae < kMaeGood         ? theme::good
-                                     : window.mae <= kMaeAcceptable ? theme::warning
-                                                                    : theme::bad);
-    compare_[5]->setText(degreeText(window.rmse));
-    analysisPanel_->showWindow(window, share, data_.pairedEncoder().size(),
-                               camera ? camera->ankle_filtered : kNaN);
+    for (int row = 0; row < 6; row++) {
+        compare_[row]->setText(pairText(text[row][0], text[row][1]));
+    }
+    theme::setTextColor(compare_[4], !std::isfinite(worst)       ? QColor()
+                                     : worst < kMaeGood         ? theme::good
+                                     : worst <= kMaeAcceptable ? theme::warning
+                                                                : theme::bad);
+    analysisPanel_->showWindow(
+        pairText(degreeText(window[0].bias, true),
+                 count == 2 ? degreeText(window[1].bias, true) : QString()),
+        window[0].n + (count == 2 ? window[1].n : 0), share, data_.pairCount(),
+        pairText(ankle[0], ankle[1]));
 }
 
 void MainWindow::refreshStatus(double now)
@@ -1054,13 +1248,22 @@ void MainWindow::refreshStatus(double now)
                                         : tr("%1 Hz").arg(link.rate_hz, 0, 'f', 0));
     theme::setTextColor(linkState_, silent ? theme::bad : streaming_ ? theme::good : QColor());
 
-    const auto &camera = data_.lastCamera();
-    const bool frozen = cameraOn() && std::isfinite(lastFrameTime_) && now - lastFrameTime_ > 2.0;
-    cameraState_->setText(!cameraOn()                       ? tr("Camera off")
-                          : !std::isfinite(lastFrameTime_) ? tr("Camera starting...")
-                          : frozen                          ? tr("Camera: no pictures")
-                                                            : tr("Camera %1 FPS")
-                                                     .arg(camera ? camera->fps : 0.0, 0, 'f', 0));
+    bool starting = false;
+    bool frozen = false;
+    QStringList rates;
+    for (int slot = 0; slot < CameraSet::kMax; slot++) {
+        if (!cameras_->isRunning(slot)) {
+            continue;
+        }
+        const auto &camera = data_.lastCamera(slot);
+        starting = starting || !std::isfinite(lastFrameTime_[slot]);
+        frozen = frozen || now - lastFrameTime_[slot] > 2.0;
+        rates << QString::number(camera ? camera->fps : 0.0, 'f', 0);
+    }
+    cameraState_->setText(!cameraOn() ? tr("Camera off")
+                          : frozen    ? tr("Camera: no pictures")
+                          : starting  ? tr("Camera starting...")
+                                      : tr("Camera %1 FPS").arg(rates.join(QStringLiteral(" | "))));
     theme::setTextColor(cameraState_, frozen ? theme::bad : QColor());
 
     if (recorder_.isRecording()) {
@@ -1077,19 +1280,24 @@ void MainWindow::refreshStatus(double now)
 
 ChartSpec MainWindow::blandAltman(std::size_t maxPoints) const
 {
-    const auto &encoder = data_.pairedEncoder();
-    const auto &camera = data_.pairedCamera();
-    const std::size_t step = encoder.size() / maxPoints + 1;
+    const std::size_t step = data_.pairCount() / maxPoints + 1;
+    const QColor colors[] = {chart_colors::camera, chart_colors::camera2};
     ChartSpec spec;
-    ChartSeries series{tr("Pairs"), chart_colors::camera, false, 2, true, {}, {}};
 
-    for (std::size_t i = 0; i < encoder.size(); i += step) {
-        series.x.push_back((encoder[i] + camera[i]) / 2.0);
-        series.y.push_back(camera[i] - encoder[i]);
+    for (int slot = 0; slot < Measurement::kCameras; slot++) {
+        const auto &encoder = data_.pairedEncoder(slot);
+        const auto &camera = data_.pairedCamera(slot);
+        ChartSeries series{slot == 0 ? tr("Pairs") : camera.empty() ? QString() : tr("Camera 2"),
+                           colors[slot], false, 2, true, {}, {}};
+
+        for (std::size_t i = 0; i < encoder.size(); i += step) {
+            series.x.push_back((encoder[i] + camera[i]) / 2.0);
+            series.y.push_back(camera[i] - encoder[i]);
+        }
+        spec.series.push_back(std::move(series));
     }
     spec.xLabel = tr("Mean of camera and encoder (degrees)");
     spec.yLabel = tr("Camera minus encoder (degrees)");
-    spec.series.push_back(std::move(series));
     if (session_.n > 1) {
         spec.lines = {
             {session_.bias, tr("Bias %1").arg(degreeText(session_.bias, true)), theme::text, false},
@@ -1113,7 +1321,10 @@ void MainWindow::refreshBlandAltman()
     if (plot) {
         ChartSpec spec = blandAltman(kBlandAltmanPoints);
         agreementPlot_->setLines(std::move(spec.lines));
-        agreementPlot_->setSeriesData(0, std::move(spec.series[0].x), std::move(spec.series[0].y));
+        for (int i = 0; i < Measurement::kCameras; i++) {
+            agreementPlot_->setSeriesData(i, std::move(spec.series[i].x),
+                                          std::move(spec.series[i].y));
+        }
     }
 }
 
@@ -1147,14 +1358,22 @@ void MainWindow::saveBlandAltman()
                                         : tr("Could not write %1").arg(QDir::toNativeSeparators(path)));
 }
 
-void MainWindow::showNotice(const QString &text, const QString &csvPath)
+void MainWindow::showNotice(const QString &text, const QString &csvPath, Topic topic)
 {
     noticePath_ = QFileInfo::exists(csvPath) ? csvPath : QString();
     noticeText_->setText(text);
     noticeText_->setToolTip(text);
     noticeShow_->setVisible(!noticePath_.isEmpty());
     noticeExport_->setVisible(!noticePath_.isEmpty());
+    noticeTopic_ = topic;
     notice_->show();
+}
+
+void MainWindow::hideNotice(Topic topic)
+{
+    if (noticeTopic_ == topic) {
+        notice_->hide();
+    }
 }
 
 void MainWindow::message(const QString &text, int milliseconds)
@@ -1164,6 +1383,10 @@ void MainWindow::message(const QString &text, int milliseconds)
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (movementWindow_ && !movementWindow_->close()) {
+        event->ignore(); // there is a movement that is not saved, and the person wants to keep it
+        return;
+    }
     if (recorder_.isRecording()) {
         QMessageBox question(QMessageBox::Question, tr("Knee Goniometer"),
                              tr("Stop the recording and close?"), QMessageBox::Cancel, this);

@@ -58,19 +58,22 @@ public:
 
     kg_side_t nearSide() const { return nearSide_; }
     double zoom() const { return zoom_; }
+    bool fromFront() const { return front_; }
 
     QSize sizeHint() const override { return QSize(460, 560); }
     QSize minimumSizeHint() const override { return QSize(260, 220); }
 
 public slots:
     void setPose(const kg_side_angles_t &angles);
-    /** The camera's angle of one knee, drawn as a transparent leg; NaN = none. */
-    void setCameraKnee(kg_side_t side, double kneeDeg);
+    /** The camera's angles of the knees, drawn as transparent legs; NaN = none. */
+    void setCameraKnees(double leftDeg, double rightDeg);
     /** The numbers beside the knees; NaN hides the label and the arc of that knee. */
     void setKneeLabels(double leftDeg, double rightDeg);
     /** The leg nearer to the camera: with KG_RIGHT the person looks to the right. */
     void setNearSide(kg_side_t side);
     void setSitting(bool sitting);
+    /** True: the camera goes round to the front of the person; false: back to the side. */
+    void setFromFront(bool front);
     /** A line of text at the bottom of the picture; empty = none. */
     void setMessage(const QString &text);
     void resetView();
@@ -94,6 +97,7 @@ private:
         QPointF knee[2];
         QPointF ankle[2];
         double metre = 0.0; ///< Pixels
+        bool front = false; ///< Nearer to the view from the front
     };
 
     void loadCharacter(const QString &file);
@@ -116,17 +120,19 @@ private:
     QImage labels_; ///< Arcs and labels, laid over the 3D picture
 
     kg_side_angles_t angles_{};
-    kg_side_t cameraSide_ = KG_SIDE_NONE;
-    double cameraKnee_ = std::numeric_limits<double>::quiet_NaN();
+    double cameraKnee_[2] = {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::quiet_NaN()};
     double label_[2] = {std::numeric_limits<double>::quiet_NaN(),
                         std::numeric_limits<double>::quiet_NaN()};
     kg_side_t nearSide_ = KG_RIGHT;
     kg_side_t oldSide_ = KG_RIGHT;
     kg_side_t upperLabel_ = KG_LEFT;
     bool sitting_ = false;
+    bool front_ = false;
     double zoom_ = 1.0;
     QString message_;
     QVariantAnimation sideChange_;   ///< 0 = the old side, 1 = the new one
     QVariantAnimation sitDown_;      ///< 0 = standing, 1 = on the stool
+    QVariantAnimation turn_;         ///< 0 = at the old place of the camera, 1 = at the new one
     QVariantAnimation labelChange_;  ///< Labels that changed places appear again softly
 };

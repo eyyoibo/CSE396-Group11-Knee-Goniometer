@@ -63,9 +63,11 @@ environment variable `KG_TEST_PICTURES`. Look at them after a change of the layo
 | `core/test_zeroing.c` | kg/zeroing.h: the zero is taken only while both knees keep still, and checked afterwards. |
 | `module1_hardware_encoder/test_packet_core.c` | packet_core.c: CRC, counts to angles, the 28 bytes, agreement with config.h. |
 | `module2_desktop/test_app_dialogs.cpp` | The dialogs around a measurement: a person is measured, found again in People and Recordings, and exported with and without the name. |
-| `module2_desktop/test_app_window.cpp` | The main window with the simulated board and camera: a complete measurement, a lost person, and the layout at the sizes of usual screens. |
+| `module2_desktop/test_app_states.cpp` | The main window when something is missing: a silent or paused board, a camera that dies or stands still, a zero that is interrupted. |
+| `module2_desktop/test_app_window.cpp` | The main window with the simulated board and one or two cameras: a complete measurement, a lost person, the figure from the side and the front, and the layout at the sizes of usual screens. |
+| `core/test_two_views.c` | kg/two_views.h: a leg from a second camera, turned into the view of the first one, from all directions. |
 | `module2_desktop/test_device_board.c` | The simulated board: settings, zeroing and packets, with a clock that needs no waiting. |
-| `module2_desktop/test_device_camera.cpp` | The camera thread with fake cameras, the scanner and the simulated camera. |
+| `module2_desktop/test_device_camera.cpp` | The camera thread with fake cameras, two cameras that share the legs, the scanner and the simulated camera. |
 | `module2_desktop/test_device_link.cpp` | The device link with the simulator and with links that are slow, broken or stalled. |
 | `module2_desktop/test_figure_widget.cpp` | The 2D figure widget. Pictures are saved in the folder given as the first argument. |
 | `module2_desktop/test_movement_store.cpp` | The files with the movements. |

@@ -28,13 +28,14 @@ camera**. On Linux: `cmake --preset linux && cmake --build --preset linux`, then
 4. Stand with both knees straight, press **Zero (Z)** and keep still. The program waits until
    neither knee has moved for one second, sets the zero and checks that both read 0 degrees.
 5. Put the camera beside the person (button **Camera guide**), choose it in the panel **Camera**
-   and press **Start camera (C)**.
+   and press **Start camera (C)**. With a camera on each side choose the other one as **Second
+   source**: it measures the leg that the first camera does not measure.
 6. Enter the task, for example `SQUAT`, press **Record (R)**, do the exercise, press **R** again.
 7. The bar at the bottom offers **Show** (curves and results) and **Export** (CSV, text, Excel,
    graphs). Later both are in **Recordings** and in **People**.
 
-Keys: `S` start, `P` pause, `Z` zero, `C` camera, `R` record, `G` large charts, `Esc` stops the camera. While a
-text field has the cursor they are ordinary letters.
+Keys: `S` start, `P` pause, `Z` zero, `C` camera, `R` record, `G` large charts, `V` figure from the side or
+the front, `Esc` stops the camera. While a text field has the cursor they are ordinary letters.
 
 ## The window
 
@@ -42,7 +43,7 @@ text field has the cursor they are ordinary letters.
 |---|---|
 | Top | Person, task; People, Recordings, Movements, Camera guide; panels Camera, Device, Analysis; Settings |
 | Left | The angle of each knee as a number, the range since the last zero, and when the zero was set; camera against encoder with MAE and RMSE of the last 5 s (green below 3 degrees, yellow up to 6) |
-| Middle | The figure, **2D or 3D**, always from the side; it follows all landmarks of the camera, the knees follow the encoders, the camera's leg is drawn beside it. Next to it the camera picture |
+| Middle | The figure, **2D or 3D**, from the **side or the front**; it follows all landmarks of the camera, the knees follow the encoders, the camera's leg is drawn beside it. Next to it the camera picture |
 | Below | Charts over the whole width: angles, difference, ankle, counts, speed, Bland-Altman. **Large (G)** lets them fill the window; the line above them can be dragged |
 | Bottom | Port, Connect, Start, Pause, Zero, Camera, Record |
 
@@ -78,6 +79,9 @@ settings.ini
 ```
 
 - Nothing is sent anywhere. File names contain the code, never the name.
+- *While a recording runs* the settings of the board are locked: a file has one set of values.
+- *Pause* also ends a zeroing that has not finished. Another filter, gear ratio or direction makes
+  the zero invalid; another packet rate does not.
 - *People, Delete* removes the person with all recordings after a question that names the number
   of files. *Back up* copies them to a folder of your choice.
 - An exported report contains the person's name if one was entered. Think of that before you
@@ -85,7 +89,9 @@ settings.ini
 - Exports are copies: deleting the person does not delete them.
 
 The CSV has one row per packet. The camera columns hold the last camera sample if it is at most
-50 ms old; `valid_flag` is 1 if that knee angle is valid. Recordings of the earlier Python
+50 ms old; `valid_flag` is 1 if that knee angle is valid. If a second source was chosen when the
+recording began, five columns `camera2_...` follow; until the recording ends the choice cannot be
+changed. Recordings of the earlier Python
 version are read as well (*Recordings, Folder of an earlier version*).
 
 ## Device settings
@@ -116,7 +122,7 @@ off, so the program sends them again after every connection.
 | Folder | Content |
 |---|---|
 | `src/app` | The window, panels and dialogs; `measurement` holds what the window shows |
-| `src/device` | Serial port thread, simulated board, camera thread, simulated camera |
+| `src/device` | Serial port thread, simulated board, camera threads (one or two), simulated camera |
 | `src/session` | Persons, recordings, CSV, text and Excel reports |
 | `src/plot` | The charts, on the screen and on paper |
 | `src/figure`, `src/view3d` | The 2D figure (QPainter) and the 3D figure (OpenGL 3.3) |

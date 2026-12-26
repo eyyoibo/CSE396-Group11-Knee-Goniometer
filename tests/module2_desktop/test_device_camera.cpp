@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "device/camera_set.hpp"
 #include "device/camera_worker.hpp"
 #include "device/simulated_person.h"
 #include "kg_test.h"
@@ -350,6 +351,146 @@ void testSimulatedCamera()
     CHECK(shown == stopped && !camera.isRunning());
 }
 
+/* ------------------------------------------------------------ two cameras */
+
+/** A camera that sees both legs and measures the one it is told to. */
+class LegStream final : public PoseStream {
+public:
+    struct State {
+        std::atomic<int> asked[4]{};     /**< Last SideMode, by camera index */
+        std::atomic<int> nearer{int(Side::Left)}; /**< What Auto measures */
+        std::atomic<int> failing{-1};    /**< Camera index */
+        std::atomic<int> open{0};
+    };
+
+    LegStream(State &state, const PoseStreamOptions &options)
+        : s_(state), index_(std::get<int>(options.source)), side_(options.side)
+    {
+        s_.asked[index_] = int(side_);
+    }
+    std::string open() override
+    {
+        s_.open++;
+        return "camera " + std::to_string(index_);
+    }
+    std::optional<PoseFrame> read() override
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+        if (s_.failing == index_) {
+            throw std::runtime_error("cable pulled");
+        }
+        PoseFrame frame;
+        frame.sample.t = clock_seconds();
+        frame.sample.side = side_ == SideMode::Left    ? Side::Left
+                            : side_ == SideMode::Right ? Side::Right
+                                                       : Side(s_.nearer.load());
+        return frame;
+    }
+    void set_side(SideMode side) override
+    {
+        side_ = side;
+        s_.asked[index_] = int(side);
+    }
+    void set_smoothing(const SmoothingSettings &) override {}
+    void close() noexcept override { s_.open--; }
+
+private:
+    State &s_;
+    const int index_;
+    SideMode side_;
+};
+
+void testTwoCameras()
+{
+    LegStream::State state;
+    CameraSet cameras([&](const PoseStreamOptions &o) {
+        return std::make_unique<LegStream>(state, o);
+    }, nullptr);
+    Side last[2] = {Side::None, Side::None};
+    int frames[2] = {};
+    int failed = -1;
+    QObject::connect(&cameras, &CameraSet::frameReady, &cameras,
+                     [&](int slot, const PoseFramePtr &frame) {
+                         last[slot] = frame->sample.side;
+                         frames[slot]++;
+                     });
+    QObject::connect(&cameras, &CameraSet::failed, &cameras,
+                     [&](int slot, const QString &) { failed = slot; });
+    const auto shows = [&](Side first, Side second) {
+        return waitFor([&] { return last[0] == first && last[1] == second; });
+    };
+
+    // Automatic: the second camera takes the leg that the first one leaves, always.
+    PoseStreamOptions options;
+    cameras.start({1, 3}, options);
+    CHECK(cameras.count() == 2 && cameras.mainSlot() == 0);
+    CHECK(shows(Side::Left, Side::Right));
+    CHECK(frames[0] > 0 && frames[1] > 0);
+    state.nearer = int(Side::Right); // the person has turned round
+    CHECK(shows(Side::Right, Side::Left));
+
+    cameras.setSide(SideMode::Left);
+    CHECK(shows(Side::Left, Side::Right));
+    cameras.setSide(SideMode::Right);
+    CHECK(shows(Side::Right, Side::Left));
+
+    // The first one is lost: the other goes on and measures what was asked for.
+    state.failing = 1;
+    CHECK(waitFor([&] { return failed == 0; }));
+    CHECK(cameras.count() == 1 && cameras.mainSlot() == 1 && !cameras.isRunning(0));
+    CHECK(waitFor([&] { return last[1] == Side::Right; }));
+    cameras.setSide(SideMode::Auto);
+    state.nearer = int(Side::Left);
+    CHECK(waitFor([&] { return last[1] == Side::Left; }));
+
+    cameras.stop();
+    CHECK(!cameras.isRunning());
+    CHECK(waitFor([&] { return !cameras.isClosing(); }));
+    CHECK(state.open == 1); // the one that failed never got to close()
+    const int before = frames[1];
+    processFor(50);
+    CHECK(frames[1] == before);
+
+    // One alone, and again after closing.
+    state.failing = -1;
+    cameras.start({2}, options);
+    CHECK(cameras.count() == 1);
+    CHECK(waitFor([&] { return last[0] == Side::Left; }));
+    cameras.stop();
+    CHECK(waitFor([&] { return !cameras.isClosing(); }));
+}
+
+/** Simulated on both sides: each measures its own encoder. */
+void testTwoSimulated()
+{
+    auto history = std::make_unique<kg_encoder_history_t>();
+    kg_encoder_history_init(history.get());
+    for (int i = 0; i <= 100; i++) {
+        kg_encoder_history_add(history.get(), 100.0 + i * 0.02, uint32_t(i * 20), 70.0, 20.0);
+    }
+    SimulatedCamera left(history.get());
+    SimulatedCamera right(history.get(), nullptr, Side::Right);
+    const PoseSample a = left.frameAt(101.0).sample;
+    const PoseSample b = right.frameAt(101.0).sample;
+
+    CHECK(a.side == Side::Left && b.side == Side::Right);
+    CHECK_NEAR(a.knee, 72.0, 8.0);
+    CHECK_NEAR(b.knee, 22.0, 8.0);
+    CHECK_NEAR(flexion(*b.world_landmarks, 1, 1.0), b.knee, 1e-6);
+    // Looks to the right of the picture, the right side is the closer one.
+    CHECK((*b.world_landmarks)[KG_R_FOOT_INDEX].x > (*b.world_landmarks)[KG_R_HEEL].x);
+    CHECK((*b.world_landmarks)[KG_R_HIP].z < (*b.world_landmarks)[KG_L_HIP].z);
+
+    CameraSet cameras({}, history.get());
+    int opened = 0;
+    QObject::connect(&cameras, &CameraSet::opened, &cameras,
+                     [&](int, const QString &) { opened++; });
+    cameras.start({std::nullopt, std::nullopt}, {});
+    CHECK(opened == 2 && cameras.count() == 2);
+    cameras.stop();
+    CHECK(!cameras.isRunning() && !cameras.isClosing());
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -363,5 +504,7 @@ int main(int argc, char **argv)
     testManyCycles();
     testScanner();
     testSimulatedCamera();
+    testTwoCameras();
+    testTwoSimulated();
     return kg_test_result("test_device_camera");
 }

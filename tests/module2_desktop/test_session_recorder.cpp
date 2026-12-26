@@ -63,7 +63,7 @@ RecordingOptions options(const QString &folder)
     o.profileCode = QString::fromUtf8("Işıl_01");
     o.task = "Squat / slow";
     o.device = DeviceSettings{ "COM5", 100, 500, 2.5, -1, 1, true };
-    o.camera = CameraSettings{ "Camera 0", "Right", 80, "Medium", "Locked", "Default", 180 };
+    o.camera = CameraSettings{ "Camera 0", "Right", 80, "Medium", "Locked", "Default", 180, {} };
     return o;
 }
 
@@ -92,6 +92,9 @@ void testRecording(const QString &folder)
         expected += QByteArray(text) + "\r\n";
         CHECK(recorder.append(r));
     }
+    kg_session_row_t absurd = row(500);
+    absurd.left_angle = 1e300; // does not fit into a row: left out, the recording goes on
+    CHECK(!recorder.append(absurd) && recorder.isRecording());
     CHECK(recorder.rowCount() == 500);
 
     // While it runs, the session is listed as not complete, with its settings.

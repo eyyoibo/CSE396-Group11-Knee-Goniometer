@@ -35,12 +35,13 @@ class Clock {
 public:
     explicit Clock(Figure2DWidget &widget) : widget_(widget) {}
 
-    void run(double seconds, const kg_landmark_t *image = nullptr, double aspect = 16.0 / 9.0)
+    void run(double seconds, const kg_landmark_t *image = nullptr, double aspect = 16.0 / 9.0,
+             const kg_landmark_t *world = nullptr)
     {
         for (int i = 0; i < std::lround(seconds * 30.0); i++) {
             t_ += 1.0 / 30.0;
             if (image != nullptr) {
-                widget_.setCamera(image, aspect, t_);
+                widget_.setCamera(image, world, aspect, t_);
             }
             widget_.step(t_);
         }
@@ -49,7 +50,7 @@ public:
     {
         for (int i = 0; i < std::lround(seconds * 30.0); i++) {
             t_ += 1.0 / 30.0;
-            widget_.setCamera(nullptr, 1.0, t_);
+            widget_.setCamera(nullptr, nullptr, 1.0, t_);
             widget_.step(t_);
         }
     }
@@ -105,13 +106,13 @@ void testSizes()
             widget.setDragEnabled(true);
             for (int knee = 0; knee <= 130; knee += 13) {
                 widget.setKnees(knee, knee * 0.7, true);
-                widget.setCameraKnee(KG_LEFT, knee + 6.0);
+                widget.setCameraKnees(knee + 6.0, kNaN);
                 clock.run(0.6); /* the tags glide to their places */
                 widget.grab();
                 checkTags(widget);
             }
             widget.setKnees(sitting ? 35.0 : 95.0, sitting ? 90.0 : 80.0, true);
-            widget.setCameraKnee(KG_LEFT, sitting ? 42.0 : 103.0);
+            widget.setCameraKnees(sitting ? 42.0 : 103.0, kNaN);
             clock.run(1.0);
             std::snprintf(name, sizeof(name), "%s_%dx%d", sitting ? "sitting" : "squat",
                           size.width(), size.height());
@@ -142,7 +143,7 @@ void testCamera()
     CHECK(widget.drawing().leg[0].known && !widget.drawing().leg[0].camera);
     CHECK_NEAR(widget.drawing().leg[0].angle_deg, 75.0, 0.01);
     widget.setKnees(85.0, 50.0, true);
-    widget.setCameraKnee(KG_RIGHT, 60.0);
+    widget.setCameraKnees(kNaN, 60.0);
     clock.run(1.0, image);
     CHECK(widget.drawing().leg[0].angle_deg == 85.0);
     CHECK(widget.drawing().leg[1].camera);
@@ -169,10 +170,10 @@ void testCamera()
     clock.run(0.05);
     CHECK(widget.state() == KG_BODY_RETURN);
     /* a frame that was already used is not a new one */
-    widget.setCamera(image, 16.0 / 9.0, 5000.0);
+    widget.setCamera(image, nullptr, 16.0 / 9.0, 5000.0);
     clock.run(0.04);
     for (int i = 0; i < 60; i++) {
-        widget.setCamera(image, 16.0 / 9.0, 5000.0);
+        widget.setCamera(image, nullptr, 16.0 / 9.0, 5000.0);
         clock.run(0.04);
     }
     CHECK(widget.state() == KG_BODY_REST);
@@ -296,6 +297,53 @@ void waitMs(int ms)
     }
 }
 
+/** The switch to the front: without a camera, seated, and with one at the side. */
+void testFront()
+{
+    Figure2DWidget widget;
+    kg_landmark_t image[KG_LANDMARK_COUNT];
+    kg_landmark_t world[KG_LANDMARK_COUNT];
+    kg_person_options_t options = kg_person_options();
+    Clock clock(widget);
+    int drags = 0;
+
+    widget.resize(420, 380);
+    widget.setDragEnabled(true);
+    QObject::connect(&widget, &Figure2DWidget::kneeDragged, [&](double) { drags++; });
+    widget.setKnees(70.0, 40.0, true);
+    widget.setFromFront(true);
+    clock.run(1.0);
+    CHECK(widget.drawing().front == 1.0);
+    CHECK(widget.drawing().leg[KG_LEFT].hip.x > widget.drawing().leg[KG_RIGHT].hip.x + 5.0);
+    CHECK(widget.drawing().leg[KG_LEFT].tag.x > widget.drawing().leg[KG_LEFT].knee.x);
+    CHECK(widget.drawing().leg[KG_RIGHT].tag.x < widget.drawing().leg[KG_RIGHT].knee.x);
+    CHECK(widget.drawing().leg[KG_LEFT].angle_deg == 70.0);
+    save(widget, "front_squat");
+
+    // A shank cannot be dragged into the depth.
+    const kg_vec2_t ankle = widget.drawing().leg[KG_LEFT].ankle;
+    const QPointF at(ankle.x, ankle.y);
+    QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, {});
+    QApplication::sendEvent(&widget, &press);
+    CHECK(drags == 0);
+    widget.setFromFront(false);
+    clock.run(1.0);
+    widget.setFromFront(true);
+    clock.run(1.0);
+
+    widget.setSitting(true);
+    clock.run(1.0);
+    save(widget, "front_sitting");
+    widget.setSitting(false);
+
+    options.near_side = KG_RIGHT;
+    kg_synthetic_person(30.0, 30.0, &options, 16.0 / 9.0, image, world);
+    clock.run(1.5, image, 16.0 / 9.0, world);
+    CHECK(widget.state() == KG_BODY_TRACKING);
+    CHECK(widget.drawing().leg[KG_LEFT].hip.x > widget.drawing().leg[KG_RIGHT].hip.x + 5.0);
+    save(widget, "front_camera");
+}
+
 void testWorksOnlyWhileVisible()
 {
     Figure2DWidget widget;
@@ -353,6 +401,7 @@ int main(int argc, char **argv)
     testCamera();
     testProportions();
     testDragging();
+    testFront();
     testWorksOnlyWhileVisible();
     testPaintTime();
     return kg_test_result("test_figure_widget");

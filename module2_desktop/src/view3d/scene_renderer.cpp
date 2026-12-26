@@ -51,6 +51,11 @@ constexpr int kCushion = 0; // materials and "joints" of the stool
 constexpr int kMetal = 1;
 constexpr float kStoolHeight = 0.45f; // of the mesh; the seat is then moved to its height
 
+double mixed(double a, double b, double part)
+{
+    return a + (b - a) * part;
+}
+
 float linear(float srgb)
 {
     return srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f);
@@ -81,6 +86,12 @@ QByteArray source(std::initializer_list<const char *> parts)
     text.replace("JOINTS", QByteArray::number(KG_JOINT_COUNT));
     text.replace("TENSIONS", QByteArray::number(2 * KG_MUSCLE_COUNT));
     text.replace("SWELL", QByteArray::number(KG_MODEL_SWELL, 'f', 4));
+    text.replace("FIRST_ARM", QByteArray::number(KG_JOINT_UPPER_ARM_L));
+    text.replace("GIRDLE_SHAPE", QByteArray::number(KG_SHAPE_GIRDLE));
+    text.replace("GIRDLE_IN", QByteArray::number(KG_GIRDLE_IN, 'f', 4));
+    text.replace("CAP_IN", QByteArray::number(KG_CAP_IN, 'f', 4));
+    text.replace("CAP_LOW", QByteArray::number(KG_CAP_LOW, 'f', 4));
+    text.replace("CAP_HIGH", QByteArray::number(KG_CAP_HIGH, 'f', 4));
     text.replace("MATERIALS", QByteArray::number(KG_MODEL_MAX_MATERIALS));
     text.replace("CAPSULES", QByteArray::number(kCapsules));
     return text;
@@ -491,7 +502,11 @@ void SceneRenderer::drawFloor(const SceneView &view, QSize size)
     const float middle = float(0.05 + 0.2 * view.stool);
     const double metre = kg_side_camera_project(&camera, kg_vec3(0.0, 0.0, middle)).scale;
     programs_->floor.setUniformValue("u_middle", middle);
-    programs_->floor.setUniformValue("u_reach", float(std::min(1.45, 0.5 * camera.width / metre)));
+    // The light ends at the edges of the picture, which lie along z or, from the front, x.
+    const double half = 0.5 * camera.width / metre;
+    programs_->floor.setUniformValue(
+        "u_reach", QVector2D(float(mixed(1.55, std::min(1.55, half), view.turn)),
+                             float(mixed(std::min(1.45, half), 1.45, view.turn))));
     programs_->floor.setUniformValueArray("u_from", from, kCapsules);
     programs_->floor.setUniformValueArray("u_to", to, kCapsules);
     programs_->floor.setUniformValueArray("u_strength", strength, kCapsules, 1);
@@ -505,14 +520,18 @@ void SceneRenderer::drawBody(const SceneView &view, QSize size)
     GLfloat brightness[KG_JOINT_COUNT];
     const int farSide = view.nearSide == KG_LEFT ? KG_RIGHT : KG_LEFT;
 
+    // From the front no side is the far one.
+    const float turn = float(view.turn);
+    const float leg = kFarLegBrightness + (1.0f - kFarLegBrightness) * turn;
+    const float arm = kFarArmBrightness + (1.0f - kFarArmBrightness) * turn;
     std::fill(std::begin(brightness), std::end(brightness), 1.0f);
-    brightness[KG_JOINT_THIGH_L + farSide] = kFarLegBrightness;
-    brightness[KG_JOINT_SHANK_L + farSide] = kFarLegBrightness;
-    brightness[KG_JOINT_FOOT_L + farSide] = kFarLegBrightness;
-    brightness[KG_JOINT_TOE_L + farSide] = kFarLegBrightness;
-    brightness[KG_JOINT_UPPER_ARM_L + farSide] = kFarArmBrightness;
-    brightness[KG_JOINT_FOREARM_L + farSide] = kFarArmBrightness;
-    brightness[KG_JOINT_HAND_L + farSide] = kFarArmBrightness;
+    brightness[KG_JOINT_THIGH_L + farSide] = leg;
+    brightness[KG_JOINT_SHANK_L + farSide] = leg;
+    brightness[KG_JOINT_FOOT_L + farSide] = leg;
+    brightness[KG_JOINT_TOE_L + farSide] = leg;
+    brightness[KG_JOINT_UPPER_ARM_L + farSide] = arm;
+    brightness[KG_JOINT_FOREARM_L + farSide] = arm;
+    brightness[KG_JOINT_HAND_L + farSide] = arm;
 
     programs_->body.bind();
     setStudio(programs_->body, view, size);
@@ -546,14 +565,23 @@ void SceneRenderer::drawStool(const SceneView &view)
     glDisable(GL_BLEND);
 }
 
-void SceneRenderer::drawCameraLeg(const SceneView &view)
+void SceneRenderer::drawCameraLegs(const SceneView &view)
 {
     GLfloat belongs[KG_JOINT_COUNT] = {};
-    const int side = view.cameraSide;
+    const auto drawLegs = [&] {
+        for (int side = 0; side < 2; side++) {
+            if (view.cameraLeg[side]) {
+                drawMesh(*body_, legFirst_[side], legCount_[side]);
+            }
+        }
+    };
 
-    belongs[KG_JOINT_SHANK_L + side] = 1.0f;
-    belongs[KG_JOINT_FOOT_L + side] = 1.0f;
-    belongs[KG_JOINT_TOE_L + side] = 1.0f;
+    for (int side = 0; side < 2; side++) {
+        const float value = view.cameraLeg[side] ? 1.0f : 0.0f;
+        belongs[KG_JOINT_SHANK_L + side] = value;
+        belongs[KG_JOINT_FOOT_L + side] = value;
+        belongs[KG_JOINT_TOE_L + side] = value;
+    }
     programs_->ghost.bind();
     float matrix[16];
     kg_side_camera_matrix(&view.camera, matrix);
@@ -566,10 +594,10 @@ void SceneRenderer::drawCameraLeg(const SceneView &view)
     // In front of everything: first only its depth, then only its nearest surface.
     glClear(GL_DEPTH_BUFFER_BIT);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    drawMesh(*body_, legFirst_[side], legCount_[side]);
+    drawLegs();
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glEnable(GL_BLEND);
-    drawMesh(*body_, legFirst_[side], legCount_[side]);
+    drawLegs();
     glDisable(GL_BLEND);
 }
 
@@ -581,7 +609,9 @@ void SceneRenderer::draw(const SceneView &view, GLuint target, QSize size)
     // The light turns with the camera, so both sides of the person look the same.
     const float from = view.nearSide == KG_LEFT ? 1.0f : -1.0f;
     key_ = QVector3D(0.42f * from, 0.62f, 0.66f).normalized();
-    fill_ = QVector3D(0.75f * from, 0.12f, -0.65f).normalized();
+    // It brightens what the key light leaves dark, so it moves to its other side.
+    const float turn = float(view.turn);
+    fill_ = QVector3D(from * (0.75f - 1.65f * turn), 0.12f, -0.65f + 0.95f * turn).normalized();
     rim_ = QVector3D(-0.62f * from, 0.62f, -0.48f).normalized();
 
     glDisable(GL_BLEND);
@@ -623,7 +653,7 @@ void SceneRenderer::draw(const SceneView &view, GLuint target, QSize size)
         drawStool(view);
     }
     if (view.cameraPose != nullptr) {
-        drawCameraLeg(view);
+        drawCameraLegs(view);
     }
     restoreState();
 }

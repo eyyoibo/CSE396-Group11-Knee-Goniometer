@@ -99,6 +99,10 @@ PeopleDialog::PeopleDialog(ProfileStore *store, const QString &selected, const Q
     message_->setWordWrap(true);
     use_->setProperty("role", "primary");
     use_->setToolTip(tr("Select this person in the main window and close this one"));
+    if (!busyPath_.isEmpty()) {
+        use_->setEnabled(false);
+        use_->setToolTip(tr("Stop the recording first: it belongs to the person of the main window"));
+    }
     backup_->setToolTip(tr("Copy this person with all recordings to a folder"));
     delete_->setToolTip(tr("Delete this person with all recordings from this computer"));
     save_->setAutoDefault(false);

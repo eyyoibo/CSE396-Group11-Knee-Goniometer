@@ -12,14 +12,18 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
 
+#include "app/measurement.hpp"
 #include "app/theme.hpp"
 
 namespace {
 
-constexpr int kSimulated = -1;
+constexpr int kSimulated = AppSettings::kSimulated;
+constexpr int kNoCamera = AppSettings::kNoCamera;
 constexpr int kListedWithoutScan = 4; // indices offered while nothing was found
 constexpr double kStaleSeconds = 0.5;
 
@@ -101,7 +105,8 @@ QLabel *ValueList::add(const QString &name, const QString &tip)
 /* ------------------------------------------------------------------ camera */
 
 CameraPanel::CameraPanel(const AppSettings &settings, QWidget *parent)
-    : QWidget(parent), source_(new QComboBox),
+    : QWidget(parent), source_(new QComboBox), second_(new QComboBox),
+      wantedSecond_(settings.secondCamera),
       scan_(button(tr("Search again"), tr("Looks for cameras; takes a few seconds"))),
       leg_(new QComboBox), smoothing_(new QComboBox), status_(textBlock(4))
 {
@@ -109,11 +114,18 @@ CameraPanel::CameraPanel(const AppSettings &settings, QWidget *parent)
                            "plugging one in, or when another program was using it."));
     source_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     source_->setMinimumContentsLength(14);
+    second_->setObjectName("secondSource");
+    second_->setToolTip(tr("A camera on the other side of the person. It always measures the leg\n"
+                           "that the first camera does not measure, so both knees are compared.\n"
+                           "Plug the two cameras into different USB ports of the computer."));
+    second_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    second_->setMinimumContentsLength(14);
     leg_->addItem(tr("Automatic (nearer leg)"), int(kg_vision::SideMode::Auto));
     leg_->addItem(tr("Left"), int(kg_vision::SideMode::Left));
     leg_->addItem(tr("Right"), int(kg_vision::SideMode::Right));
     leg_->setCurrentIndex(leg_->findData(int(settings.leg)));
-    leg_->setToolTip(tr("The leg whose knee is measured by the camera"));
+    leg_->setToolTip(tr("The leg whose knee is measured by the camera.\n"
+                        "A second camera always measures the other one."));
     for (Smoothing s : {Smoothing::Off, Smoothing::Light, Smoothing::Medium, Smoothing::Strong}) {
         smoothing_->addItem(smoothingName(s), int(s));
     }
@@ -124,6 +136,7 @@ CameraPanel::CameraPanel(const AppSettings &settings, QWidget *parent)
     auto *form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapAllRows);
     form->addRow(tr("Source"), source_);
+    form->addRow(tr("Second source"), second_);
     form->addRow(scan_);
     form->addRow(tr("Leg"), leg_);
     form->addRow(tr("Smoothing"), smoothing_);
@@ -140,6 +153,11 @@ CameraPanel::CameraPanel(const AppSettings &settings, QWidget *parent)
     layout->addStretch(1);
 
     connect(scan_, &QPushButton::clicked, this, &CameraPanel::scanRequested);
+    connect(source_, &QComboBox::currentIndexChanged, this, &CameraPanel::fillSecond);
+    connect(second_, &QComboBox::currentIndexChanged, this, [this] {
+        wantedSecond_ = second_->currentData().toInt();
+        emit secondSourceChanged();
+    });
     connect(leg_, &QComboBox::currentIndexChanged, this, &CameraPanel::legChanged);
     connect(smoothing_, &QComboBox::currentIndexChanged, this, &CameraPanel::smoothingChanged);
     connect(guide, &QPushButton::clicked, this, &CameraPanel::guideRequested);
@@ -158,27 +176,74 @@ QString CameraPanel::sourceName() const
     return source_->currentText();
 }
 
+std::optional<std::optional<int>> CameraPanel::secondSource() const
+{
+    const int index = second_->currentData().toInt();
+
+    if (index == kNoCamera) {
+        return std::nullopt;
+    }
+    return index == kSimulated ? std::optional<int>() : std::optional<int>(index);
+}
+
+QString CameraPanel::secondSourceName() const
+{
+    return secondSource() ? second_->currentText() : QString();
+}
+
+/** The same choice as above, but not the camera that is chosen there. */
+void CameraPanel::fillSecond()
+{
+    {
+        const QSignalBlocker block(second_);
+        const int taken = source_->currentData().toInt();
+
+        second_->clear();
+        second_->addItem(tr("None"), kNoCamera);
+        for (int i = 0; i < source_->count(); i++) {
+            const int index = source_->itemData(i).toInt();
+            if (index != taken || index == kSimulated) {
+                second_->addItem(source_->itemText(i), index);
+            }
+        }
+        second_->setCurrentIndex(std::max(0, second_->findData(wantedSecond_)));
+    }
+    emit secondSourceChanged();
+}
+
+void CameraPanel::setSecondLocked(bool locked)
+{
+    secondLocked_ = locked;
+    updateButtons();
+}
+
 void CameraPanel::setCameras(const std::vector<kg_vision::CameraInfo> &cameras)
 {
     const QVariant before = source_->currentData();
+    const QSignalBlocker block(source_); // the second list is filled once, at the end
 
+    searched_ = searched_ || scanning_;
     source_->clear();
     for (const kg_vision::CameraInfo &camera : cameras) {
         source_->addItem(QString::fromStdString(camera.label), camera.index);
     }
     if (cameras.empty()) {
         for (int index = 0; index < kListedWithoutScan; index++) {
-            source_->addItem(tr("Camera %1 (not found)").arg(index), index);
+            source_->addItem((searched_ ? tr("Camera %1 (not found)") : tr("Camera %1")).arg(index),
+                             index);
         }
     }
     source_->addItem(tr("Simulated camera"), kSimulated);
     const int again = source_->findData(before);
     source_->setCurrentIndex(again < 0 ? 0 : again);
+    fillSecond();
 }
 
 void CameraPanel::selectSimulated()
 {
+    wantedSecond_ = kNoCamera;
     source_->setCurrentIndex(source_->findData(kSimulated));
+    fillSecond();
 }
 
 void CameraPanel::setScanning(bool scanning)
@@ -198,6 +263,7 @@ void CameraPanel::updateButtons()
     scan_->setEnabled(!scanning_ && !running_);
     scan_->setText(scanning_ ? tr("Searching...") : tr("Search again"));
     source_->setEnabled(!running_);
+    second_->setEnabled(!running_ && !secondLocked_);
 }
 
 void CameraPanel::setStatus(const QString &text)
@@ -268,7 +334,7 @@ void DevicePanel::show(const kg_link_snapshot_t &s, const DeviceLink *link, bool
     }
     if (std::isfinite(s.age_s)) {
         set(age_, tr("%1 s ago").arg(s.age_s, 0, 'f', 1),
-            streaming && s.age_s > kStaleSeconds ? theme::bad : QColor());
+            streaming && s.age_s > Measurement::patience(kStaleSeconds, targetHz) ? theme::bad : QColor());
     } else {
         set(age_, kNoValue);
     }
@@ -310,13 +376,13 @@ AnalysisPanel::AnalysisPanel(QWidget *parent) : QWidget(parent), exportStatus_(t
     connect(more, &QPushButton::clicked, this, &AnalysisPanel::moreSettings);
 }
 
-void AnalysisPanel::showWindow(const kg_agreement_t &window, double validShare, std::size_t pairs,
-                               double ankle)
+void AnalysisPanel::showWindow(const QString &bias, std::size_t valid, double validShare,
+                               std::size_t pairs, const QString &ankle)
 {
-    bias_->setText(degreeText(window.bias, true));
-    valid_->setText(window.n > 0 ? tr("%1 (%2 %)").arg(window.n).arg(100 * validShare, 0, 'f', 0)
-                                 : QString(kNoValue));
-    ankle_->setText(degreeText(ankle, true));
+    bias_->setText(bias);
+    valid_->setText(valid > 0 ? tr("%1 (%2 %)").arg(valid).arg(100 * validShare, 0, 'f', 0)
+                              : QString(kNoValue));
+    ankle_->setText(ankle);
     pairs_->setText(number(pairs));
 }
 

@@ -39,8 +39,15 @@ public:
     /** Camera index, or empty for the simulated camera. */
     std::optional<int> source() const;
     QString sourceName() const;
+    /** The camera for the other leg: no value = none is chosen, else like source(). */
+    std::optional<std::optional<int>> secondSource() const;
+    QString secondSourceName() const;
+    /** For the settings: also a camera that is not plugged in at the moment. */
+    int secondChoice() const { return wantedSecond_; }
+    /** A recording has room for the second camera or not, from its first row on. */
+    void setSecondLocked(bool locked);
     void setCameras(const std::vector<kg_vision::CameraInfo> &cameras);
-    /** Chooses the simulated camera. */
+    /** Chooses the simulated camera, and no second one. */
     void selectSimulated();
     void setScanning(bool scanning);
     void setRunning(bool running);
@@ -51,6 +58,7 @@ public:
 
 signals:
     void scanRequested();
+    void secondSourceChanged();
     void legChanged();
     void smoothingChanged();
     void guideRequested();
@@ -58,14 +66,19 @@ signals:
 
 private:
     void updateButtons();
+    void fillSecond();
 
     QComboBox *source_;
+    QComboBox *second_;
+    int wantedSecond_; ///< Kept when a search does not find it at the moment
     QPushButton *scan_;
     QComboBox *leg_;
     QComboBox *smoothing_;
     QLabel *status_;
     bool scanning_ = false;
+    bool searched_ = false; ///< False: no search has ended yet
     bool running_ = false;
+    bool secondLocked_ = false;
 };
 
 class DevicePanel : public QWidget {
@@ -100,8 +113,9 @@ class AnalysisPanel : public QWidget {
 public:
     explicit AnalysisPanel(QWidget *parent = nullptr);
 
-    void showWindow(const kg_agreement_t &window, double validShare, std::size_t pairs,
-                    double ankle);
+    /** @param bias Texts, because there may be two cameras. */
+    void showWindow(const QString &bias, std::size_t valid, double validShare, std::size_t pairs,
+                    const QString &ankle);
     void showSession(const kg_agreement_t &session);
     void setExportStatus(const QString &text);
 

@@ -116,14 +116,16 @@ private:
 /**
  * A camera that is not there: a person in side view whose knees follow the
  * encoders 40 ms late, with 2 degrees of bias and 1.5 degrees of noise. Frames
- * have no picture. Without encoder angles nobody is in the picture.
+ * have no picture. Without encoder angles nobody is in the picture. It stands on
+ * the left of the person, or on the right if it is the second camera.
  */
 class SimulatedCamera : public QObject {
     Q_OBJECT
 
 public:
     /** @param history Encoder angles; must outlive this object, same thread. */
-    explicit SimulatedCamera(const kg_encoder_history_t *history, QObject *parent = nullptr);
+    explicit SimulatedCamera(const kg_encoder_history_t *history, QObject *parent = nullptr,
+                             kg_vision::Side side = kg_vision::Side::Left);
 
     void start(); /**< 30 frames per second */
     void stop();
@@ -138,6 +140,7 @@ signals:
 
 private:
     const kg_encoder_history_t *history_;
+    const kg_vision::Side side_;
     QTimer timer_;
     std::mt19937 random_;
 };

@@ -12,6 +12,7 @@
 
 #define NEAR_PLANE 1.0
 #define FAR_PLANE 40.0
+#define KG_PI (180.0 * KG_RAD_PER_DEG)
 
 /* The room that is always in the picture, metres. */
 #define ROOM_BELOW 0.13
@@ -54,11 +55,14 @@ static double distance_for_box(const kg_side_camera_t *camera, kg_vec3_t target,
 }
 
 void kg_side_camera_init(kg_side_camera_t *camera, const kg_rig_t *rig, const kg_rig_pose_t *pose,
-                         kg_side_t near_side, double sitting, double zoom, double width,
-                         double height)
+                         kg_side_t near_side, double turn, double sitting, double zoom,
+                         double width, double height)
 {
     const double pitch = KG_CAMERA_PITCH_DEG * KG_RAD_PER_DEG;
-    const double from = near_side == KG_LEFT ? 1.0 : -1.0; /* the camera is at x = from * d */
+    const double round = 0.5 * KG_PI * kg_clamp(turn, 0.0, 1.0);
+    /* The way from the person to the camera, seen from above. */
+    const double from_x = (near_side == KG_LEFT ? 1.0 : -1.0) * cos(round);
+    const double from_z = sin(round);
     const double seated = kg_clamp(sitting, 0.0, 1.0);
     const double magnify = kg_clamp(zoom, 1.0, KG_CAMERA_MAX_ZOOM);
     const kg_vec3_t knees = kg_vec3_scale(
@@ -73,12 +77,14 @@ void kg_side_camera_init(kg_side_camera_t *camera, const kg_rig_t *rig, const kg
     memset(camera, 0, sizeof(*camera));
     camera->width = fmax(width, 1.0);
     camera->height = fmax(height, 1.0);
-    camera->ahead = kg_vec3(-from * cos(pitch), -sin(pitch), 0.0);
-    camera->right = kg_vec3(0.0, 0.0, -from);
-    camera->up = kg_vec3(-from * sin(pitch), cos(pitch), 0.0);
+    camera->ahead = kg_vec3(-from_x * cos(pitch), -sin(pitch), -from_z * cos(pitch));
+    camera->right = kg_vec3(from_z, 0.0, -from_x);
+    camera->up = kg_vec3(-from_x * sin(pitch), cos(pitch), -from_z * sin(pitch));
     camera->tan_y = tan(0.5 * KG_CAMERA_VIEW_DEG * KG_RAD_PER_DEG);
     camera->tan_x = camera->tan_y * camera->width / camera->height;
 
+    low.x -= ROOM_EDGE;
+    high.x += ROOM_EDGE;
     low.z = fmin(low.z, pose->low.z - ROOM_EDGE);
     high.z = fmax(high.z, pose->high.z + ROOM_EDGE);
     high.y = fmax(high.y, pose->high.y + ROOM_EDGE);
@@ -154,9 +160,9 @@ bool kg_place_labels(const kg_label_request_t *request, kg_side_t *upper, kg_lab
     int top;
 
     for (int side = 0; side < 2; side++) {
-        double x = request->knee_x[side] + request->front * request->distance;
+        double x = request->knee_x[side] + request->towards[side] * request->distance;
 
-        if (request->front < 0.0) {
+        if (request->towards[side] < 0.0) {
             x -= w;
         }
         x = kg_clamp(x, LABEL_MARGIN, fmax(LABEL_MARGIN, request->width - LABEL_MARGIN - w));

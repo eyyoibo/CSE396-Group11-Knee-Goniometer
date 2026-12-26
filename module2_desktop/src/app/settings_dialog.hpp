@@ -31,6 +31,9 @@ public:
     /** The settings with the choices of the dialog. */
     AppSettings settings() const;
 
+    /** The device settings cannot be changed now; @p reason says why. */
+    void lockDevice(const QString &reason);
+
     /** Result of sending the device settings. */
     void setDeviceStatus(const QString &text, bool failed);
 
@@ -52,6 +55,7 @@ private:
     QComboBox *leftDirection_;
     QComboBox *rightDirection_;
     QCheckBox *clamp_;
+    QPushButton *apply_;
     QLabel *deviceStatus_;
     QSpinBox *latency_;
     QComboBox *exposure_;

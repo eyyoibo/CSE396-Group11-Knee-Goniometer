@@ -52,12 +52,13 @@ Figure3DWidget::Figure3DWidget(const QString &characterFile, QWidget *parent)
 {
     setFormat(requiredFormat());
     setMinimumSize(minimumSizeHint());
-    setAccessibleName(QStringLiteral("3D figure seen from the side"));
+    setAccessibleName(QStringLiteral("3D figure"));
 
     setUpAnimation(sideChange_, 260);
     setUpAnimation(sitDown_, 420);
+    setUpAnimation(turn_, 600);
     setUpAnimation(labelChange_, 180);
-    for (QVariantAnimation *animation : {&sideChange_, &sitDown_, &labelChange_}) {
+    for (QVariantAnimation *animation : {&sideChange_, &sitDown_, &turn_, &labelChange_}) {
         connect(animation, &QVariantAnimation::valueChanged, this, [this] { update(); });
         connect(animation, &QVariantAnimation::finished, this, [this] { update(); });
     }
@@ -196,13 +197,11 @@ void Figure3DWidget::setPose(const kg_side_angles_t &angles)
     }
 }
 
-void Figure3DWidget::setCameraKnee(kg_side_t side, double kneeDeg)
+void Figure3DWidget::setCameraKnees(double leftDeg, double rightDeg)
 {
-    const bool shown = (side == KG_LEFT || side == KG_RIGHT) && std::isfinite(kneeDeg);
-    const kg_side_t newSide = shown ? side : KG_SIDE_NONE;
-    if (newSide != cameraSide_ || (shown && kneeDeg != cameraKnee_)) {
-        cameraSide_ = newSide;
-        cameraKnee_ = kneeDeg;
+    const double values[2] = {leftDeg, rightDeg};
+    if (std::memcmp(values, cameraKnee_, sizeof(values)) != 0) {
+        std::copy(values, values + 2, cameraKnee_);
         update();
     }
 }
@@ -242,6 +241,21 @@ void Figure3DWidget::setSitting(bool sitting)
     if (isVisible()) {
         sitDown_.setStartValue(from);
         sitDown_.start();
+    }
+    update();
+}
+
+void Figure3DWidget::setFromFront(bool front)
+{
+    if (front == front_) {
+        return;
+    }
+    const double from = 1.0 - progress(turn_); // as in setSitting()
+    front_ = front;
+    turn_.stop();
+    if (isVisible()) {
+        turn_.setStartValue(from);
+        turn_.start();
     }
     update();
 }
@@ -294,6 +308,7 @@ Figure3DWidget::Picture Figure3DWidget::picture(kg_side_t nearSide, const kg_rig
 {
     const double part = progress(sitDown_);
     const double seated = sitting_ ? part : 1.0 - part;
+    const double turn = front_ ? progress(turn_) : 1.0 - progress(turn_);
     Picture result;
     const auto at = [&](int joint) {
         const kg_picture_point_t p = kg_side_camera_project(&result.view.camera, pose.joint[joint]);
@@ -303,10 +318,14 @@ Figure3DWidget::Picture Figure3DWidget::picture(kg_side_t nearSide, const kg_rig
     result.view.rig = &rig_;
     result.view.pose = &pose;
     result.view.cameraPose = cameraPose;
-    result.view.cameraSide = cameraSide_;
+    for (int side = 0; side < 2; side++) {
+        result.view.cameraLeg[side] = std::isfinite(cameraKnee_[side]);
+    }
     result.view.nearSide = nearSide;
     result.view.stool = seated;
-    kg_side_camera_init(&result.view.camera, &rig_, &pose, nearSide, seated, zoom_, width(),
+    result.view.turn = turn;
+    result.front = turn >= 0.5;
+    kg_side_camera_init(&result.view.camera, &rig_, &pose, nearSide, turn, seated, zoom_, width(),
                         height());
     for (int side = 0; side < 2; side++) {
         result.hip[side] = at(KG_JOINT_THIGH_L + side);
@@ -326,12 +345,16 @@ void Figure3DWidget::paintGL()
     const double part = progress(sitDown_);
     kg_rig_pose_t pose;
     kg_rig_pose_t cameraPose;
-    const bool hasCamera = cameraSide_ != KG_SIDE_NONE;
+    const bool hasCamera = std::isfinite(cameraKnee_[0]) || std::isfinite(cameraKnee_[1]);
 
     kg_rig_pose(&rig_, &angles_, sitting_ ? part : 1.0 - part, &pose);
     if (hasCamera) {
         cameraPose = pose;
-        kg_rig_bend_knee(&rig_, &cameraPose, cameraSide_, cameraKnee_);
+        for (int side = 0; side < 2; side++) {
+            if (std::isfinite(cameraKnee_[side])) {
+                kg_rig_bend_knee(&rig_, &cameraPose, kg_side_t(side), cameraKnee_[side]);
+            }
+        }
     }
     const kg_rig_pose_t *camera = hasCamera ? &cameraPose : nullptr;
     const double change = progress(sideChange_);
@@ -367,9 +390,15 @@ void Figure3DWidget::paintOverlay(QPainter &painter, const Picture &picture, dou
 
     painter.setFont(font());
     painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-    painter.setOpacity(opacity);
-    paintArc(painter, picture, 1 - nearSide);
-    paintArc(painter, picture, nearSide);
+    // While the camera goes round, the labels go to their new places unseen. The knee
+    // bends in the depth when it is seen from the front, so there is no arc to draw.
+    const double turn = picture.view.turn;
+    painter.setOpacity(opacity * std::max(0.0, 1.0 - 2.0 * turn));
+    if (turn < 0.5) {
+        paintArc(painter, picture, 1 - nearSide);
+        paintArc(painter, picture, nearSide);
+    }
+    painter.setOpacity(opacity * std::abs(1.0 - 2.0 * turn));
     paintLabels(painter, picture);
     painter.setOpacity(1.0);
     paintMessage(painter);
@@ -435,15 +464,18 @@ void Figure3DWidget::paintLabels(QPainter &painter, const Picture &picture)
         request.knee_x[side] = picture.knee[side].x();
         request.knee_y[side] = picture.knee[side].y();
         request.shown[side] = std::isfinite(label_[side]);
+        // Somebody who stands opposite has the left knee on the right.
+        const int right = picture.front ? KG_LEFT : KG_RIGHT;
+        request.towards[side] = (picture.front ? side : int(picture.view.nearSide)) == right ? 1.0
+                                                                                            : -1.0;
     }
-    request.front = picture.view.nearSide == KG_RIGHT ? 1.0 : -1.0;
     request.distance = std::clamp(0.135 * picture.metre, 15.0, 90.0) * 1.2 + 14.0;
     request.label_width = metrics.horizontalAdvance(QStringLiteral("R 888°")) + 2.0 * padding;
     request.label_height = metrics.height() + 0.5 * padding;
     for (int side = 0; side < 2; side++) {
         // A shank that points forwards would be under the label: go above it.
         const QPointF shank = picture.ankle[side] - picture.knee[side];
-        const double level = request.front * shank.x() / std::max(1.0, std::hypot(shank.x(),
+        const double level = request.towards[side] * shank.x() / std::max(1.0, std::hypot(shank.x(),
                                                                                   shank.y()));
         request.knee_y[side] -= std::clamp((level - 0.35) / 0.45, 0.0, 1.0)
                                 * (0.5 * request.label_height + 0.09 * picture.metre + 4.0);
@@ -467,7 +499,7 @@ void Figure3DWidget::paintLabels(QPainter &painter, const Picture &picture)
         }
         const QRectF rect(box[side].x, box[side].y, box[side].width, box[side].height);
         const QPointF knee = picture.knee[side];
-        const QPointF end(request.front > 0.0 ? rect.left() : rect.right(), rect.center().y());
+        const QPointF end(request.towards[side] > 0.0 ? rect.left() : rect.right(), rect.center().y());
         const double reach = std::hypot(end.x() - knee.x(), end.y() - knee.y());
         QColor color = kSideColor[side];
 

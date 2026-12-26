@@ -21,6 +21,9 @@ public:
     void setFrame(const PoseFramePtr &frame);
     /** Removes the picture and shows a text. */
     void setText(const QString &text);
+    const QString &text() const { return text_; }
+    /** Which camera this is, in the upper left corner; empty with only one. */
+    void setCaption(const QString &caption);
     /** A line below the picture, for example "Nobody in the picture". */
     void setNote(const QString &note);
 
@@ -34,6 +37,7 @@ private:
     PoseFramePtr frame_; ///< Owns the pixels that are drawn
     QString text_;
     QString note_;
+    QString caption_;
 };
 
 #endif // KG_DESKTOP_APP_PICTURE_VIEW_HPP

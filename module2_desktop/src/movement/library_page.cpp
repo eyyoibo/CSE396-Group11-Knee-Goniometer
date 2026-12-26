@@ -53,8 +53,8 @@ LibraryPage::LibraryPage(MovementStore *store, const QString &characterFile, QWi
       figure_(new MovementFigure(tr("How it is done"), characterFile, true)), name_(plainLabel()),
       description_(plainLabel()), facts_(plainLabel()),
       try_(button(tr("Try it"), tr("Do this movement and get points"), "tryIt")),
-      edit_(button(tr("Edit text..."), tr("Change the name and the description"), "editText")),
-      remove_(button(tr("Delete..."), tr("Delete this movement for good"), "deleteMovement"))
+      edit_(button(tr("Edit text..."), QString(), "editText")),
+      remove_(button(tr("Delete..."), QString(), "deleteMovement"))
 {
     auto *record = button(tr("Record new"), tr("Do a movement yourself and keep it here"),
                           "recordNew");
@@ -185,6 +185,10 @@ void LibraryPage::showChosen()
     try_->setEnabled(movement != nullptr);
     edit_->setEnabled(own);
     remove_->setEnabled(own);
+    const QString fixed = tr("The example belongs to the program and stays as it is");
+    edit_->setToolTip(own || movement == nullptr ? tr("Change the name and the description")
+                                                 : fixed);
+    remove_->setToolTip(own || movement == nullptr ? tr("Delete this movement for good") : fixed);
     if (movement == nullptr) {
         name_->clear();
         description_->setText(tr("No movement has this text."));

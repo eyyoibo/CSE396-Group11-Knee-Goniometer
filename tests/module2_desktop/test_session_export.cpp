@@ -40,7 +40,7 @@ QByteArray read(const QString &path)
 }
 
 /** Squats at 50 Hz with a pause of 4 s after 8 s; the camera sees the left leg. */
-Session record(const QString &folder, uint32_t rows, bool camera)
+Session record(const QString &folder, uint32_t rows, bool camera, bool two = false)
 {
     Recorder recorder;
     RecordingOptions options;
@@ -53,7 +53,11 @@ Session record(const QString &folder, uint32_t rows, bool camera)
     if (camera) {
         options.device = DeviceSettings{ "COM5", 50, 1000, 1.0, 1, -1, false };
         options.camera =
-            CameraSettings{ "Camera 0", "Left", 80, "Medium", "Locked", "Default", 0 };
+            CameraSettings{ "Camera 0", "Left", 80, "Medium", "Locked", "Default", 0, {} };
+    }
+    if (two) {
+        options.camera->secondSource = "Camera 2";
+        options.twoCameras = true;
     }
     CHECK(recorder.start(options));
     for (uint32_t i = 0; i < rows; i++) {
@@ -67,7 +71,9 @@ Session record(const QString &folder, uint32_t rows, bool camera)
                                 static_cast<int32_t>(left / 0.018),
                                 static_cast<int32_t>(right / 0.018), left, right,
                                 camera ? KG_LEFT : KG_SIDE_NONE, seen ? left + error_deg : kNaN,
-                                seen ? 8.0 : kNaN, camera ? 0.93 : kNaN, seen }));
+                                seen ? 8.0 : kNaN, camera ? 0.93 : kNaN, seen },
+                              two ? kg_session_camera_t{ KG_RIGHT, right - 1.0, kNaN, 0.8, true }
+                                  : kNoCamera));
     }
     CHECK(recorder.stop().has_value());
     auto session = loadSession(recorder.path(), &error);
@@ -209,6 +215,37 @@ void testWorkbook(const Session &session, const QString &folder)
     CHECK(agreement.count("<c:ser>") == 4 && agreement.contains("Data!$O$2:$O$1001"));
 }
 
+/** The second camera has its own columns, curve and pairs. */
+void testTwoCameras(const Session &session, const QString &folder)
+{
+    const kg_session_summary_t &s = session.summary();
+    CHECK(session.table.twoCameras() && session.info.camera->secondSource == "Camera 2");
+    CHECK(s.camera_pairs[KG_LEFT] > 900 && s.camera_pairs[KG_RIGHT] == 1000);
+    CHECK(s.agreement.n == s.camera_pairs[KG_LEFT] + s.camera_pairs[KG_RIGHT]);
+
+    const ChartSpec angles = angleChart(session);
+    CHECK(angles.series.size() == 4 && angles.series[3].name == "Camera 2");
+    CHECK_NEAR(angles.series[3].y[10], session.table.rightAngle[10] - 1.0, 0.001);
+    const auto pairs = blandAltmanChart(session);
+    CHECK(pairs && pairs->series.size() == 2 && pairs->series[1].x.size() == 1000);
+
+    const QByteArray text = read(run(session, options(ExportFormat::Txt, true, folder)).files[0]);
+    CHECK(text.contains("camera2_angle (deg)") && text.contains("Second source (other leg)"));
+
+    const ExportResult result = run(session, options(ExportFormat::Xlsx, false, folder));
+    const QString book = unpack(result.files.value(0), folder + "/unpacked");
+    if (book.isEmpty()) {
+        return;
+    }
+    const QByteArray data = read(book + "/xl/worksheets/sheet1.xml");
+    const QByteArray chart = read(book + "/xl/charts/chart1.xml");
+    const QByteArray agreement = read(book + "/xl/charts/chart2.xml");
+    CHECK(data.contains(">camera2_side<") && data.contains(">camera 2 - encoder (deg)<"));
+    CHECK(data.contains("<c r=\"W2\"") && data.contains("<c r=\"P2\""));
+    CHECK(chart.count("<c:ser>") == 4 && chart.contains("Data!$U$2:$U$1001"));
+    CHECK(agreement.count("<c:ser>") == 5 && agreement.contains("Data!$W$2:$W$1001"));
+}
+
 void testGraphs(const Session &session, const QString &folder)
 {
     const ExportResult result = run(session, options(ExportFormat::Csv, true, folder));
@@ -345,6 +382,7 @@ int main(int argc, char **argv)
     testText(session, newFolder("txt"));
     testWorkbook(session, newFolder("xlsx"));
     testGraphs(session, newFolder("graphs"));
+    testTwoCameras(record(newFolder("two"), 1000, true, true), newFolder("two export"));
     testWithoutCamera(record(newFolder("no camera"), 200, false), newFolder("plain"));
     testEmptyAndErrors(newFolder("empty"), newFolder("errors"));
     testTemporaryFolder(session, newFolder("temporary"));

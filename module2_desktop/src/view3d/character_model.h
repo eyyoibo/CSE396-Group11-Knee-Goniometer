@@ -68,6 +68,7 @@ enum {
     KG_MUSCLE_GLUTEUS,
     KG_MUSCLE_BICEPS,
     KG_MUSCLE_DELTOID,
+    KG_SHAPE_GIRDLE, /**< No muscle: how far the shoulder blade has turned with a raised arm */
     KG_MUSCLE_COUNT
 };
 

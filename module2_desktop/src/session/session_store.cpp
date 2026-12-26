@@ -142,10 +142,15 @@ DeviceSettings deviceFromJson(const QJsonObject &json)
 
 QJsonObject cameraToJson(const CameraSettings &camera)
 {
-    return { { "source", camera.source },       { "leg", camera.leg },
-             { "latencyMs", camera.latencyMs }, { "smoothing", camera.smoothing },
-             { "exposure", camera.exposure },   { "backend", camera.backend },
-             { "rotation", camera.rotation } };
+    QJsonObject json{ { "source", camera.source },       { "leg", camera.leg },
+                      { "latencyMs", camera.latencyMs }, { "smoothing", camera.smoothing },
+                      { "exposure", camera.exposure },   { "backend", camera.backend },
+                      { "rotation", camera.rotation } };
+
+    if (!camera.secondSource.isEmpty()) {
+        json["secondSource"] = camera.secondSource;
+    }
+    return json;
 }
 
 CameraSettings cameraFromJson(const QJsonObject &json)
@@ -153,7 +158,7 @@ CameraSettings cameraFromJson(const QJsonObject &json)
     return { json["source"].toString(),   json["leg"].toString(),
              json["latencyMs"].toInt(),   json["smoothing"].toString(),
              json["exposure"].toString(), json["backend"].toString(),
-             json["rotation"].toInt() };
+             json["rotation"].toInt(),  json["secondSource"].toString() };
 }
 
 /** Fills @p info from the JSON file; false if there is no usable one. */
@@ -248,7 +253,7 @@ bool isRecording(const QString &path)
 
 /* -------------------------------------------------------------------- table */
 
-void SessionTable::append(const kg_session_row_t &row)
+void SessionTable::append(const kg_session_row_t &row, const kg_session_camera_t *second)
 {
     timestampMs.push_back(row.timestamp_ms);
     seq.push_back(row.seq);
@@ -261,13 +266,25 @@ void SessionTable::append(const kg_session_row_t &row)
     cameraAnkle.push_back(row.camera_ankle);
     visibility.push_back(row.visibility);
     valid.push_back(row.valid ? 1.0 : 0.0);
+    if (second != nullptr) {
+        secondSide.push_back(second->side);
+        secondAngle.push_back(second->angle);
+        secondAnkle.push_back(second->ankle);
+        secondVisibility.push_back(second->visibility);
+        secondValid.push_back(second->valid ? 1.0 : 0.0);
+    }
 }
 
 kg_session_columns_t SessionTable::columns() const
 {
+    const bool two = twoCameras();
+
     return { rows(),           timestampMs.data(), seq.data(),        leftCount.data(),
              rightCount.data(), leftAngle.data(),  rightAngle.data(), cameraSide.data(),
-             cameraAngle.data(), cameraAnkle.data(), visibility.data(), valid.data() };
+             cameraAngle.data(), cameraAnkle.data(), visibility.data(), valid.data(),
+             two ? secondSide.data() : nullptr, two ? secondAngle.data() : nullptr,
+             two ? secondAnkle.data() : nullptr, two ? secondVisibility.data() : nullptr,
+             two ? secondValid.data() : nullptr };
 }
 
 /* ----------------------------------------------------------------- sessions */
@@ -317,7 +334,8 @@ std::optional<Session> loadSession(const QString &csvPath, QString *error)
         return std::nullopt;
     }
     while (kg_session_reader_next(&reader, &row)) {
-        session.table.append(row);
+        session.table.append(row, reader.columns == KG_SESSION_CSV_TWO_CAMERAS ? &reader.second
+                                                                               : nullptr);
     }
     session.damagedRows = reader.damaged;
     session.info = readInfo(QFileInfo(csvPath).absoluteFilePath());
@@ -325,8 +343,8 @@ std::optional<Session> loadSession(const QString &csvPath, QString *error)
     const kg_session_columns_t columns = session.table.columns();
     kg_session_summary_t summary;
     session.seconds.resize(columns.count);
-    session.encoder.resize(columns.count);
-    session.camera.resize(columns.count);
+    session.encoder.resize(kg_session_pair_count(&columns));
+    session.camera.resize(kg_session_pair_count(&columns));
     kg_session_time(&columns, session.seconds.data());
     kg_session_pairs(&columns, session.encoder.data(), session.camera.data());
     kg_session_summary(&columns, session.encoder.data(), session.camera.data(), &summary);

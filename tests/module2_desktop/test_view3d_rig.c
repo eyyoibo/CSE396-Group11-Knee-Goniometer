@@ -178,8 +178,11 @@ static double drawn_turn(const kg_rig_pose_t *pose, int joint)
     vertex.position[1] = (float)rig.bind[joint].y;
     vertex.position[2] = (float)rig.bind[joint].z;
     a = drawn(pose, &vertex);
-    CHECK_NEAR(kg_vec3_length(kg_vec3_sub(a, kg_vec3(0.0, pose->joint[joint].y,
-                                                     pose->joint[joint].z))), 0.0, 1e-5);
+    /* sideways only a raised arm moves, and only towards the body */
+    CHECK_NEAR(a.y, pose->joint[joint].y, 1e-5);
+    CHECK_NEAR(a.z, pose->joint[joint].z, 1e-5);
+    CHECK(joint >= KG_JOINT_UPPER_ARM_L || fabs(a.x) < 1e-5);
+    CHECK(fabs(a.x) <= KG_GIRDLE_IN + KG_CAP_IN + 1e-5);
     vertex.position[1] += 1.0f;
     b = drawn(pose, &vertex);
     return atan2(b.z - a.z, b.y - a.y) * KG_DEG_PER_RAD;
@@ -291,6 +294,8 @@ static void test_floor_and_picture(void)
         kg_side_angles_t angles = squat(wave);
         kg_rig_pose_t pose;
 
+        const double turn = abs(run % 80 - 40) / 40.0; /* the camera goes to the front and back */
+
         /* From two legs to a lunge and a raised knee, arms up to the front. */
         angles.hip[0] += 45.0 * t;
         angles.knee[0] += 20.0 * t;
@@ -301,11 +306,12 @@ static void test_floor_and_picture(void)
         for (int s = 0; s < 5; s++) {
             kg_side_camera_t camera;
 
-            kg_side_camera_init(&camera, &rig, &pose, run % 2 ? KG_LEFT : KG_RIGHT, 0.0, 1.0,
+            kg_side_camera_init(&camera, &rig, &pose, run % 2 ? KG_LEFT : KG_RIGHT, turn, 0.0, 1.0,
                                 sizes[s][0], sizes[s][1]);
             margin = fmax(margin, outside(&pose, &camera) / camera.height);
             if (run > 0) {
-                jump = fmax(jump, fabs(camera.eye.x / before[s].eye.x + 1.0));
+                jump = fmax(jump, fabs(hypot(camera.eye.x, camera.eye.z)
+                                           / hypot(before[s].eye.x, before[s].eye.z) - 1.0));
             }
             before[s] = camera;
         }
@@ -314,7 +320,7 @@ static void test_floor_and_picture(void)
            floor_error, -margin, 100.0 * jump);
     CHECK(floor_error < 0.003);
     CHECK(margin < -0.005);
-    CHECK(jump < 0.05); /* the side changes with every pose, so the ratio is about -1 */
+    CHECK(jump < 0.12); /* the distance; the side changes with every pose */
 
     /* The distance is the same for a standing and a squatting person. */
     {
@@ -327,8 +333,8 @@ static void test_floor_and_picture(void)
 
         kg_rig_pose(&rig, &up, 0.0, &standing);
         kg_rig_pose(&rig, &down, 0.0, &deep);
-        kg_side_camera_init(&a, &rig, &standing, KG_RIGHT, 0.0, 1.0, 460, 560);
-        kg_side_camera_init(&b, &rig, &deep, KG_RIGHT, 0.0, 1.0, 460, 560);
+        kg_side_camera_init(&a, &rig, &standing, KG_RIGHT, 0.0, 0.0, 1.0, 460, 560);
+        kg_side_camera_init(&b, &rig, &deep, KG_RIGHT, 0.0, 0.0, 1.0, 460, 560);
         CHECK_NEAR(a.eye.x, b.eye.x, 1e-9);
         CHECK_NEAR(a.eye.y, b.eye.y, 1e-9);
         CHECK(a.eye.x < -3.0); /* on the right side of the person */
@@ -359,7 +365,7 @@ static void test_sitting(void)
         CHECK_NEAR(pose.joint[KG_JOINT_PELVIS].z, 0.0, 0.003);
         CHECK(lowest_leg(&pose) > -0.001);
         CHECK(pose.stool_height > 0.3 && pose.stool_height < 0.6);
-        kg_side_camera_init(&camera, &rig, &pose, KG_LEFT, 1.0, 1.0, 300, 700);
+        kg_side_camera_init(&camera, &rig, &pose, KG_LEFT, knee / 110.0, 1.0, 1.0, 300, 700);
         CHECK(outside(&pose, &camera) < 0.0);
         last_y = pose.joint[KG_JOINT_PELVIS].y;
     }
@@ -402,7 +408,7 @@ static void test_camera(void)
         const kg_vec3_t toe = pose.joint[KG_JOINT_TOE_L + side];
         kg_picture_point_t knee;
 
-        kg_side_camera_init(&camera, &rig, &pose, (kg_side_t)side, 0.0, 1.0, 640, 480);
+        kg_side_camera_init(&camera, &rig, &pose, (kg_side_t)side, 0.0, 0.0, 1.0, 640, 480);
         knee = kg_side_camera_project(&camera, near_knee);
         CHECK(knee.scale > kg_side_camera_project(&camera, far_knee).scale);
         /* With the right leg near, the person looks to the right. */
@@ -410,6 +416,16 @@ static void test_camera(void)
                > kg_side_camera_project(&camera, pose.joint[KG_JOINT_FOOT_L + side]).x)
               == (side == KG_RIGHT));
         CHECK_NEAR(asin(-camera.ahead.y) * KG_DEG_PER_RAD, 3.0, 1.0);
+
+        /* From the front, whichever side was near: the left knee on the right. */
+        {
+            kg_side_camera_t front;
+
+            kg_side_camera_init(&front, &rig, &pose, (kg_side_t)side, 1.0, 0.0, 1.0, 640, 480);
+            CHECK(kg_side_camera_project(&front, pose.joint[KG_JOINT_SHANK_L]).x
+                  > kg_side_camera_project(&front, pose.joint[KG_JOINT_SHANK_R]).x + 10.0);
+            CHECK(front.eye.z > 3.0 && fabs(front.eye.x) < 1e-9);
+        }
 
         /* The matrix of the graphics card says the same. */
         kg_side_camera_matrix(&camera, m);
@@ -428,7 +444,7 @@ static void test_camera(void)
         }
 
         /* Zoom: the knee gets larger and stays in the picture. */
-        kg_side_camera_init(&closer, &rig, &pose, (kg_side_t)side, 0.0, 99.0, 640, 480);
+        kg_side_camera_init(&closer, &rig, &pose, (kg_side_t)side, 0.0, 0.0, 99.0, 640, 480);
         CHECK_NEAR(kg_side_camera_project(&closer, near_knee).scale / knee.scale, 3.0, 0.01);
         CHECK(fabs(kg_side_camera_project(&closer, near_knee).x - 320.0) < 200.0);
     }
@@ -462,7 +478,8 @@ static void test_labels(void)
         kg_label_box_t box[2];
         bool exchanged;
 
-        request.front = (i / 10000) % 2 ? 1.0 : -1.0;
+        request.towards[0] = (i / 10000) % 2 ? 1.0 : -1.0;
+        request.towards[1] = i / 20000 ? -request.towards[0] : request.towards[0];
         request.knee_x[0] = 230.0 + 240.0 * sin(1.31 * t);
         request.knee_y[0] = 150.0 + 160.0 * sin(2.17 * t);
         request.knee_x[1] = 230.0 + 240.0 * sin(1.13 * t + 1.0);
@@ -490,6 +507,7 @@ static void test_labels(void)
 
     /* Knees at the same place that tremble do not make the labels change places. */
     upper = KG_LEFT;
+    request.towards[0] = request.towards[1] = 1.0;
     for (int i = 0; i < 100; i++) {
         kg_label_box_t box[2];
 
@@ -586,6 +604,23 @@ static void test_shoulder(void)
                kg_vec3_length(kg_vec3_sub(low.joint[KG_JOINT_FOREARM_L],
                                           low.joint[KG_JOINT_UPPER_ARM_L])),
                1e-9);
+
+    /* seen from the front both shoulders move inwards by the same amount, the cap the most */
+    angles.shoulder[KG_RIGHT] = 160.0;
+    kg_rig_pose(&rig, &angles, 0.0, &high);
+    for (int side = 0; side < 2; side++) {
+        const float x = side == KG_LEFT ? 0.2f : -0.2f;
+        kg_model_vertex_t cap = { .position = { x, 1.50f, 0.0f }, .weight = { 255 } };
+        kg_model_vertex_t arm = { .position = { x, 1.10f, 0.0f }, .weight = { 255 } };
+
+        cap.joint[0] = arm.joint[0] = (uint8_t)(KG_JOINT_UPPER_ARM_L + side);
+        CHECK_NEAR(fabs(drawn(&low, &cap).x), 0.2, 1e-6);
+        CHECK(fabs(drawn(&high, &arm).x) < 0.2 - 0.8 * KG_GIRDLE_IN);
+        CHECK(fabs(drawn(&high, &cap).x) < fabs(drawn(&high, &arm).x) - 0.8 * KG_CAP_IN);
+        CHECK(drawn(&high, &cap).x * x > 0.0);
+        cap.joint[0] = arm.joint[0] = KG_JOINT_CHEST;
+        CHECK_NEAR(fabs(drawn(&high, &cap).x), 0.2, 1e-6);
+    }
 }
 
 static void test_all(const char *name, const uint8_t *data, size_t size)

@@ -34,6 +34,9 @@ struct AppSettings {
     DeviceSettings device; ///< The port in it is not used
 
     /* camera */
+    static constexpr int kSimulated = -1;
+    static constexpr int kNoCamera = -2;
+    int secondCamera = kNoCamera; ///< Index of the camera for the other leg
     kg_vision::SideMode leg = kg_vision::SideMode::Auto;
     Smoothing smoothing = Smoothing::Medium;
     int latencyMs = 0;
@@ -44,6 +47,7 @@ struct AppSettings {
 
     /* view */
     bool show3D = false;
+    bool fromFront = false; ///< The figure from the front instead of the side
     bool sitting = false;
     bool kneesFromEncoders = true;
     bool showPicture = true;

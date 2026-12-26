@@ -39,6 +39,7 @@ struct CameraSettings {
     QString exposure;
     QString backend;
     int rotation = 0;  /**< Degrees clockwise             */
+    QString secondSource; /**< Empty with one camera; it measures the other leg */
 };
 
 /** One line of a session list. */
@@ -60,10 +61,14 @@ struct SessionInfo {
 struct SessionTable {
     std::vector<double> timestampMs, seq, leftCount, rightCount, leftAngle, rightAngle, cameraSide,
         cameraAngle, cameraAnkle, visibility, valid;
+    /** Empty without a second camera. */
+    std::vector<double> secondSide, secondAngle, secondAnkle, secondVisibility, secondValid;
 
     size_t rows() const { return seq.size(); }
-    void append(const kg_session_row_t &row);
+    /** @param second Empty if the file has no second camera. */
+    void append(const kg_session_row_t &row, const kg_session_camera_t *second);
     kg_session_columns_t columns() const;
+    bool twoCameras() const { return !secondSide.empty(); }
 };
 
 /** A loaded session. info.summary is always set, computed from the table. */
@@ -72,7 +77,8 @@ struct Session {
     SessionTable table;
     std::vector<double> seconds;       /**< Since the first row              */
     std::vector<double> encoder;       /**< kg_session_pairs(): knee angle   */
-    std::vector<double> camera;        /**< of the leg the camera measured   */
+    std::vector<double> camera;        /**< of the leg the camera measured;
+                                            the rows of a second camera follow */
     size_t damagedRows = 0;            /**< Left out                         */
 
     const kg_session_summary_t &summary() const { return *info.summary; }

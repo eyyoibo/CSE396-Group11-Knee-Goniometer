@@ -65,6 +65,7 @@ namespace chart_colors {
 inline const QColor left{0x1A, 0xA3, 0xD9};
 inline const QColor right{0xD9, 0x82, 0x2B};
 inline const QColor camera{0xE0, 0x50, 0x8C}; /**< Drawn dashed. */
+inline const QColor camera2{0x7D, 0x6B, 0xE8}; /**< The second camera, dashed too. */
 } // namespace chart_colors
 
 /** Where the data are on the paper: for a crosshair on top of the chart. */

@@ -59,7 +59,9 @@ std::unique_ptr<QFileDevice> Recorder::createFile(const QString &path, QString *
 
 bool Recorder::start(const RecordingOptions &options)
 {
-    static const QByteArray header = KG_SESSION_CSV_HEADER "\r\n";
+    const QByteArray header =
+        options.twoCameras ? QByteArray(KG_SESSION_CSV_HEADER KG_SESSION_CSV_SECOND_HEADER "\r\n")
+                           : QByteArray(KG_SESSION_CSV_HEADER "\r\n");
     const QString task = options.task.simplified().left(kMaxTask).trimmed();
     const QString subject = options.profileCode.simplified();
 
@@ -69,6 +71,7 @@ bool Recorder::start(const RecordingOptions &options)
     }
     error_.clear();
     rows_ = 0;
+    twoCameras_ = options.twoCameras;
     info_ = SessionInfo();
     info_.hasMetadata = true;
     info_.profileId = options.profileId;
@@ -98,9 +101,9 @@ bool Recorder::start(const RecordingOptions &options)
     return true;
 }
 
-bool Recorder::append(const kg_session_row_t &row)
+bool Recorder::append(const kg_session_row_t &row, const kg_session_camera_t &second)
 {
-    char line[KG_SESSION_CSV_ROW_MAX + 2];
+    char line[2 * KG_SESSION_CSV_ROW_MAX + 2];
 
     if (!isRecording()) {
         return false;
@@ -108,6 +111,10 @@ bool Recorder::append(const kg_session_row_t &row)
     if (kg_session_csv_row(&row, KG_SESSION_CSV_DESKTOP_DECIMALS, line, KG_SESSION_CSV_ROW_MAX)
         != KG_OK) {
         return false; // an absurd angle that does not fit into a row
+    }
+    char *end = line + qstrlen(line);
+    if (twoCameras_ && kg_session_csv_second(&second, end, KG_SESSION_CSV_ROW_MAX) != KG_OK) {
+        return false;
     }
     const qint64 length = static_cast<qint64>(qstrlen(line)) + 2;
     line[length - 2] = '\r';

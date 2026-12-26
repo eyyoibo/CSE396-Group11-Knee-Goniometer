@@ -33,6 +33,14 @@ void PictureView::setText(const QString &text)
     update();
 }
 
+void PictureView::setCaption(const QString &caption)
+{
+    if (caption != caption_) {
+        caption_ = caption;
+        update();
+    }
+}
+
 void PictureView::setNote(const QString &note)
 {
     if (note != note_) {
@@ -59,6 +67,16 @@ void PictureView::paintEvent(QPaintEvent *)
     } else {
         p.setPen(theme::muted);
         p.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap, text_);
+    }
+    if (!caption_.isEmpty()) {
+        const QRect line = p.fontMetrics()
+                               .boundingRect(noteArea, Qt::AlignLeft | Qt::AlignTop, caption_)
+                               .adjusted(0, 0, 12, 6);
+        QColor back = theme::stage;
+        back.setAlpha(210);
+        p.fillRect(line, back);
+        p.setPen(theme::text);
+        p.drawText(line, Qt::AlignCenter, caption_);
     }
     if (!note_.isEmpty()) {
         const QRect lines = p.fontMetrics().boundingRect(

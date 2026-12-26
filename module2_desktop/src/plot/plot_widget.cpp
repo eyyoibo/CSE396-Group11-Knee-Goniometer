@@ -111,6 +111,20 @@ std::pair<double, double> PlotWidget::shownYRange() const
     return {layout_.yMin, layout_.yMax};
 }
 
+void PlotWidget::setEmptyText(const QString &text)
+{
+    emptyText_ = text;
+    update();
+}
+
+bool PlotWidget::isEmpty() const
+{
+    return std::all_of(spec_.series.begin(), spec_.series.end(), [](const ChartSeries &series) {
+        return std::none_of(series.y.begin(), series.y.end(),
+                            [](double value) { return std::isfinite(value); });
+    });
+}
+
 void PlotWidget::paintEvent(QPaintEvent *)
 {
     QElapsedTimer timer;
@@ -123,6 +137,11 @@ void PlotWidget::paintEvent(QPaintEvent *)
     layout_ = paintChart(painter, QRectF(rect()), spec_, theme_);
     if (automatic) {
         spec_.yRange.reset(); // the spec stays as the caller made it
+    }
+    if (!emptyText_.isEmpty() && isEmpty()) {
+        painter.setPen(theme_.muted);
+        painter.setFont(font());
+        painter.drawText(layout_.plot, Qt::AlignCenter | Qt::TextWordWrap, emptyText_);
     }
     if (mouse_ && layout_.plot.contains(*mouse_)) {
         paintCursor(painter);

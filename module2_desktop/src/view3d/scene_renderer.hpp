@@ -31,8 +31,9 @@ struct SceneView {
     const kg_rig_t *rig = nullptr;
     const kg_rig_pose_t *pose = nullptr;
     const kg_rig_pose_t *cameraPose = nullptr; ///< Pose with the camera's knee, or nullptr
-    kg_side_t cameraSide = KG_LEFT;
+    bool cameraLeg[2] = {false, false}; ///< The legs of it that are drawn
     kg_side_t nearSide = KG_RIGHT;
+    double turn = 0.0; ///< 0 = from the side, 1 = from the front
     kg_side_camera_t camera{};
     double stool = 0.0; ///< 0 = no stool, 1 = completely there
 };
@@ -104,7 +105,7 @@ private:
     void drawFloor(const SceneView &view, QSize size);
     void drawBody(const SceneView &view, QSize size);
     void drawStool(const SceneView &view);
-    void drawCameraLeg(const SceneView &view);
+    void drawCameraLegs(const SceneView &view);
     void layOver(GLuint texture, GLuint target, QSize size, float opacity, bool image);
     void restoreState();
 

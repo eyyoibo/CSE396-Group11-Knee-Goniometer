@@ -340,6 +340,7 @@ static void tense_muscles(const kg_rig_t *rig, const kg_side_angles_t *angles, d
         tension[KG_MUSCLE_GLUTEUS] = 0.6 * rise(-hip, 5.0, 30.0) - 0.5 * rise(hip, 30.0, 110.0);
         tension[KG_MUSCLE_BICEPS] = rise(angles->elbow[side], 20.0, 110.0);
         tension[KG_MUSCLE_DELTOID] = rise(fabs(angles->shoulder[side]), 20.0, 100.0);
+        tension[KG_SHAPE_GIRDLE] = rise(angles->shoulder[side], 60.0, 170.0);
         for (int i = 0; i < KG_MUSCLE_COUNT; i++) {
             pose->tension[i][side] = (float)kg_clamp(tension[i], -0.5, 1.0);
         }
@@ -484,10 +485,13 @@ void kg_rig_skin(const kg_rig_t *rig, const kg_rig_pose_t *pose, float skin[KG_J
     for (int j = 0; j < KG_JOINT_COUNT; j++) {
         const kg_vec3_t shift = kg_vec3_sub(pose->joint[j], turned(rig->bind[j], pose->turn[j]));
 
-        skin[j][0] = (float)cos(pose->turn[j]);
-        skin[j][1] = (float)sin(pose->turn[j]);
-        skin[j][2] = (float)shift.y;
-        skin[j][3] = (float)shift.z;
+        const double c = cos(0.5 * pose->turn[j]);
+        const double s = sin(0.5 * pose->turn[j]);
+
+        skin[j][0] = (float)c;
+        skin[j][1] = (float)s;
+        skin[j][2] = (float)(c * shift.y + s * shift.z);
+        skin[j][3] = (float)(c * shift.z - s * shift.y);
     }
 }
 
@@ -496,15 +500,30 @@ kg_vec3_t kg_rig_vertex(const float skin[KG_JOINT_COUNT][4],
 {
     const int side = vertex->position[0] > 0.0f ? KG_LEFT : KG_RIGHT;
     const double swell = vertex->swell / 255.0 * KG_MODEL_SWELL * tension[vertex->muscle][side];
-    const double x = vertex->position[0] + swell * vertex->normal[0];
+    double x = vertex->position[0] + swell * vertex->normal[0];
     const double y = vertex->position[1] + swell * vertex->normal[1];
     const double z = vertex->position[2] + swell * vertex->normal[2];
+    const double cap =
+        kg_clamp((vertex->position[1] - KG_CAP_LOW) / (KG_CAP_HIGH - KG_CAP_LOW), 0.0, 1.0);
+    double arm = 0.0;
     double m[4] = { 0.0, 0.0, 0.0, 0.0 };
+    double length;
+    double c;
+    double s;
 
     for (int k = 0; k < 4; k++) {
         for (int i = 0; i < 4; i++) {
             m[i] += vertex->weight[k] / 255.0 * skin[vertex->joint[k]][i];
         }
+        if (vertex->joint[k] >= KG_JOINT_UPPER_ARM_L) {
+            arm += vertex->weight[k] / 255.0;
+        }
     }
-    return kg_vec3(x, m[0] * y - m[1] * z + m[2], m[1] * y + m[0] * z + m[3]);
+    x -= (side == KG_LEFT ? arm : -arm) * tension[KG_SHAPE_GIRDLE][side]
+         * (KG_GIRDLE_IN + KG_CAP_IN * cap * cap * (3.0 - 2.0 * cap));
+    length = m[0] * m[0] + m[1] * m[1];
+    c = (m[0] * m[0] - m[1] * m[1]) / length;
+    s = 2.0 * m[0] * m[1] / length;
+    return kg_vec3(x, c * y - s * z + (m[0] * m[2] - m[1] * m[3]) / length,
+                   s * y + c * z + (m[1] * m[2] + m[0] * m[3]) / length);
 }

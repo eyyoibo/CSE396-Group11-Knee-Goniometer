@@ -18,7 +18,7 @@
 
 #include "app/app_settings.hpp"
 #include "app/measurement.hpp"
-#include "device/camera_worker.hpp"
+#include "device/camera_set.hpp"
 #include "device/device_link.hpp"
 #include "kg/side_pose.h"
 #include "kg/zeroing.h"
@@ -68,8 +68,8 @@ public:
 public slots:
     void connectDevice();
     void disconnectDevice();
-    /** "S", "P" or "Z". */
-    void sendCommand(const QString &command);
+    /** "S", "P" or "Z"; false if the board did not get it. */
+    bool sendCommand(const QString &command);
     /** Waits until both knees keep still, then sets the zero; again = cancel. */
     void toggleZeroing();
     void toggleCamera();
@@ -102,15 +102,23 @@ private:
     void onConnectionLost();
     void dropLink();
     void followZeroing(kg_zero_state_t state);
+    void cancelZeroing();
+    /** The same position has other angles from now on: another zero, ratio, direction ... */
+    void forgetAngles();
     bool sendDeviceSettings(const DeviceSettings &settings, QString *status);
     void updateConnection();
 
     /* camera */
     void startCamera();
     void scanCameras();
-    void onCameraFrame(const PoseFramePtr &frame);
-    void onCameraFailed(const QString &message);
-    bool cameraOn() const;
+    void onCameraFrame(int slot, const PoseFramePtr &frame);
+    void onCameraFailed(int slot, const QString &message);
+    void onCameraOpened(int slot, const QString &info);
+    /** One or two pictures and curves, as chosen in the camera panel. */
+    void showSecondCamera();
+    bool cameraOn() const { return cameras_->isRunning(); }
+    /** Whether the angle of this camera may be shown as live. */
+    bool sees(int slot, double now) const;
     /** What is written to the recording; empty while the camera is off. */
     std::optional<CameraSettings> cameraSettings() const;
     void updateCamera();
@@ -127,18 +135,24 @@ private:
 
     /* view */
     void show3D(bool on);
+    void showFront(bool on);
     void fillPeople();
     void applyPerson();
     void applyViewSettings();
     void refresh();
     void refreshFigure(double now);
     void refreshPlots();
-    void refreshComparison();
+    /** Whether the last angles of the board may be shown. */
+    bool showsAngles(double now) const;
+    void refreshComparison(double now);
     void refreshStatus(double now);
     void refreshBlandAltman();
     ChartSpec blandAltman(std::size_t maxPoints) const;
     void saveBlandAltman();
-    void showNotice(const QString &text, const QString &csvPath);
+    /** What a message is about; a new attempt removes the old one. */
+    enum class Topic { Other, Device, Camera };
+    void showNotice(const QString &text, const QString &csvPath, Topic topic = Topic::Other);
+    void hideNotice(Topic topic);
     void message(const QString &text, int milliseconds = 6000);
 
     const Environment environment_;
@@ -157,13 +171,14 @@ private:
     QString zeroSince_; ///< Time of the last zero, empty = none since connecting
     std::optional<DeviceSettings> sentSettings_; ///< What the board is known to use
 
-    CameraWorker *camera_ = nullptr;
-    SimulatedCamera *simulatedCamera_ = nullptr;
+    CameraSet *cameras_ = nullptr;
     CameraScanner *scanner_ = nullptr;
-    PoseFramePtr newFrame_; ///< Not yet given to the figure
-    double lastFrameTime_ = std::numeric_limits<double>::quiet_NaN(); ///< Arrival
+    QString cameraInfo_[CameraSet::kMax];  ///< For the camera panel
+    PoseFramePtr newFrame_[CameraSet::kMax]; ///< Not yet given to the figure
+    /** Arrival; NaN = none yet. */
+    double lastFrameTime_[CameraSet::kMax] = {std::numeric_limits<double>::quiet_NaN(),
+                                              std::numeric_limits<double>::quiet_NaN()};
     double lastPersonTime_ = 0.0; ///< The camera followed somebody
-    int cameraClosing_ = 0; ///< Old camera threads that have not ended yet
     kg_side_pose_t pose_;
     kg_agreement_t session_;
     int tick_ = 0;
@@ -180,12 +195,14 @@ private:
     /* figure and picture */
     QPushButton *figure2DButton_;
     QPushButton *figure3DButton_;
+    QPushButton *sideButton_;
+    QPushButton *frontButton_;
     QComboBox *posture_;
     QStackedWidget *figures_;
     Figure2DWidget *figure2D_;
     Figure3DWidget *figure3D_ = nullptr; ///< Empty without OpenGL 3.3
     QString figure3DProblem_;
-    PictureView *picture_;
+    PictureView *picture_[CameraSet::kMax];
     QWidget *pictureBox_;
     /* plots */
     QSplitter *split_;
@@ -210,6 +227,7 @@ private:
     QPushButton *noticeShow_;
     QPushButton *noticeExport_;
     QString noticePath_;
+    Topic noticeTopic_ = Topic::Other;
     /* command bar */
     PortBox *port_;
     QPushButton *connect_;

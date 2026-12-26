@@ -7,6 +7,7 @@
 
 #include "app/theme.hpp"
 
+#include <QFont>
 #include <QPalette>
 #include <QStyleFactory>
 
@@ -24,6 +25,7 @@ QPushButton, QToolButton, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox, QDateE
 QPlainTextEdit { background: #2B343B; border: 1px solid #3A454D; border-radius: 4px; }
 QPushButton, QToolButton { padding: 5px 12px; }
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { padding: 4px 6px; min-height: 18px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { width: 18px; }
 QPushButton:hover, QToolButton:hover { background: #354048; }
 QPushButton:pressed, QToolButton:pressed { background: #232B31; }
 QPushButton:disabled, QToolButton:disabled, QComboBox:disabled, QLineEdit:disabled,
@@ -63,6 +65,12 @@ QScrollArea { border: none; background: transparent; }
 void apply(QApplication &app)
 {
     app.setStyle(QStyleFactory::create("Fusion"));
+
+    // The others have the same widths, for computers without Arial (Linux).
+    QFont font = app.font();
+    font.setFamilies({QStringLiteral("Arial"), QStringLiteral("Liberation Sans"),
+                      QStringLiteral("Helvetica")});
+    app.setFont(font);
 
     QPalette palette;
     palette.setColor(QPalette::Window, panel);

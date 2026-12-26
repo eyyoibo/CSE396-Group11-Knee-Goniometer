@@ -410,8 +410,18 @@ QString ProfileStore::exportTo(const QString &id, const QString &folder)
         fail("This profile no longer exists.");
         return {};
     }
-    if (!QDir().mkpath(folder) || file_tools::isInside(folder, root_)) {
-        fail("Choose an existing folder outside the data folder of the program.");
+    // Looks before it creates anything: the nearest folder that exists already.
+    QString existing = QDir(folder).absolutePath();
+    while (!QFileInfo::exists(existing) && QFileInfo(existing).path() != existing) {
+        existing = QFileInfo(existing).path();
+    }
+    if (file_tools::isInside(existing, root_)) {
+        fail("Choose a folder outside the data folder of the program.");
+        return {};
+    }
+    if (!QDir().mkpath(folder)) {
+        fail(QStringLiteral("The folder %1 cannot be created.")
+                 .arg(QDir::toNativeSeparators(folder)));
         return {};
     }
     const QString target =

@@ -95,6 +95,7 @@ TryPage::TryPage(const QString &characterFile, QWidget *parent)
     progress_->setToolTip(tr("How far you are in this repetition"));
     progress_->setAccessibleName(tr("Progress of this repetition"));
     start_->setProperty("role", "primary");
+    curve_->setObjectName(QStringLiteral("tryCurve"));
     curve_->setToolTip(tr("Your knee angle should stay between the two dashed lines"));
 
     auto *buttons = new QHBoxLayout;
@@ -251,7 +252,8 @@ void TryPage::addSample(const kg_movement_sample_t &sample)
     if (device_ || camera_) {
         person_->showPose(sample.pose, knee);
     }
-    if (state_ != State::Running) {
+    if (state_ != State::Running || !std::isfinite(sample.t)
+        || (!recent_.empty() && !(sample.t > recent_.back().t))) {
         return;
     }
     const double step = recent_.empty() ? 0.0 : sample.t - recent_.back().t;
@@ -368,6 +370,8 @@ void TryPage::showTotal()
     setScore(movement_text::score(total.score),
              total.repetitions < total.target
                  ? tr("of 10, for %1 of %2 repetitions").arg(total.repetitions).arg(total.target)
+             : total.target == 1
+                 ? tr("of 10")
                  : tr("of 10, for all %1 repetitions").arg(total.target));
     advice_->setText(movement_text::advice(total.advice));
     match_->setText(movement_text::match(total.match, movement_));

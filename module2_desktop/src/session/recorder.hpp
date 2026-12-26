@@ -16,9 +16,16 @@
 #include <QFileDevice>
 #include <QObject>
 #include <QTimer>
+#include <limits>
 #include <memory>
 
 #include "session/session_store.hpp"
+
+/** The cells of a second camera that has measured nothing. */
+inline constexpr kg_session_camera_t kNoCamera{ KG_SIDE_NONE, std::numeric_limits<double>::quiet_NaN(),
+                                                std::numeric_limits<double>::quiet_NaN(),
+                                                std::numeric_limits<double>::quiet_NaN(),
+                                                false };
 
 /** What is known when a recording starts. */
 struct RecordingOptions {
@@ -28,6 +35,7 @@ struct RecordingOptions {
     QString task;
     std::optional<DeviceSettings> device;
     std::optional<CameraSettings> camera;
+    bool twoCameras = false; /**< With the columns of a second camera */
 };
 
 class Recorder : public QObject {
@@ -41,9 +49,10 @@ public:
      *  JSON file cannot be written, it records anyway and error() says so. */
     bool start(const RecordingOptions &options);
 
-    /** Adds a row. False if there is no recording or the disk failed; the
-     *  recording has then ended and failed() was sent. */
-    bool append(const kg_session_row_t &row);
+    /** Adds a row. False if there is no recording, or if the disk failed: the
+     *  recording has then ended and failed() was sent. False also for a row that
+     *  does not fit the format (an absurd angle): it is left out, nothing ends. */
+    bool append(const kg_session_row_t &row, const kg_session_camera_t &second = kNoCamera);
 
     /** The camera can be started or changed during a recording. */
     void setCamera(const std::optional<CameraSettings> &camera) { info_.camera = camera; }
@@ -54,6 +63,8 @@ public:
 
     bool isRecording() const { return file_ != nullptr; }
     size_t rowCount() const { return rows_; }
+    /** The running recording has the columns of a second camera. */
+    bool hasTwoCameras() const { return twoCameras_; }
     QString path() const { return info_.csvPath; }
     QString error() const { return error_; }
 
@@ -72,6 +83,7 @@ private:
     std::unique_ptr<QFileDevice> file_;
     SessionInfo info_;
     size_t rows_ = 0;
+    bool twoCameras_ = false;
     QString error_;
     QElapsedTimer sinceFlush_;
     QTimer flushTimer_; /**< For the last rows when no more packets come */

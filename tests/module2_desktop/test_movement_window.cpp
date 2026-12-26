@@ -21,6 +21,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <algorithm>
 #include <functional>
 
 #include "../core/test_movement_person.h"
@@ -29,6 +30,7 @@
 #include "movement/movement_figure.hpp"
 #include "movement/movement_text.hpp"
 #include "movement/movement_window.hpp"
+#include "plot/plot_widget.hpp"
 
 namespace {
 
@@ -122,6 +124,7 @@ void testLibrary(MovementWindow &window)
     CHECK(textOf(window, "facts").contains("Without camera check"));
     CHECK(!window.findChild<QPushButton *>("editText")->isEnabled());
     CHECK(!window.findChild<QPushButton *>("deleteMovement")->isEnabled());
+    CHECK(window.findChild<QPushButton *>("deleteMovement")->toolTip().contains("example"));
     picture(window, "library_example");
 
     /* the figure moves, stops with Pause, and goes on */
@@ -307,6 +310,24 @@ void testTry(MovementWindow &window, MovementStore &store)
     }
     CHECK(textOf(window, "tryScore").isEmpty() || textOf(window, "tryScore").toDouble() <= 10.0);
 
+    /* a time that goes back, that stands still or that is no number */
+    person = good_person();
+    click(window, "startTry");
+    perform(window, person, 0.0, 2.2);
+    for (const double time : {clockOffset + 0.5, clockOffset + 0.5, double(NAN)}) {
+        kg_movement_sample_t sample = sample_at(&person, 2.2);
+        sample.t = time;
+        window.addSample(sample);
+    }
+    perform(window, person, 2.2, 2.4);
+    wait(150);
+    for (const ChartSeries &series : window.findChild<PlotWidget *>("tryCurve")->spec().series) {
+        CHECK(std::is_sorted(series.x.begin(), series.x.end()));
+        CHECK(std::none_of(series.x.begin(), series.x.end(), [](double x) { return x != x; }));
+    }
+    click(window, "stopTry");
+    clockOffset += 20.0;
+
     /* the data stop */
     click(window, "startTry");
     perform(window, good_person(), 0.0, 0.5);
@@ -315,6 +336,50 @@ void testTry(MovementWindow &window, MovementStore &store)
     picture(window, "try_no_data");
     window.reject(); // Esc: back to the list
     CHECK(shown(window, "tryIt") && window.isVisible());
+}
+
+/** A wall sit: recorded in the pose, tried, and stopped while it is still held. */
+void testHold(MovementWindow &window, MovementStore &store)
+{
+    const auto hold = [&window](double seconds) {
+        const double knee[2] = {85.0, 85.0};
+        for (double t = 0.0; t < seconds; t += 0.03) {
+            kg_movement_sample_t sample{};
+            sample.t = clockOffset + t;
+            sample.knee_deg[0] = sample.knee_deg[1] = knee[0];
+            sample.pose = kg_side_pose_from_knees(knee, false);
+            sample.pose_from_camera = sample.leg_seen[0] = sample.leg_seen[1] = true;
+            window.addSample(sample);
+        }
+        clockOffset += seconds + 5.0;
+    };
+
+    window.setLiveState(true, true);
+    window.showRecord();
+    window.findChild<QLineEdit *>("recordName")->setText("Wall sit");
+    click(window, "startRecording");
+    hold(8.0);
+    click(window, "stopRecording");
+    CHECK(textOf(window, "recordDetails").contains("Hold a pose"));
+    click(window, "saveMovement");
+    const auto &all = store.movements();
+    const auto saved = std::find_if(all.begin(), all.end(), [](const kg_movement_t &m) {
+        return m.kind == KG_MOVEMENT_HOLD;
+    });
+    if (!CHECK(saved != all.end())) {
+        return;
+    }
+    const QString id = saved->id;
+    window.showTry(id);
+    click(window, "startTry");
+    hold(4.0);
+    CHECK(textOf(window, "tryStatus").startsWith("Hold: 3 of"));
+    click(window, "stopTry");
+    CHECK(textOf(window, "tryStatus") == "Your result");
+    CHECK(textOf(window, "tryAdvice").contains("longer"));
+    CHECK(textOf(window, "tryCaption") == "of 10");
+    window.reject();
+    CHECK(store.remove(id));
 }
 
 /** The smallest size must hold every page, also with the longest description. */
@@ -416,6 +481,7 @@ int main(int argc, char **argv)
     testTry(window, store);
     testSmall(window, store);
     testEditAndDelete(window, store);
+    testHold(window, store);
     window.reject(); // from the list Esc closes the window
     CHECK(!window.isVisible());
     return kg_test_result("test_movement_window");

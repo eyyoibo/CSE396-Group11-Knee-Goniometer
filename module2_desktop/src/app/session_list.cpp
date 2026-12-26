@@ -80,9 +80,6 @@ SessionList::SessionList(const ProfileStore *people, QString *exportFolder, QWid
     empty_->setProperty("role", "muted");
     setEmptyText(tr("No recordings yet."));
 
-    show_->setToolTip(tr("Curves and results of the selected recording"));
-    export_->setToolTip(tr("Write the selected recording as CSV, text or Excel file"));
-    delete_->setToolTip(tr("Delete the selected recording from this computer"));
 
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(show_);
@@ -192,6 +189,12 @@ void SessionList::updateButtons()
     show_->setEnabled(any && !busy);
     export_->setEnabled(any && !busy);
     delete_->setEnabled(any && !busy);
+    const QString running = tr("This recording is still running. Stop it first.");
+    show_->setToolTip(busy ? running : tr("Curves and results of the selected recording"));
+    export_->setToolTip(
+        busy ? running : tr("Write the selected recording as CSV, text or Excel file"));
+    delete_->setToolTip(
+        busy ? running : tr("Delete the selected recording from this computer"));
 }
 
 void SessionList::showCurrent()

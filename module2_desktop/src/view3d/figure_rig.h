@@ -34,6 +34,16 @@ extern "C" {
 
 #define KG_RIG_DIRECTIONS 64
 
+/*
+ * The shoulder blade of a raised arm turns and takes the arm towards the head. The cap of the
+ * shoulder, on top while the arm hangs, comes to lie below; it sinks into the side of the chest
+ * and does not hang beside it. Metres; the cap lies above KG_CAP_LOW in the bind pose.
+ */
+#define KG_GIRDLE_IN 0.030
+#define KG_CAP_IN 0.040
+#define KG_CAP_LOW 1.33
+#define KG_CAP_HIGH 1.47
+
 /** Half depth of the stool's seat, metres. */
 #define KG_STOOL_RADIUS 0.18
 
@@ -84,9 +94,12 @@ void kg_rig_pose(const kg_rig_t *rig, const kg_side_angles_t *angles, double sit
 void kg_rig_bend_knee(const kg_rig_t *rig, kg_rig_pose_t *pose, kg_side_t side, double knee_deg);
 
 /**
- * @brief The movement of each joint for the graphics card: cos, sin, y, z.
+ * @brief The movement of each joint for the graphics card, as a dual quaternion.
  *
- * A point p of the bind pose moves to (p.x, cos p.y - sin p.z + y, sin p.y + cos p.z + z).
+ * All turns are about x, so four of its eight numbers are left: cos and sin of half
+ * the turn, and the shift turned back by it. Mixed for a vertex between two joints they
+ * give a turn about the joint again. Mixed matrices do not: a shoulder with the arm
+ * raised above the head would shrink to a point.
  */
 void kg_rig_skin(const kg_rig_t *rig, const kg_rig_pose_t *pose, float skin[KG_JOINT_COUNT][4]);
 

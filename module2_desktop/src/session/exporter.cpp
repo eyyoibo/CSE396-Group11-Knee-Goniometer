@@ -134,14 +134,18 @@ private:
 
     void addCamera(const CameraSettings &camera)
     {
-        add("Camera settings", { { "Source", camera.source },
-                                 { "Leg", camera.leg },
-                                 { "Latency", QStringLiteral("%1 ms").arg(camera.latencyMs) },
-                                 { "Smoothing", camera.smoothing },
-                                 { "Exposure", camera.exposure },
-                                 { "Backend", camera.backend },
-                                 { "Rotation",
-                                   QStringLiteral("%1 degrees").arg(camera.rotation) } });
+        Fields fields{ { "Source", camera.source },
+                       { "Leg", camera.leg },
+                       { "Latency", QStringLiteral("%1 ms").arg(camera.latencyMs) },
+                       { "Smoothing", camera.smoothing },
+                       { "Exposure", camera.exposure },
+                       { "Backend", camera.backend },
+                       { "Rotation", QStringLiteral("%1 degrees").arg(camera.rotation) } };
+
+        if (!camera.secondSource.isEmpty()) {
+            fields.insert(fields.begin() + 1, { "Second source (other leg)", camera.secondSource });
+        }
+        add("Camera settings", fields);
     }
 
     static QString duration(double seconds)
@@ -313,8 +317,8 @@ ChartSpec angleChart(const Session &session)
     const kg_session_summary_t &summary = session.summary();
     const double period = std::isfinite(summary.rate_hz) ? 1.0 / summary.rate_hz : 0.0;
     const double gap = std::max(kGapSeconds, 2.5 * period);
-    const std::vector<double> *angles[] = { &session.table.leftAngle, &session.table.rightAngle,
-                                            &session.camera };
+    const double *angles[] = { session.table.leftAngle.data(), session.table.rightAngle.data(),
+                               session.camera.data(), session.camera.data() + session.table.rows() };
     ChartSpec chart;
 
     chart.title = chartTitle("Knee angle over time", session.info);
@@ -324,6 +328,9 @@ ChartSpec angleChart(const Session &session)
                      { "Right encoder", chart_colors::right, false, 2, false, {}, {} } };
     if (summary.agreement.n > 0) {
         chart.series.push_back({ "Camera", chart_colors::camera, true, 2, false, {}, {} });
+        if (session.table.twoCameras()) {
+            chart.series.push_back({ "Camera 2", chart_colors::camera2, true, 2, false, {}, {} });
+        }
     }
     for (size_t s = 0; s < chart.series.size(); s++) {
         ChartSeries &series = chart.series[s];
@@ -334,7 +341,7 @@ ChartSpec angleChart(const Session &session)
                 series.y.push_back(kNaN);
             }
             series.x.push_back(session.seconds[i]);
-            series.y.push_back((*angles[s])[i]);
+            series.y.push_back(angles[s][i]);
         }
     }
     return chart;
@@ -355,16 +362,23 @@ std::optional<ChartSpec> blandAltmanChart(const Session &session)
             .arg(QLatin1String(name), QLatin1String(value < 0 ? "" : "+"),
                  QString::number(value, 'f', 2));
     };
+    QColor points2 = chart_colors::camera2;
     points.setAlphaF(0.35F);
+    points2.setAlphaF(0.35F);
     chart.title = chartTitle(QStringLiteral("Bland\u2013Altman, n = %1").arg(agreement.n),
                              session.info);
     chart.xLabel = QStringLiteral("Mean of encoder and camera angle (\u00B0)");
     chart.yLabel = QStringLiteral("Camera \u2212 encoder (\u00B0)");
     chart.series = { { "Measurement pairs", points, false, 2, true, {}, {} } };
+    if (session.table.twoCameras()) {
+        chart.series[0].name = "Camera";
+        chart.series.push_back({ "Camera 2", points2, false, 2, true, {}, {} });
+    }
     for (size_t i = 0; i < session.camera.size(); i++) {
         if (std::isfinite(session.camera[i])) {
-            chart.series[0].x.push_back((session.encoder[i] + session.camera[i]) / 2.0);
-            chart.series[0].y.push_back(session.camera[i] - session.encoder[i]);
+            ChartSeries &series = chart.series[i < session.table.rows() ? 0 : 1];
+            series.x.push_back((session.encoder[i] + session.camera[i]) / 2.0);
+            series.y.push_back(session.camera[i] - session.encoder[i]);
         }
     }
     chart.lines = { { agreement.bias, label("Bias", agreement.bias), text, false },
