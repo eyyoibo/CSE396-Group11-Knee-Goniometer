@@ -368,8 +368,9 @@ static const char *write_workbook(const kg_session_report_t *report, const char 
     const char *buffer = NULL;
     lxw_workbook_options options = {
         .constant_memory = LXW_TRUE,
-        .tmpdir = temporary_folder,
-        .output_buffer = &buffer,
+        /* Releases before 1.2 (Ubuntu 24.04) declare both without `const`; neither changes them. */
+        .tmpdir = (char *)temporary_folder,
+        .output_buffer = (void *)&buffer,
         .output_buffer_size = size,
     };
     lxw_doc_properties properties = { .title = "Knee goniometer session" };
