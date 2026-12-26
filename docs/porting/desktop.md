@@ -126,7 +126,7 @@ What behaves differently, on purpose:
 |---|---|---|---|
 | View of the 3D figure | free orbit | from the side only | The knee angle is read from the side; asked for by the team |
 | Nobody in the picture | the figure followed wrong landmarks | keeps the pose for a moment, then goes to a resting pose; single wrong landmarks and a second person are left out | It made strange movements |
-| 3D character | clothed, from the phone app | grey mannequin, sculpted by the team | Shape and joints are easier to see |
+| 3D character | clothed, from the phone app | grey anatomy figure on the base mesh of MPFB | Shape and joints are easier to see |
 | `stop()` while the port opens | lost, the port stayed open | the port is closed again | Bug of the old code |
 | Recordings | one folder | a folder per person | Persons were added |
 | Excel, text report, movements with a score, camera guide | none | new | |
@@ -180,6 +180,12 @@ Linux distribution:
 The phone app and the web build compile libxlsxwriter 1.2.5 themselves (`core/report/`), the web
 build also zlib 1.3.1 (zlib licence). Both are downloaded in a fixed version with a SHA-256 by
 `module4_mobile_app/modules/session-report/` and are not in the repository.
+
+The body of the 3D figure (`module2_desktop/assets/character.blend`, `.kgm`) is derived from the
+base mesh and the shape targets of [MPFB](https://github.com/makehumancommunity/mpfb2) 2.0.18,
+commit `d0a32e57`, whose assets are under CC0 1.0. That licence asks for nothing; the report should
+still name the source. The code of MPFB (GPL) is not used. `build_character.py` downloads the files
+in this fixed version with a SHA-256.
 
 ## Not verified
 

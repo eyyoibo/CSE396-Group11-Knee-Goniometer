@@ -135,7 +135,10 @@ uniform vec3 u_key_direction;
 /** 1 = lit by the key light, 0 = in shadow. @p blur is in parts of the map. */
 float key_shadow(vec3 position, vec3 normal, float blur)
 {
-    vec4 p = u_shadow_view * vec4(position + normal * 0.006, 1.0);
+    /* The light that only grazes the skin needs a larger step away from it: the blur is
+     * 27 mm wide, and on a slope its edge would lie inside the body and draw stripes. */
+    float grazing = 1.0 - clamp(dot(normal, u_key_direction), 0.0, 1.0);
+    vec4 p = u_shadow_view * vec4(position + normal * (0.006 + 0.020 * grazing), 1.0);
     vec3 at = p.xyz * 0.5 + 0.5;
     float lit = 0.0;
 

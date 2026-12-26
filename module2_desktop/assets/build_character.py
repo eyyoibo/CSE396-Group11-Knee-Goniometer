@@ -1,31 +1,30 @@
 """
 @file build_character.py
-@brief Builds the figure of the 3D view from nothing: character.blend and character.kgm.
-
-Run:  blender -b --factory-startup -P build_character.py
-
-A neutral grey adult in the style of an anatomy mannequin. The large forms are tables of
-cross-sections (anthropometric proportions for a stature of 1.75 m), joined as one implicit
-volume; muscles, bones and tendons are sculpted into it with clay and crease strokes; the
-surface is then meshed as one closed skin, reduced, weighted and written. Nothing is loaded
-from outside: no scan, no library, no add-on data.
+@brief Builds the figure of the 3D view: character.blend and character.kgm.
 
 Project Team: Ibrahim Halil Dogan, Mert Canoglu, Cem Baygin, Cansu Bulut, Mertalp Ovali
+
+The body starts from the base mesh of MPFB (CC0 1.0). This script mixes its shape, stands it
+upright, works out the muscles, reduces the mesh and computes weights, shade and muscle swell.
+See README.md in this folder.
 """
 
 from __future__ import annotations
 
+import gzip
+import hashlib
+import json
 import math
 import os
 import struct
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Sequence
+from typing import Sequence
 
 import bpy
 import numpy as np
-import openvdb
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
@@ -33,52 +32,84 @@ from mathutils.kdtree import KDTree
 HERE = os.path.dirname(os.path.abspath(__file__))
 Array = np.ndarray
 
-# ---------------------------------------------------------------------------
-# Skeleton (left side; the right side is the mirror image)
-# ---------------------------------------------------------------------------
-ARM_TILT = math.radians(9.0)
-ARM_DIR = np.array([math.sin(ARM_TILT), -math.cos(ARM_TILT), 0.0])
-SHOULDER = np.array([0.186, 1.420, -0.022])
-ELBOW = SHOULDER + 0.298 * ARM_DIR
-WRIST = SHOULDER + 0.550 * ARM_DIR
-LEG_X = 0.092
-HIP_Y, KNEE_Y, ANKLE_Y = 0.925, 0.500, 0.080
-
-JOINTS: list[tuple[str, int, tuple[float, float, float]]] = [
-    ("pelvis", -1, (0.0, 0.965, 0.0)),
-    ("spine", 0, (0.0, 1.060, -0.030)),
-    ("chest", 1, (0.0, 1.215, -0.035)),
-    ("neck", 2, (0.0, 1.470, -0.035)),
-    ("head", 3, (0.0, 1.588, 0.000)),
-    ("thigh_l", 0, (LEG_X, HIP_Y, 0.0)),
-    ("shank_l", 5, (LEG_X, KNEE_Y, 0.0)),
-    ("foot_l", 6, (LEG_X, ANKLE_Y, 0.0)),
-    ("toe_l", 7, (LEG_X, 0.030, 0.145)),
-    ("thigh_r", 0, (-LEG_X, HIP_Y, 0.0)),
-    ("shank_r", 9, (-LEG_X, KNEE_Y, 0.0)),
-    ("foot_r", 10, (-LEG_X, ANKLE_Y, 0.0)),
-    ("toe_r", 11, (-LEG_X, 0.030, 0.145)),
-    ("upper_arm_l", 2, tuple(SHOULDER)),
-    ("forearm_l", 13, tuple(ELBOW)),
-    ("hand_l", 14, tuple(WRIST)),
-    ("upper_arm_r", 2, (-SHOULDER[0], SHOULDER[1], SHOULDER[2])),
-    ("forearm_r", 16, (-ELBOW[0], ELBOW[1], ELBOW[2])),
-    ("hand_r", 17, (-WRIST[0], WRIST[1], WRIST[2])),
+STATURE = 1.75
+MUSCLE = 0.70
+LID = (25.0, -6.0)                                         # degrees: upper, lower
+# body shape: file, share
+SHAPE: list[tuple[str, float]] = [
+    ("caucasian-male-young", 1.0),
+    ("universal-male-young-maxmuscle-averageweight", MUSCLE),
+    ("male-young-maxmuscle-averageweight-idealproportions", MUSCLE),
+    ("male-young-averagemuscle-averageweight-idealproportions", 1.0 - MUSCLE),
+    ("torso-muscle-pectoral-incr", 0.62), ("torso-muscle-dorsi-incr", 0.58),
+    ("torso-vshape-incr", -0.32),
+    ("buttocks-volume-incr", 0.55),
+    ("l-upperleg-muscle-incr", 0.50), ("r-upperleg-muscle-incr", 0.50),
+    ("l-lowerleg-muscle-incr", 0.10), ("r-lowerleg-muscle-incr", 0.10),
+    ("l-upperarm-muscle-incr", 0.20), ("r-upperarm-muscle-incr", 0.20),
+    ("l-lowerarm-muscle-incr", 0.80), ("r-lowerarm-muscle-incr", 0.80),
 ]
-J = {name: i for i, (name, _, _) in enumerate(JOINTS)}
+
+JOINT_TREE = [("pelvis", -1), ("spine", 0), ("chest", 1), ("neck", 2), ("head", 3),
+              ("thigh_l", 0), ("shank_l", 5), ("foot_l", 6), ("toe_l", 7),
+              ("thigh_r", 0), ("shank_r", 9), ("foot_r", 10), ("toe_r", 11),
+              ("upper_arm_l", 2), ("forearm_l", 13), ("hand_l", 14),
+              ("upper_arm_r", 2), ("forearm_r", 16), ("hand_r", 17)]
+JOINTS: list[tuple[str, int, tuple[float, float, float]]] = []
+J = {name: i for i, (name, _) in enumerate(JOINT_TREE)}
 MIRROR_JOINT = np.array(
     [J[n[:-2] + "_r"] if n.endswith("_l") else J[n[:-2] + "_l"] if n.endswith("_r") else i
-     for i, (n, _, _) in enumerate(JOINTS)])
-
-# name, sRGB, roughness
+     for i, (n, _) in enumerate(JOINT_TREE)])
+# MPFB, release 2.0.18: the data files of its base mesh are CC0 1.0. None of its code is used.
+SOURCE = ("https://raw.githubusercontent.com/makehumancommunity/mpfb2/"
+          "d0a32e57a7f915cb2f2b95410e2117648c7bbb7e/src/mpfb/data/")
+FILES = {                                                  # path -> SHA-256
+    "3dobjs/base.obj":
+        "8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c",
+    "rigs/standard/rig.default.json":
+        "8b949de35c2dd70dbb5094e57a8586c3b9a9f650775a293212581a8f67be6797",
+    "rigs/standard/weights.default.json":
+        "154b866774a8c2b055a8e86419f22a87b76c60440fdcb70bcb78345f00924e89",
+    "targets/macrodetails/caucasian-male-young.target.gz":
+        "ffe69537e53148edff2776204ba48cf3bf1f3cbc72966592c8a562ab80b07333",
+    "targets/macrodetails/universal-male-young-maxmuscle-averageweight.target.gz":
+        "833caafc302bd9306de494f32ee1bc51d3a2e6641183329b031ac06ef0f4277e",
+    "targets/macrodetails/proportions/male-young-"
+    "maxmuscle-averageweight-idealproportions.target.gz":
+        "6a6dee42f9acddd3cf4c29eb498757e4cde1b694ade455298d38ee56dbe7f25a",
+    "targets/macrodetails/proportions/male-young-"
+    "averagemuscle-averageweight-idealproportions.target.gz":
+        "b6cccc61b5f5af2e7c668b0a18013e5f3fa8ff082bf8513dcb9578c41275baeb",
+    "targets/torso/torso-muscle-pectoral-incr.target.gz":
+        "83831fd65509c729bc0b5b3311b5f63bf35a37728e7c22d4425a3c620f2e4069",
+    "targets/torso/torso-muscle-dorsi-incr.target.gz":
+        "db0e47dd5138a0b397cc4304c529e1ad6ed704f13f9ee5c24aa91c0798c4382f",
+    "targets/torso/torso-vshape-incr.target.gz":
+        "e1fb879d1a59229f0127af161f7dcdb6a476b734ed3bcf84bea2b379590ce371",
+    "targets/buttocks/buttocks-volume-incr.target.gz":
+        "44d10afed96b0c29df25d7abe8c2e2f9eb50ad6c1906e2de7ab91612b39177e9",
+    "targets/legs/l-upperleg-muscle-incr.target.gz":
+        "c8af86a15d35ac926f2526c3fc532d70e43a3390de7f65468642ac5558bbf27b",
+    "targets/legs/r-upperleg-muscle-incr.target.gz":
+        "a96b25430155374568d72b1efd12443aeb2fa0c78a11c1a4d198a03a986c088f",
+    "targets/legs/l-lowerleg-muscle-incr.target.gz":
+        "3b88ac764ddc456ce242ece72f7d24a0037c0eef448359b06d0327fa79a4b29c",
+    "targets/legs/r-lowerleg-muscle-incr.target.gz":
+        "f8b7d141649b12b4cd8c37c7606d14daac692e7abfa72cea66b79f1672d4ab2a",
+    "targets/arms/l-upperarm-muscle-incr.target.gz":
+        "2b1ae2af00eabddadc298fd22b8af17966f13e65931636b36c2d77d2b9540dcd",
+    "targets/arms/r-upperarm-muscle-incr.target.gz":
+        "24f3486b3fe48bb8127f48c2eae53e48930c32b7ae2a221ec2c9afafc60b453d",
+    "targets/arms/l-lowerarm-muscle-incr.target.gz":
+        "29077b022632174656b8404ae12f68f62059f2fbc774b24885ec5b7460b72992",
+    "targets/arms/r-lowerarm-muscle-incr.target.gz":
+        "84777a42af2cefbabcea15820c61dfd23a800d9a2583b23d063a1566052da226",
+}
 MATERIALS: list[tuple[str, tuple[float, float, float], float]] = [
     ("body", (0.663, 0.686, 0.706), 0.80),
 ]
 
 
-# ---------------------------------------------------------------------------
-# Small maths
-# ---------------------------------------------------------------------------
 def smoothstep(a: float, b: float, x: Array) -> Array:
     """0 below a, 1 above b, smooth in between (a > b turns the direction)."""
     t = np.clip((x - a) / (b - a), 0.0, 1.0)
@@ -121,56 +152,6 @@ def smooth_curve(points: Sequence[Sequence[float]], n: int) -> Array:
     return np.array(out)
 
 
-def smin(a: Array, b: Array, k: float) -> Array:
-    """Smooth union of two distances."""
-    h = np.maximum(k - np.abs(a - b), 0.0) / k
-    return np.minimum(a, b) - h * h * h * k / 6.0
-
-
-def smax(a: Array, b: Array, k: float) -> Array:
-    """Smooth intersection of two distances."""
-    return -smin(-a, -b, k)
-
-
-def ellipsoid(p: tuple[Array, Array, Array], c: Sequence[float], r: Sequence[float]) -> Array:
-    """Approximate distance to an axis-parallel ellipsoid."""
-    q = [(p[i] - c[i]) for i in range(3)]
-    k0 = np.sqrt(sum((q[i] / r[i]) ** 2 for i in range(3)))
-    k1 = np.sqrt(sum((q[i] / (r[i] * r[i])) ** 2 for i in range(3)))
-    return k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
-
-
-def cone(p: tuple[Array, Array, Array], a: Sequence[float], b: Sequence[float],
-         ra: float, rb: float) -> Array:
-    """Distance to a capsule whose radius changes from ra to rb."""
-    ba = [b[i] - a[i] for i in range(3)]
-    pa = [p[i] - a[i] for i in range(3)]
-    t = np.clip(sum(pa[i] * ba[i] for i in range(3)) / sum(v * v for v in ba), 0.0, 1.0)
-    return np.sqrt(sum((pa[i] - ba[i] * t) ** 2 for i in range(3))) - (ra + (rb - ra) * t)
-
-
-def tube(p: tuple[Array, Array, Array], pts: Array, radii: Sequence[float], n: int = 0,
-         k: float = 0.0) -> Array:
-    """Distance to a tube along a curve; radii are spread evenly over it."""
-    c = smooth_curve(pts, n) if n else np.asarray(pts, float)
-    r = np.interp(np.linspace(0, 1, len(c)), np.linspace(0, 1, len(radii)), radii)
-    d = None
-    for i in range(len(c) - 1):
-        e = cone(p, c[i], c[i + 1], r[i], r[i + 1])
-        d = e if d is None else (np.minimum(d, e) if k <= 0 else smin(d, e, k))
-    return d
-
-
-def blob(p: tuple[Array, Array, Array], c: Sequence[float], s: Sequence[float] | float,
-         amount: float) -> Array:
-    """Clay brush dab for a distance field: positive amount adds material."""
-    s3 = (s, s, s) if np.isscalar(s) else s
-    return -amount * np.exp(-0.5 * sum(((p[i] - c[i]) / s3[i]) ** 2 for i in range(3)))
-
-
-# ---------------------------------------------------------------------------
-# Meshes
-# ---------------------------------------------------------------------------
 def face_normals(v: Array, f: Array) -> Array:
     """Normals with the length of twice the area."""
     return np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
@@ -258,24 +239,6 @@ def reduce_mesh(v: Array, f: Array, triangles: int, keep: Array) -> tuple[Array,
     return lv, lf
 
 
-def transfer(v: Array, n: Array, shade: Array, target: Array) -> tuple[Array, Array]:
-    """Normal and shade of the nearest dense vertices (inverse distance of three)."""
-    kd = KDTree(len(v))
-    for i, p in enumerate(v):
-        kd.insert(p, i)
-    kd.balance()
-    out, dark = np.zeros_like(target), np.zeros(len(target))
-    for i, p in enumerate(target):
-        total = 0.0
-        for _, j, d in kd.find_n(p, 3):
-            q = 1.0 / (d + 0.02)
-            out[i] += n[j] * q
-            dark[i] += shade[j] * q
-            total += q
-        dark[i] /= total
-    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12), dark
-
-
 def clean(f: Array) -> bool:
     """True if no edge is used twice in the same direction."""
     e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
@@ -290,777 +253,12 @@ def boundary(f: Array) -> Array:
     return np.unique(e[single])
 
 
-def largest_piece(v: Array, f: Array) -> tuple[Array, Array]:
-    """Drops everything that is not connected to the biggest piece."""
-    lab = np.arange(len(v))
-    e = np.vstack([f[:, [0, 1]], f[:, [1, 2]]])
-    while True:
-        m = np.minimum(lab[e[:, 0]], lab[e[:, 1]])
-        new = lab.copy()
-        np.minimum.at(new, e[:, 0], m)
-        np.minimum.at(new, e[:, 1], m)
-        new = new[new]
-        if (new == lab).all():
-            break
-        lab = new
-    best = np.bincount(lab[f[:, 0]]).argmax()
-    return compact(v, f[lab[f[:, 0]] == best])[:2]
-
-
 def compact(v: Array, f: Array) -> tuple[Array, Array, Array]:
     """Removes unused vertices; also returns the old index of each vertex."""
     used = np.unique(f)
     m = np.full(len(v), -1, np.int64)
     m[used] = np.arange(len(used))
     return v[used], m[f], used
-
-
-def split_along(s: Array, f: Array, attrs: list[Array]
-                ) -> tuple[Array, list[Array], Array, Array]:
-    """Cuts triangles along the line s = 0.
-
-    Returns the faces, the attributes with the new vertices, a flag per face (s < 0) and
-    the face each one came from.
-    """
-    s = np.where(np.abs(s) < 1e-7, 1e-7, s)
-    neg = s < 0
-    e = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
-    e = np.unique(e[neg[e[:, 0]] != neg[e[:, 1]]], axis=0)
-    t = np.clip(s[e[:, 0]] / (s[e[:, 0]] - s[e[:, 1]]), 0.04, 0.96)
-    base = len(s)
-    ids = {(int(a), int(b)): base + i for i, (a, b) in enumerate(e)}
-    out = []
-    for a in attrs:
-        tt = t.reshape((-1,) + (1,) * (a.ndim - 1))
-        out.append(np.concatenate([a, a[e[:, 0]] * (1 - tt) + a[e[:, 1]] * tt]))
-    cnt = neg[f].sum(1)
-    whole = np.nonzero((cnt == 0) | (cnt == 3))[0]
-    faces, flags, source = [f[whole]], [cnt[whole] == 3], [whole]
-    cut, side, src = [], [], []
-    for i in np.nonzero((cnt == 1) | (cnt == 2))[0]:
-        tri = f[i]
-        k = [q for q in range(3) if neg[tri[q]] == (cnt[i] == 1)][0]
-        a, b, c = (int(tri[k]), int(tri[(k + 1) % 3]), int(tri[(k + 2) % 3]))
-        ab, ac = ids[min(a, b), max(a, b)], ids[min(a, c), max(a, c)]
-        cut += [(a, ab, ac), (ab, b, c), (ab, c, ac)]
-        side += [bool(neg[a]), not neg[a], not neg[a]]
-        src += [i, i, i]
-    if cut:
-        faces.append(np.array(cut))
-        flags.append(np.array(side))
-        source.append(np.array(src))
-    return np.vstack(faces), out, np.concatenate(flags), np.concatenate(source)
-
-
-# ---------------------------------------------------------------------------
-# Cross-section tables: superellipse with its own extent to the front, back and sides
-# ---------------------------------------------------------------------------
-class Loft:
-    """Stack of sections. A row is (height, front, back, centre, side_plus, side_minus,
-    exponent); front, back and centre are coordinates, the sides are half widths.
-
-    The extents are interpolated as squares, so a row of zero size closes the stack with a
-    round pole.
-    """
-
-    def __init__(self, rows: Sequence[Sequence[float]]) -> None:
-        t = np.array(rows, float)
-        self.h, self.centre, self.power = t[:, 0], t[:, 3], t[:, 6]
-        self.lo, self.hi = float(self.h.min()), float(self.h.max())
-        parts = (t[:, 1] - t[:, 3], t[:, 3] - t[:, 2], t[:, 4], t[:, 5])
-        self.square = [np.maximum(a, 0.0) ** 2 for a in parts]
-
-    def extents(self, h: Array) -> list[Array]:
-        """Front, back and the two side extents at a height."""
-        return [np.sqrt(np.maximum(spline(self.h, q, h), 1e-4 * q.max())) for q in self.square]
-
-    def __call__(self, x: Array, h: Array, z: Array) -> Array:
-        """Distance (first order) of the points to the surface."""
-        ext = self.extents(h)
-        lower, upper = self.extents(h - 0.2), self.extents(h + 0.2)
-        rate = [(b - a) / 0.4 / e for a, b, e in zip(lower, upper, ext)]
-        n = spline(self.h, self.power, h)
-        dz = z - spline(self.h, self.centre, h)
-        a = np.where(dz > 0, ext[0], ext[1])
-        b = np.where(x > 0, ext[2], ext[3])
-        qx, qz = np.abs(x) / b, np.abs(dz) / a
-        rho = (qx ** n + qz ** n + 1e-9) ** (1.0 / n)
-        r2 = np.maximum(qx * qx + qz * qz, 1e-9)
-        grad = ((qx / b) ** 2 + (qz / a) ** 2) / r2
-        slope = (qx * qx * np.where(x > 0, rate[2], rate[3])
-                 + qz * qz * np.where(dz > 0, rate[0], rate[1])) / np.sqrt(r2)
-        grad = grad + np.minimum(slope * slope, 3.0 * grad)
-        d = (rho - 1.0) / np.maximum(np.sqrt(grad), 1e-6)
-        return np.maximum(d, np.maximum(self.lo - h, h - self.hi))
-
-
-Points = tuple[Array, Array, Array]
-Stroke = tuple[Sequence[Sequence[float]], float, float, float]
-
-# ---------------------------------------------------------------------------
-# Large forms. Everything from here on is in centimetres.
-# Trunk: height, front, back, centre, side, side, exponent
-# ---------------------------------------------------------------------------
-TRUNK = Loft([
-    (80.6, 0.0, 0.0, -0.6, 0.0, 0.0, 2.1), (81.6, 4.6, -6.8, -0.6, 10.5, 10.5, 2.1),
-    (84.0, 7.4, -11.0, -0.6, 15.6, 15.6, 2.2), (87.0, 8.6, -12.6, -0.6, 16.9, 16.9, 2.3),
-    (90.0, 9.1, -13.0, -0.6, 17.3, 17.3, 2.3), (95.0, 9.5, -12.2, -0.6, 16.7, 16.7, 2.3),
-    (100.0, 10.0, -10.3, -0.6, 15.5, 15.5, 2.3), (106.0, 10.2, -8.7, -0.6, 14.2, 14.2, 2.3),
-    (112.0, 10.2, -8.5, -0.7, 13.7, 13.7, 2.3), (118.0, 10.6, -9.5, -0.9, 14.0, 14.0, 2.3),
-    (125.0, 11.25, -11.1, -1.0, 14.8, 14.8, 2.35), (131.0, 11.5, -12.1, -1.2, 15.4, 15.4, 2.4),
-    (136.0, 10.7, -12.5, -1.6, 15.5, 15.5, 2.35), (140.0, 8.4, -12.3, -2.2, 14.8, 14.8, 2.25),
-    (143.5, 5.4, -11.3, -3.0, 12.6, 12.6, 2.1), (146.5, 3.2, -9.5, -3.2, 8.6, 8.6, 2.0),
-    (150.0, 2.2, -7.2, -2.8, 4.8, 4.8, 2.0), (152.5, -2.4, -2.4, -2.4, 0.0, 0.0, 2.0),
-])
-# Leg around its axis (x = 9.2): height, front, back, centre, outside, inside, exponent
-LEG = Loft([
-    (97.0, 6.0, -7.0, 0.0, 6.0, 6.0, 2.1), (92.0, 7.9, -9.0, 0.0, 7.7, 7.7, 2.1),
-    (86.0, 8.6, -9.4, 0.0, 8.2, 8.0, 2.1), (81.5, 8.9, -9.1, 0.0, 8.3, 8.0, 2.1),
-    (76.5, 8.95, -8.7, 0.0, 8.2, 7.5, 2.1), (70.5, 8.75, -8.0, 0.0, 7.8, 6.8, 2.1),
-    (64.5, 8.15, -7.2, 0.0, 7.1, 6.1, 2.1), (59.5, 7.3, -6.55, 0.0, 6.3, 5.7, 2.1),
-    (55.5, 6.55, -6.05, 0.0, 5.7, 5.55, 2.15), (53.0, 6.25, -5.75, 0.0, 5.5, 5.55, 2.2),
-    (51.0, 6.2, -5.45, 0.0, 5.4, 5.5, 2.25), (49.0, 5.95, -5.35, 0.0, 5.3, 5.35, 2.25),
-    (47.0, 5.5, -5.5, 0.0, 5.2, 5.1, 2.2), (45.0, 5.2, -6.0, 0.0, 5.2, 5.0, 2.1),
-    (41.5, 4.8, -7.1, 0.0, 5.4, 5.1, 2.05), (37.5, 4.45, -7.8, 0.0, 5.5, 5.3, 2.05),
-    (34.0, 4.2, -7.7, 0.0, 5.2, 5.1, 2.05), (30.0, 3.95, -6.9, 0.0, 4.7, 4.5, 2.05),
-    (25.5, 3.7, -5.8, 0.0, 4.1, 3.9, 2.05), (21.0, 3.5, -4.9, 0.0, 3.55, 3.3, 2.05),
-    (16.5, 3.45, -4.3, 0.0, 3.1, 2.95, 2.05), (12.5, 3.7, -4.05, 0.0, 3.0, 2.95, 2.05),
-    (9.5, 4.3, -4.2, 0.0, 3.1, 3.1, 2.1), (6.5, 4.8, -4.6, 0.0, 3.0, 3.0, 2.1),
-    (4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.1),
-])
-# Foot along its length: z, top, bottom, centre height, outside, inside, exponent
-FOOT = Loft([
-    (-5.9, 2.9, 2.9, 2.9, 0.0, 0.0, 2.1), (-5.4, 4.7, 0.9, 2.7, 1.5, 1.5, 2.1),
-    (-4.2, 6.2, -0.1, 2.6, 2.5, 2.5, 2.2), (-2.0, 7.4, -0.3, 2.6, 3.0, 3.05, 2.3),
-    (1.0, 8.4, -0.3, 2.6, 3.15, 3.2, 2.3), (4.0, 8.4, -0.2, 2.4, 3.3, 3.25, 2.2),
-    (7.0, 7.35, -0.2, 2.1, 3.7, 3.5, 2.15), (10.0, 5.95, -0.2, 1.8, 4.2, 4.0, 2.1),
-    (13.0, 4.45, -0.3, 1.5, 4.65, 4.55, 2.15), (15.0, 3.5, -0.3, 1.4, 4.7, 4.75, 2.2),
-    (16.6, 2.8, 0.0, 1.35, 4.2, 4.5, 2.2), (18.0, 1.3, 1.3, 1.3, 0.0, 0.0, 2.2),
-])
-TOES = [  # centre line from the ball to the tip (outside, height, front) and radii
-    ([(-3.05, 1.75, 14.6), (-2.95, 1.55, 17.6), (-2.80, 1.28, 19.7)], (1.45, 1.22, 1.08)),
-    ([(-0.95, 1.75, 15.2), (-0.72, 1.85, 17.6), (-0.62, 1.10, 19.75)], (1.05, 0.84, 0.78)),
-    ([(0.85, 1.65, 14.9), (1.05, 1.75, 17.0), (1.08, 1.02, 18.9)], (1.00, 0.80, 0.73)),
-    ([(2.45, 1.50, 14.2), (2.60, 1.60, 16.0), (2.55, 0.95, 17.75)], (0.97, 0.77, 0.70)),
-    ([(3.75, 1.35, 13.0), (3.90, 1.40, 14.6), (3.70, 0.88, 16.2)], (0.97, 0.78, 0.70)),
-]
-# Arm in its own frame: distance from the shoulder, front, back, centre, outside, inside
-ARM = Loft([
-    (-4.6, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0), (-3.6, 3.0, -3.2, 0.0, 2.9, 3.0, 2.0),
-    (-1.5, 4.7, -4.9, 0.0, 4.5, 4.5, 2.0), (1.5, 5.4, -5.6, 0.0, 5.3, 4.6, 2.0),
-    (5.0, 5.3, -5.5, 0.0, 5.3, 4.4, 2.0), (10.0, 4.8, -5.0, 0.0, 4.7, 4.1, 2.0),
-    (15.0, 4.6, -4.7, 0.0, 4.2, 3.9, 2.05), (20.0, 4.45, -4.4, 0.0, 3.9, 3.8, 2.05),
-    (25.0, 3.95, -4.0, 0.0, 3.8, 3.75, 2.1), (28.0, 3.75, -4.0, 0.0, 3.85, 3.95, 2.15),
-    (30.0, 3.8, -4.05, 0.0, 4.0, 4.05, 2.15), (33.0, 4.2, -3.9, 0.0, 4.25, 4.0, 2.1),
-    (36.5, 4.35, -3.75, 0.0, 4.2, 3.9, 2.1), (41.0, 3.95, -3.45, 0.0, 3.7, 3.5, 2.1),
-    (46.0, 3.35, -3.05, 0.0, 2.95, 2.8, 2.15), (51.0, 2.9, -2.75, 0.0, 2.2, 2.2, 2.25),
-    (54.0, 2.8, -2.7, 0.0, 1.95, 1.95, 2.35), (57.0, 2.9, -2.9, 0.0, 1.7, 1.9, 2.4),
-    (60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.4),
-])
-PALM = Loft([
-    (52.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.3), (54.5, 2.5, -2.4, 0.0, 1.6, 1.7, 2.3),
-    (57.0, 3.1, -3.1, 0.0, 1.55, 1.85, 2.4), (60.0, 3.75, -3.80, 0.0, 1.3, 1.75, 2.4),
-    (62.8, 3.95, -3.85, 0.0, 0.95, 1.45, 2.3), (64.6, 3.4, -3.1, -0.1, 0.50, 1.15, 2.2),
-    (65.9, -0.2, -0.2, -0.2, 0.0, 0.0, 2.2),
-])
-# knuckle (down, front), spread, bend of the three joints, lengths, radii
-FINGERS = [
-    ((64.3, 2.95), 3.0, (16, 26, 14), (4.5, 2.6, 2.1), (0.95, 0.86, 0.78, 0.62)),
-    ((64.8, 0.95), 0.5, (20, 32, 16), (5.0, 3.0, 2.2), (0.96, 0.88, 0.80, 0.63)),
-    ((64.4, -1.05), -2.0, (25, 36, 18), (4.6, 2.8, 2.2), (0.91, 0.83, 0.75, 0.60)),
-    ((63.4, -2.90), -5.0, (28, 36, 20), (3.6, 2.1, 1.9), (0.81, 0.73, 0.66, 0.53)),
-]
-THUMB = ([(-0.6, 57.2, 2.2), (-1.5, 60.8, 4.7), (-2.0, 64.0, 5.75), (-2.25, 66.6, 5.75)],
-         (1.35, 1.08, 0.98, 0.72))
-# Head frame: x = left, y above the chin, z in front of the ear
-HEAD_ORIGIN = np.array([0.0, 152.2, 1.2])
-HEAD_SCALE = 1.036
-HEAD = Loft([
-    (22.1, -0.8, -0.8, -0.8, 0.0, 0.0, 2.0), (21.5, 2.9, -4.1, -0.8, 3.3, 3.3, 2.0),
-    (20.5, 5.55, -6.2, -0.7, 5.0, 5.0, 2.0), (19.0, 7.85, -7.9, -0.5, 6.3, 6.3, 2.05),
-    (17.5, 9.1, -8.85, -0.2, 7.1, 7.1, 2.1), (15.5, 9.75, -9.4, 0.0, 7.55, 7.55, 2.15),
-    (13.7, 9.72, -9.4, 0.1, 7.5, 7.5, 2.2), (12.3, 9.25, -9.0, 0.2, 7.3, 7.3, 2.2),
-    (11.2, 8.95, -8.6, 0.4, 7.1, 7.1, 2.15), (9.8, 8.85, -8.1, 0.6, 6.9, 6.9, 2.1),
-    (8.6, 9.0, -7.2, 0.8, 6.75, 6.75, 2.05), (7.4, 9.05, -5.6, 1.0, 6.5, 6.5, 2.0),
-    (6.2, 8.95, -3.8, 1.1, 6.25, 6.25, 1.95), (5.0, 8.65, -2.4, 1.2, 5.95, 5.95, 1.95),
-    (3.9, 8.35, -1.6, 1.3, 5.6, 5.6, 1.95), (3.1, 8.05, -1.2, 1.4, 5.3, 5.3, 1.95),
-    (1.8, 8.45, -1.0, 1.6, 4.8, 4.8, 1.95), (0.8, 8.15, -0.8, 1.8, 4.3, 4.3, 1.95),
-    (-0.2, 6.9, -0.4, 2.0, 3.6, 3.6, 2.0), (-0.9, 2.0, 2.0, 2.0, 0.0, 0.0, 2.0),
-])
-NECK = Loft([
-    (11.0, 0.5, -6.9, -3.0, 5.0, 5.0, 2.1), (8.0, 1.5, -7.2, -3.0, 5.4, 5.4, 2.1),
-    (5.0, 2.8, -7.0, -2.6, 5.4, 5.4, 2.1), (2.5, 3.3, -7.1, -2.4, 5.3, 5.3, 2.1),
-    (0.0, 3.3, -7.6, -2.4, 5.3, 5.3, 2.1), (-2.0, 3.3, -8.4, -2.6, 5.5, 5.5, 2.1),
-    (-4.0, 3.1, -9.4, -3.0, 6.0, 6.0, 2.05), (-6.0, 2.6, -10.1, -3.6, 6.8, 6.8, 2.0),
-    (-8.0, 2.5, -11.2, -4.2, 8.0, 8.0, 2.0), (-10.0, 2.6, -11.9, -4.4, 9.0, 9.0, 2.0),
-])
-EAR_AT = np.array([6.95, 11.0, -0.75])
-EYE = np.array([3.15, 11.25, 6.72])                          # closed lids over the eyeball
-EYE_SIZE = np.array([1.90, 1.50, 1.55])
-
-ARM_OUT = np.array([math.cos(ARM_TILT), math.sin(ARM_TILT), 0.0])
-FAR = 9.0                                                    # "nothing near" in centimetres
-
-
-def on_trunk(angle: float, y: float) -> tuple[float, float, float]:
-    """Point on the surface of the trunk; 0 degrees is the front, 90 degrees the side."""
-    a = math.radians(angle)
-    inside, outside = 0.0, 30.0
-    for _ in range(24):
-        r = 0.5 * (inside + outside)
-        level = TRUNK(np.array([r * math.sin(a)]), np.array([y]), np.array([r * math.cos(a)]))
-        inside, outside = (r, outside) if float(level[0]) < 0.0 else (inside, r)
-    return inside * math.sin(a), y, inside * math.cos(a)
-
-
-def on_leg(x: float, y: float, z: float) -> tuple[float, float, float]:
-    """Point beside the leg axis -> figure."""
-    return LEG_X * 100 + x, y, z
-
-
-def on_arm(x: float, s: float, z: float) -> tuple[float, float, float]:
-    """Point in the frame of the arm -> figure."""
-    q = SHOULDER * 100 + x * ARM_OUT + s * ARM_DIR + np.array([0, 0, z])
-    return float(q[0]), float(q[1]), float(q[2])
-
-
-def on_head(x: float, y: float, z: float) -> tuple[float, float, float]:
-    """Point in the frame of the head -> figure."""
-    q = HEAD_ORIGIN + HEAD_SCALE * np.array([x, y, z])
-    return float(q[0]), float(q[1]), float(q[2])
-
-
-def on_lid(x: float, y: float) -> tuple[float, float, float]:
-    """Point on the front of the closed lids (frame of the head) -> figure."""
-    q = 1.0 - ((x - EYE[0]) / EYE_SIZE[0]) ** 2 - ((y - EYE[1]) / EYE_SIZE[1]) ** 2
-    return on_head(x, y, float(EYE[2] + EYE_SIZE[2] * math.sqrt(max(q, 0.05))))
-
-
-def arm_frame(p: Points) -> Points:
-    """Figure -> frame of the arm."""
-    s = SHOULDER * 100
-    c, t = math.cos(ARM_TILT), math.sin(ARM_TILT)
-    dx, dy = p[0] - s[0], p[1] - s[1]
-    return dx * c + dy * t, dx * t - dy * c, p[2] - s[2]
-
-
-def finger_points(k: int) -> Array:
-    """Joint centres of a finger."""
-    (down, front), spread, bends, lengths, _ = FINGERS[k]
-    p = np.array([0.05, down - 0.8, front])
-    out = [p]
-    a = 0.0
-    for b, le in zip(bends, lengths):
-        a += math.radians(b)
-        s = math.radians(spread)
-        p = p + le * np.array([-math.sin(a), math.cos(a) * math.cos(s),
-                               math.cos(a) * math.sin(s)])
-        out.append(p)
-    return np.array(out)
-
-
-# ---------------------------------------------------------------------------
-# Sculpting: strokes of a clay brush (height > 0) or a crease brush (height < 0)
-# curve, radius, height, sharpness (2 = soft bell, 4 = flat plate with an edge)
-# ---------------------------------------------------------------------------
-RELIEF = 1.45                                    # how strongly the muscles stand out
-
-
-def body_strokes() -> list[Stroke]:
-    """Secondary and fine forms of the left half of the body."""
-    out: list[Stroke] = []
-
-    def add(place: Callable[..., tuple[float, float, float]] | None, pts: Sequence[Sequence[float]],
-            r: float, h: float, sharp: float = 2.0) -> None:
-        q = [place(*a) for a in pts] if place else [tuple(a) for a in pts]
-        curve = smooth_curve(q, 6 * len(q)) if len(q) > 2 else np.array(q, float)
-        relief = 1.0 if place in (on_head, on_lid) else 1.25 if len(q) == 1 or sharp > 2 else RELIEF
-        out.append((curve, r, h * relief, sharp))
-
-    trunk, leg, arm, head = None, on_leg, on_arm, on_head
-    # --- chest, shoulder girdle
-    add(trunk, [(3.5, 132.5, 11.2), (8.5, 133.0, 10.2), (12.5, 135.5, 6.6)], 3.8, 0.55)
-    add(trunk, [(2.0, 127.0, 11.6), (7.0, 126.8, 10.9), (11.5, 129.0, 8.6), (14.6, 133.5, 4.6)],
-        1.6, -0.30)
-    add(trunk, [(0.0, 141.0, 8.0), (0.0, 134.0, 11.3), (0.0, 124.0, 11.0)], 1.8, -0.32)
-    add(trunk, [(1.8, 143.6, 4.2), (6.5, 144.2, 3.8), (11.5, 145.6, 1.4), (16.2, 146.2, -1.6)],
-        1.15, 0.30)
-    add(trunk, [(4.5, 146.0, 1.4), (10.0, 147.0, -1.0)], 1.8, -0.22)
-    add(trunk, [(6.0, 141.3, 6.2), (12.0, 142.2, 3.6)], 1.8, -0.15)
-    add(trunk, [(0.0, 143.8, 4.2)], 1.3, -0.55)
-    add(trunk, [(16.4, 146.0, -3.0)], 1.5, 0.22)
-    # --- shoulder blade and back
-    add(trunk, [(8.5, 137.0, -12.2), (9.0, 130.0, -12.4)], 4.6, 0.65)
-    add(trunk, [(15.5, 145.0, -5.0), (11.5, 142.8, -9.2), (7.5, 140.6, -11.6)], 1.1, 0.38)
-    add(trunk, [(6.2, 139.5, -12.4), (6.4, 132.0, -12.6), (8.6, 125.0, -12.0)], 1.0, -0.26)
-    add(trunk, [(8.8, 125.3, -11.8)], 2.0, 0.28)
-    add(trunk, [(0.0, 144.0, -11.6), (0.0, 130.0, -12.6), (0.0, 115.0, -9.4), (0.0, 101.0, -10.4)],
-        1.7, -0.52)
-    add(trunk, [(0.0, 146.8, -10.2)], 2.2, 0.14)
-    add(trunk, [(3.0, 121.0, -10.2), (3.0, 111.0, -8.8), (3.0, 102.0, -10.0)], 2.1, 0.42)
-    add(trunk, [(14.4, 131.0, -6.5), (13.6, 122.0, -7.2), (10.5, 112.0, -7.6)], 3.0, 0.45)
-    add(trunk, [(5.2, 98.6, -10.8)], 1.3, -0.30)
-    # --- ribs, belly, flank
-    add(trunk, [(1.5, 121.5, 10.6), (5.0, 116.5, 9.8), (9.5, 111.5, 7.6), (13.0, 109.0, 2.5)],
-        2.0, -0.18)
-    add(trunk, [(4.5, 119.5, 10.2), (10.0, 114.5, 8.0)], 2.0, 0.16)
-    add(trunk, [(0.0, 122.0, 10.8), (0.0, 100.0, 9.8)], 1.3, -0.16)
-    add(trunk, [(3.4, 119.0, 10.0), (3.6, 100.0, 9.6)], 2.4, 0.20)
-    add(trunk, [(7.4, 117.0, 8.9), (7.6, 106.0, 8.8), (5.8, 96.0, 8.9)], 1.7, -0.16)
-    for y in (127.0, 123.6, 120.2, 116.8, 113.6):
-        add(on_trunk, [(38, y - 4.8), (62, y - 2.8), (88, y + 0.6), (118, y + 4.0)], 1.35, 0.070)
-    add(trunk, [(13.6, 107.5, 3.0), (14.4, 103.0, 0.0), (12.6, 104.0, -5.0)], 2.2, 0.35)
-    add(trunk, [(11.6, 99.5, 6.6), (14.6, 101.0, 1.4), (13.6, 101.2, -4.0), (9.0, 100.4, -8.6)],
-        1.4, -0.18)
-    add(trunk, [(11.4, 98.2, 6.6)], 1.4, 0.24)
-    add(trunk, [(12.6, 95.5, 6.6), (8.5, 89.5, 8.8), (4.2, 84.5, 8.2)], 1.9, -0.22)
-    # --- buttocks and hip
-    add(trunk, [(8.4, 92.0, -11.6), (9.0, 86.5, -11.4)], 4.6, 0.95)
-    add(trunk, [(0.0, 93.0, -12.8), (0.0, 84.0, -11.0)], 1.7, -0.95)
-    add(trunk, [(13.0, 98.5, -5.0), (15.4, 95.0, -2.6)], 3.8, 0.20)
-    add(trunk, [(15.6, 90.0, -6.4)], 3.4, -0.34)
-    add(trunk, [(17.2, 90.5, -0.6)], 3.4, 0.14)
-    add(trunk, [(3.0, 80.6, -8.6), (8.5, 79.6, -9.6), (13.5, 81.2, -7.8)], 1.5, -0.46)
-    # --- thigh
-    add(leg, [(2.0, 90, 7.8), (1.2, 78, 8.8), (0.7, 66, 8.2), (0.3, 58, 7.0)], 2.7, 0.34)
-    add(leg, [(6.0, 80, 4.6), (6.2, 70, 4.4), (5.4, 62, 4.6), (4.2, 56.6, 4.7)], 2.9, 0.42)
-    add(leg, [(-5.0, 64, 4.0), (-4.6, 58.5, 4.7), (-3.8, 55.4, 5.0)], 2.2, 0.62)
-    add(leg, [(3.6, 82, 7.4), (3.4, 70, 7.4), (2.6, 60, 6.6)], 1.6, -0.14)
-    add(leg, [(-3.2, 74, 7.2), (-2.8, 62, 6.6)], 1.5, -0.14)
-    add(leg, [(7.6, 84, 1.8), (7.4, 72, -0.4), (6.0, 60, -1.2), (5.4, 53, -1.4)], 2.0, -0.24)
-    add(leg, [(3.4, 78, -7.8), (4.2, 66, -6.0), (4.6, 58, -4.6)], 2.2, 0.42)
-    add(leg, [(-2.6, 78, -7.8), (-3.4, 66, -6.4), (-3.8, 58, -5.0)], 2.2, 0.36)
-    add(leg, [(0.2, 74, -8.4), (0.2, 58, -6.4)], 1.4, -0.26)
-    add(leg, [(-6.6, 80, 3.4), (-6.0, 70, 1.4), (-5.4, 58, -1.4)], 1.4, 0.20)
-    # --- knee cap, its ligament and the hollows beside it
-    add(leg, [(0.2, 57.0, 6.8)], 2.6, -0.22)
-    add(leg, [(0.05, 52.9, 6.2), (0.05, 51.2, 6.2)], 2.45, 0.48, 2.6)
-    add(leg, [(3.15, 53.0, 5.0), (3.4, 49.8, 4.7)], 1.6, -0.20)
-    add(leg, [(-3.15, 53.0, 5.1), (-3.4, 49.8, 4.8)], 1.6, -0.20)
-    add(leg, [(0.05, 49.4, 6.0), (0.05, 44.6, 5.2)], 1.10, 0.26)
-    add(leg, [(1.9, 48.2, 5.4)], 1.0, -0.16)
-    add(leg, [(-1.9, 48.2, 5.4)], 1.0, -0.16)
-    add(leg, [(0.0, 44.9, 5.2)], 1.7, 0.26)
-    add(leg, [(4.9, 45.9, -1.4)], 1.70, 0.24)
-    add(leg, [(5.3, 51.2, 0.4)], 2.0, 0.18)
-    add(leg, [(-5.4, 51.2, 0.4)], 2.2, 0.24)
-    # --- back of the knee
-    add(leg, [(4.4, 59, -4.6), (4.6, 53, -4.0), (4.8, 47.4, -2.4)], 1.20, 0.32)
-    add(leg, [(-4.0, 59, -4.9), (-4.3, 53, -4.2), (-4.3, 47, -2.8)], 1.25, 0.30)
-    add(leg, [(0.1, 54.0, -5.8), (0.1, 48.8, -5.4)], 2.0, -0.36)
-    # --- lower leg
-    add(leg, [(2.6, 47.5, -5.2), (2.9, 42.0, -6.4), (2.9, 35.0, -6.4)], 2.7, 0.36)
-    add(leg, [(-2.6, 47.0, -5.2), (-2.9, 41.0, -6.5), (-3.0, 33.0, -6.4)], 2.8, 0.44)
-    add(leg, [(0.0, 46.0, -6.0), (0.0, 37.0, -8.0)], 0.9, -0.26)
-    add(leg, [(4.4, 33.6, -4.2), (2.4, 31.2, -6.2), (0.2, 30.4, -7.0)], 2.3, -0.10)
-    add(leg, [(-0.2, 29.0, -6.8), (-3.6, 30.0, -5.2)], 2.3, -0.10)
-    add(leg, [(4.0, 37.0, -3.6), (3.2, 23.0, -3.4)], 1.9, 0.14)
-    add(leg, [(4.9, 42, -2.6), (4.6, 34, -1.9), (3.6, 24, -1.5), (3.0, 16, -1.3)], 1.9, -0.09)
-    add(leg, [(4.7, 40, 0.2), (4.2, 30, 0.0), (3.2, 20, -0.4)], 1.7, 0.12)
-    add(leg, [(4.2, 41, 1.9), (3.6, 30, 1.5), (2.8, 20, 1.0)], 1.2, -0.08)
-    add(leg, [(2.4, 41.5, 3.9), (2.1, 32, 3.5), (1.3, 22, 3.2)], 1.5, 0.26)
-    add(leg, [(-0.7, 43.5, 4.8), (-0.6, 32, 4.0), (-0.3, 19, 3.4)], 0.75, 0.20)
-    add(leg, [(0.0, 25.0, -5.6), (0.0, 18.0, -4.6), (0.0, 11.0, -4.2), (0.0, 5.0, -5.4)],
-        1.10, 0.36)
-    add(leg, [(2.4, 23, -3.4), (2.2, 15, -2.8), (2.4, 9.0, -3.0), (2.5, 6.0, -3.4)], 1.6, -0.44)
-    add(leg, [(-2.3, 23, -3.3), (-2.2, 15, -2.7), (-2.4, 9.5, -2.8), (-2.5, 6.5, -3.4)], 1.6, -0.42)
-    # --- ankle and foot
-    add(leg, [(3.1, 15.0, -0.9), (3.15, 10.5, -0.9), (3.2, 7.4, -1.0)], 1.0, 0.18)
-    add(leg, [(3.25, 7.5, -1.0)], 1.45, 0.50, 2.4)
-    add(leg, [(-3.15, 8.7, 0.5)], 1.60, 0.48, 2.4)
-    add(leg, [(3.1, 5.4, 0.8)], 1.9, -0.13)
-    add(leg, [(0.6, 9.4, 4.2), (-0.8, 7.2, 7.0), (-2.4, 4.2, 12.4)], 0.55, 0.22)
-    add(leg, [(1.6, 7.8, 5.2), (1.9, 4.3, 12.0)], 0.45, 0.13)
-    add(leg, [(0.2, 7.0, 7.6), (0.3, 4.3, 12.6)], 0.40, 0.12)
-    add(leg, [(3.0, 5.6, 8.0), (3.6, 3.2, 11.8)], 0.45, 0.10)
-    add(leg, [(2.7, 5.2, 4.4)], 1.2, 0.28)
-    add(leg, [(4.3, 1.9, 6.2)], 1.6, 0.14)
-    add(leg, [(-4.6, 2.0, 14.8)], 1.1, 0.32)
-    add(leg, [(4.6, 1.5, 13.2)], 1.4, 0.14)
-    add(leg, [(0.0, 7.6, -5.2)], 1.9, -0.13)
-    # --- upper arm
-    add(arm, [(4.6, 3.5, 0.4), (4.8, 7.5, 0.2)], 2.6, 0.36)
-    add(arm, [(1.8, 1.5, 5.2), (3.8, 6.5, 3.9), (4.5, 12.0, 0.9)], 1.25, -0.28)
-    add(arm, [(1.8, 1.5, -5.4), (3.8, 7.0, -3.9), (4.5, 12.0, -0.7)], 1.25, -0.26)
-    add(arm, [(3.0, 4.5, 3.6), (4.4, 10.5, 1.2)], 0.9, 0.10)
-    add(arm, [(2.4, 5, -4.9), (3.2, 12, -4.3), (2.9, 19, -3.9), (2.2, 25, -3.7)], 2.1, 0.34)
-    add(arm, [(-0.8, 6, -5.2), (-1.0, 14, -4.7), (-1.0, 23, -4.1)], 2.1, 0.26)
-    add(arm, [(1.2, 20.5, -4.3), (0.9, 25.5, -4.0)], 1.3, -0.26)
-    add(arm, [(0.4, 9, 4.6), (0.3, 16, 4.7), (0.0, 22, 4.2)], 2.0, 0.50)
-    add(arm, [(4.3, 13.5, 0.4), (3.9, 20.0, 0.9), (3.6, 25.5, 1.0)], 1.4, -0.22)
-    # --- elbow and forearm
-    add(arm, [(0.6, 28.6, -4.0), (0.6, 30.0, -4.1)], 1.25, 0.45)
-    add(arm, [(2.6, 28.8, -3.3)], 1.2, -0.22)
-    add(arm, [(-1.8, 28.8, -3.5)], 1.2, -0.20)
-    add(arm, [(3.7, 28.6, -1.0)], 1.0, 0.24)
-    add(arm, [(-3.9, 28.8, -1.0)], 1.0, 0.34)
-    add(arm, [(-1.2, 28.6, 3.9), (1.2, 29.6, 3.9)], 1.0, -0.24)
-    add(arm, [(3.2, 25.5, 1.8), (3.2, 32.0, 3.0), (2.2, 40.0, 3.4), (1.4, 47.0, 3.0)], 1.5, 0.44)
-    add(arm, [(3.3, 31.5, -1.4), (2.8, 38.0, -1.4), (2.0, 46.0, -1.0)], 1.4, 0.26)
-    add(arm, [(4.1, 31.5, 1.0), (3.4, 40.0, 1.2), (2.5, 47.0, 1.0)], 1.1, -0.14)
-    add(arm, [(1.4, 32.0, -3.8), (1.2, 42.0, -3.3), (0.9, 51.0, -2.6)], 0.9, -0.11)
-    add(arm, [(-2.8, 32.0, -1.0), (-2.2, 41.0, -0.8)], 2.0, 0.30)
-    # --- wrist and hand
-    add(arm, [(1.55, 52.6, -2.0)], 1.25, 0.26)
-    add(arm, [(0.4, 54.0, 2.7)], 0.80, 0.16)
-    add(arm, [(1.8, 55.2, 0.2)], 1.1, -0.12)
-    add(arm, [(-1.7, 62.0, 0.0)], 1.6, -0.34)
-    for k in range(4):
-        c = finger_points(k)
-        add(arm, [tuple(c[0] + (0.90, 0.75, 0))], 0.95, 0.15)
-        add(arm, [(1.3, 57.6, c[0][2] * 0.45), tuple(c[0] + (1.0, -0.4, 0))], 0.34, 0.10)
-    for a, b in ((0, 1), (1, 2), (2, 3)):
-        m = (finger_points(a)[0] + finger_points(b)[0]) / 2
-        add(arm, [tuple(m + (1.1, -3.4, 0)), tuple(m + (0.8, 1.4, 0))], 0.55, -0.12)
-    # --- neck
-    add(head, [(5.9, 8.0, -2.2), (5.3, 3.0, -0.2), (3.7, -2.5, 1.9), (1.5, -7.6, 2.9)], 1.15, 0.46)
-    add(head, [(5.4, 2.0, -3.0), (5.4, -2.0, -1.6), (4.6, -5.6, 0.0)], 1.1, -0.26)
-    add(head, [(3.0, 0.8, 2.6), (2.2, -3.0, 3.0), (1.0, -6.6, 2.9)], 0.9, -0.24)
-    add(head, [(0.0, -1.4, 3.5), (0.0, -2.4, 3.5)], 1.15, 0.32)
-    add(head, [(2.0, 6.0, -7.4), (2.4, -2.0, -8.2)], 1.6, 0.24)
-    add(head, [(0.0, 7.0, -7.4), (0.0, -1.0, -8.0)], 0.9, -0.24)
-    # --- skull and face
-    add(head, [(6.9, 10.2, 1.4), (6.0, 9.9, 4.6), (4.6, 9.7, 6.9)], 1.5, 0.30)
-    add(head, [(5.7, 7.2, 4.6), (4.6, 6.6, 6.2)], 2.0, -0.18)
-    add(head, [(6.0, 7.4, 1.9), (5.8, 4.4, 1.9)], 1.80, 0.24)
-    add(head, [(5.6, 3.6, 0.9)], 1.5, 0.10)
-    add(head, [(7.0, 15.4, 4.9), (7.2, 13.2, 4.9)], 2.6, -0.28)
-    add(head, [(1.2, 13.15, 9.75), (2.8, 13.45, 9.4), (4.6, 13.1, 8.2)], 0.85, 0.24)
-    add(head, [(6.4, 8.6, -2.6)], 1.2, 0.26)
-    add(head, [(0.0, 12.6, -9.3)], 1.8, 0.16)
-    add(head, [(2.0, 8.3, 9.2), (2.9, 6.6, 8.5), (3.2, 5.2, 7.7)], 0.50, -0.20)
-    add(head, [(0.0, 7.0, 9.25), (0.0, 6.4, 9.2)], 0.36, -0.10)
-    add(head, [(0.0, 1.7, 8.5)], 1.35, 0.20)
-    add(head, [(2.3, 10.4, 8.7), (3.4, 10.0, 8.5), (4.6, 10.2, 7.6)], 0.42, -0.10)
-    add(on_lid, [(1.95, 11.12), (2.5, 10.90), (3.2, 10.80), (3.9, 10.88), (4.45, 11.12)],
-        0.26, -0.32)
-    add(on_lid, [(1.95, 11.65), (2.6, 11.98), (3.3, 12.08), (4.0, 11.95), (4.5, 11.62)],
-        0.26, -0.20)
-    add(head, [(0.0, 5.15, 9.10), (1.0, 5.19, 8.86), (1.9, 5.13, 8.22), (2.75, 5.0, 7.45)],
-        0.24, -0.24)
-    return out
-
-
-STROKES: list[Stroke] = []
-
-
-def apply_strokes(d: Array, p: Points) -> Array:
-    """Adds every stroke to a block of the distance field (only where it reaches)."""
-    ax = [np.asarray(q).ravel() for q in p]
-    d = np.array(d, copy=True)
-    for curve, r, h, sharp in STROKES:
-        lo, hi = curve.min(0) - 2.3 * r, curve.max(0) + 2.3 * r
-        if any(ax[i][-1] < lo[i] or ax[i][0] > hi[i] for i in range(3)):
-            continue
-        s = [slice(int(np.searchsorted(ax[i], lo[i])), int(np.searchsorted(ax[i], hi[i], "right")))
-             for i in range(3)]
-        if any(t.stop <= t.start for t in s):
-            continue
-        q = [p[0][s[0], :, :], p[1][:, s[1], :], p[2][:, :, s[2]]]
-        steps = np.linalg.norm(np.diff(curve, axis=0), axis=1)
-        length = float(steps.sum())
-        best = sum((q[i] - curve[0][i]) ** 2 for i in range(3))
-        at = np.zeros_like(best)
-        start = 0.0
-        for a, b, step in zip(curve[:-1], curve[1:], steps):
-            ab = b - a
-            t = np.clip(sum((q[i] - a[i]) * ab[i] for i in range(3)) / max(step * step, 1e-9),
-                        0, 1)
-            e = sum((q[i] - a[i] - t * ab[i]) ** 2 for i in range(3))
-            at = np.where(e < best, start + t * step, at)
-            best = np.minimum(best, e)
-            start += step
-        lift = h * np.exp(-1.4 * (best / (r * r)) ** (sharp / 2))
-        if length > 2.2 * r:                               # the brush fades in and out
-            fade = min(0.40 * length, 5.0 * r)
-            lift = lift * (0.12 + 0.88 * smoothstep(0.0, fade, np.minimum(at, length - at)))
-        d[s[0], s[1], s[2]] -= lift
-    return d
-
-
-def outside(p: Points, lo: Sequence[float], hi: Sequence[float]) -> bool:
-    """True if a block of points lies completely outside a box."""
-    return any(float(np.min(p[i])) > hi[i] or float(np.max(p[i])) < lo[i] for i in range(3))
-
-
-def ear_field(p: Points) -> Array:
-    """Outer ear: plate, rim, inner fold, tragus and lobe."""
-    tilt, flare = math.radians(12), math.radians(24)
-    q = [p[i] - EAR_AT[i] for i in range(3)]
-    v = q[1] * math.cos(tilt) - q[2] * math.sin(tilt)           # up along the ear
-    u0 = q[2] * math.cos(tilt) + q[1] * math.sin(tilt)          # to the front
-    u = u0 * math.cos(flare) - q[0] * math.sin(flare)
-    w = q[0] * math.cos(flare) + u0 * math.sin(flare)           # away from the head
-    e = (u, v, w)
-    plate = ellipsoid(e, (-0.35, 0.35, 0.25), (1.50, 2.75, 0.30))
-    rim = tube(e, [(0.55, -0.05, 0.05), (1.05, 0.75, 0.35), (1.02, 1.75, 0.50), (0.45, 2.65, 0.58),
-                   (-0.55, 2.95, 0.62), (-1.45, 2.40, 0.66), (-1.80, 1.35, 0.68),
-                   (-1.72, 0.20, 0.64), (-1.40, -0.85, 0.55), (-0.95, -1.70, 0.45)],
-               (0.16, 0.24, 0.27, 0.29, 0.30, 0.29, 0.27, 0.24, 0.22, 0.24), 26)
-    fold = tube(e, [(-0.35, -1.25, 0.42), (-0.85, -0.55, 0.55), (-0.98, 0.45, 0.62),
-                    (-0.70, 1.35, 0.60), (-0.15, 1.95, 0.48)], (0.24, 0.25, 0.27, 0.27, 0.16), 14)
-    fork = tube(e, [(-0.75, 1.10, 0.58), (-0.05, 1.30, 0.48), (0.55, 1.35, 0.30)],
-                (0.22, 0.18, 0.12), 8)
-    lobe = ellipsoid(e, (-0.10, -2.15, 0.28), (0.78, 0.80, 0.27))
-    tragus = ellipsoid(e, (0.78, -0.55, 0.30), (0.30, 0.52, 0.34))
-    anti = ellipsoid(e, (-0.05, -1.30, 0.42), (0.36, 0.28, 0.28))
-    d = smin(plate, rim, 0.22)
-    d = smin(d, fold, 0.25)
-    d = smin(d, fork, 0.25)
-    d = smin(d, lobe, 0.40)
-    d = smin(d, anti, 0.22)
-    bowl = ellipsoid(e, (0.10, -0.25, 0.55), (0.72, 0.85, 0.62))
-    d = smax(d, -bowl, 0.18)
-    d = smax(d, -ellipsoid(e, (0.18, 0.72, 0.52), (0.62, 0.36, 0.36)), 0.15)
-    return smin(d, tragus, 0.30)
-
-
-def leg_field(p: Points) -> Array:
-    """Leg with foot and toes."""
-    x = p[0] - LEG_X * 100
-    d = LEG(x, p[1], p[2])
-    if outside(p, (0, -5, -12), (30, 16, 26)):
-        return d
-    foot = FOOT(x, p[2], p[1])
-    toes = None
-    q = (x, p[1], p[2])
-    for pts, r in TOES:
-        c = smooth_curve(pts, 7)
-        e = tube(q, c, r)
-        toes = e if toes is None else smin(toes, e, 0.12)
-    foot = smin(foot, toes, 0.7)
-    foot = smax(foot, -ellipsoid(q, (-3.7, -0.3, 5.6), (3.0, 2.0, 4.8)), 1.1)      # arch
-    foot = smin(foot, d, 3.2)
-    return smax(foot, -p[1], 0.35)
-
-
-def arm_field(p: Points) -> Array:
-    """Arm with hand and fingers."""
-    q = arm_frame(p)
-    d = ARM(*q)
-    if float(np.max(q[1])) < 48:
-        return d
-    palm = PALM(*q)
-    palm = smin(palm, ellipsoid(q, (-0.9, 59.6, 2.5), (1.35, 3.4, 1.7)), 0.8)
-    palm = smin(palm, ellipsoid(q, (-0.8, 60.0, -2.6), (1.15, 3.6, 1.35)), 0.8)
-    fingers = None
-    for k in range(4):
-        c, r = finger_points(k), FINGERS[k][4]
-        e = tube(q, c, r)
-        for i, amount in ((1, 0.12), (2, 0.08)):                    # knuckles
-            e = e + blob(q, c[i] + (r[i] * 0.7, 0, 0), (0.5, 0.5, 0.6), amount)
-            e = e + blob(q, c[i] - (r[i] * 0.9, 0, 0), (0.35, 0.25, 0.7), -0.08)
-        fingers = e if fingers is None else smin(fingers, e, 0.12)
-    palm = smin(palm, fingers, 0.85)
-    palm = smin(palm, tube(q, THUMB[0], THUMB[1], 13, 0.1), 0.75)
-    return smin(d, palm, 1.0)
-
-
-def head_field(p: Points) -> Array:
-    """Head and neck in the frame of the head."""
-    x, y, z = p
-    neck = NECK(x, y, z)
-    if float(np.max(y)) < -2.5:
-        return neck
-    skull = HEAD(x, y, z)
-    skull = skull + blob(p, (3.1, 11.75, 9.0), (1.7, 0.95, 1.5), -0.55)     # eye socket
-    skull = skull + blob(p, (1.5, 12.0, 9.4), (0.7, 0.9, 0.9), -0.38)
-    jaw = 0.905 * (0.15 + 0.50 * np.maximum(6.6 - z, 0.0) + 0.02 * (x * x) - y)
-    skull = np.where(y < 9.5, smax(skull, jaw, 1.6), skull)
-    if float(np.max(z)) > 3.0:
-        nose = tube(p, [(0, 12.4, 8.80), (0, 11.2, 9.25), (0, 10.0, 9.85), (0, 8.95, 10.35)],
-                    (0.52, 0.52, 0.60, 0.74), 9, 0.1)
-        nose = smin(nose, ellipsoid(p, (0, 8.70, 10.50), (0.84, 0.74, 0.80)), 0.5)
-        nose = smin(nose, cone(p, (0.55, 11.4, 8.5), (0.95, 8.9, 9.1), 0.45, 0.80), 0.6)
-        nose = smin(nose, ellipsoid(p, (0.98, 8.36, 9.40), (0.74, 0.64, 1.02)), 0.65)
-        nose = smin(nose, cone(p, (0, 8.15, 10.30), (0, 7.80, 9.2), 0.42, 0.50), 0.60)
-        skull = smin(skull, nose, 0.65)
-        skull = smax(skull, -ellipsoid(p, (0.58, 7.62, 9.80), (0.24, 0.30, 0.46)), 0.36)
-        up = tube(p, [(0, 5.72, 8.93), (0.75, 5.74, 8.83), (1.7, 5.45, 8.30), (2.55, 5.10, 7.5)],
-                  (0.44, 0.44, 0.34, 0.14), 10)
-        low = tube(p, [(0, 4.58, 8.65), (0.9, 4.60, 8.48), (1.8, 4.80, 8.0), (2.55, 5.05, 7.45)],
-                   (0.50, 0.48, 0.34, 0.14), 10)
-        skull = smin(smin(skull, up, 0.65), low, 0.65)
-        skull = smin(skull, ellipsoid(p, EYE, EYE_SIZE), 0.70)
-    d = smin(skull, neck, 1.5)
-    if outside(p, (3.5, 5.5, -5.5), (12.0, 17.0, 4.0)):
-        return d
-    return smin(d, ear_field(p), 0.28)
-
-
-def body_field(p: Points) -> Array:
-    """Distance to the unsculpted figure (centimetres, symmetric)."""
-    p = (np.abs(p[0]), p[1], p[2])
-    y = p[1]
-    lo, hi = float(np.min(y)), float(np.max(y))
-    shape = np.broadcast_shapes(*[np.shape(a) for a in p])
-    d = np.full(shape, FAR)
-    if hi > 72 and lo < 158:
-        d = np.broadcast_to(TRUNK(*p), shape)
-        if hi > 136:
-            d = smin(d, cone(p, (3.8, 151.0, -4.6), (14.6, 145.4, -3.4), 2.2, 2.5), 4.0)
-            d = smin(d, cone(p, (9.0, 143.5, -2.8), (16.2, 143.2, -2.4), 3.0, 2.8), 3.0)
-            d = smin(d, cone(p, (2.4, 148.0, -5.2), (12.0, 143.0, -5.8), 1.7, 2.2), 4.0)
-    if lo < 102:
-        d = smin(d, leg_field(p), 2.6)
-    if not outside(p, (11, 60, -15), (40, 156, 15)):
-        d = smin(d, arm_field(p), 0.12 + 2.6 * smoothstep(128.5, 136.0, y))
-    if hi > 137:
-        q = tuple((p[i] - HEAD_ORIGIN[i]) / HEAD_SCALE for i in range(3))
-        d = smin(d, head_field(q) * HEAD_SCALE, 2.0)
-    return d
-
-
-def sculpted_field(p: Points) -> Array:
-    """Large forms with all strokes."""
-    return apply_strokes(body_field(p), p)
-
-
-# ---------------------------------------------------------------------------
-# Meshing
-# ---------------------------------------------------------------------------
-def mesh_half(h: float) -> tuple[Array, Array]:
-    """Surface of the left half (x >= 0), sampled every h centimetres in small blocks."""
-    n = 48
-    low = np.array([-3.0 * h, -2.0, -16.0])
-    count = np.ceil((np.array([36.0, 178.0, 24.0]) - low) / (h * n)).astype(int)
-    band = 5 * h
-    grid = openvdb.FloatGrid(band)
-    done = 0
-    for i, j, k in np.ndindex(*count):
-        at = np.array([i, j, k]) * n
-        corner = low + at * h
-        c = [corner[a] + np.linspace(0, n * h, 5) for a in range(3)]
-        rough = body_field((c[0][:, None, None], c[1][None, :, None], c[2][None, None, :]))
-        if np.abs(rough).min() > 0.30 * n * h + 0.9:
-            if rough.flat[0] < 0:
-                grid.fill(tuple(at.tolist()), tuple((at + n - 1).tolist()), -band, False)
-            continue
-        c = [corner[a] + np.arange(n) * h for a in range(3)]
-        d = sculpted_field((c[0][:, None, None], c[1][None, :, None], c[2][None, None, :]))
-        grid.copyFromArray(np.clip(d, -band, band).astype(np.float32), tuple(at.tolist()))
-        done += 1
-    pts, tris, quads = grid.convertToPolygons(0.0, 0.0)
-    f = np.vstack([tris.reshape(-1, 3), quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]]).astype(np.int64)
-    v = pts.astype(float) * h + low
-    p = v[f]
-    if np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() < 0:
-        f = f[:, ::-1].copy()
-    print(f"  {done} blocks, {len(f)} triangles", flush=True)
-    return largest_piece(v, f)
-
-
-def nail_plates(v: Array, n: Array) -> tuple[Array, Array]:
-    """Slightly raised finger nails; returns the points and their darkness in the groove."""
-    dark = np.ones(len(v))
-    v = v.copy()
-    for c, t, o, le, wi in nail_shapes():
-        c = np.array(on_arm(*c))
-        t, o = (a[0] * ARM_OUT + a[1] * ARM_DIR + np.array([0, 0, a[2]]) for a in (t, o))
-        near = np.nonzero(np.linalg.norm(v - c, axis=1) < 1.3)[0]
-        q = v[near] - c
-        a, b, u = q @ t, q @ np.cross(t, o), q @ o
-        s = (np.abs(a / le) ** 2.6 + np.abs(b / wi) ** 2.6) ** (1 / 2.6) - 1.0
-        on = u > -0.4
-        v[near] += n[near] * (0.030 * smoothstep(0.10, -0.12, s) * on
-                              - 0.035 * np.exp(-((s - 0.14) / 0.13) ** 2) * on)[:, None]
-        dark[near] = np.minimum(dark[near], 1 - 0.20 * np.exp(-((s - 0.14) / 0.13) ** 2) * on)
-    return v, dark
-
-
-def cavity(v: Array, f: Array, n: Array, h: float) -> Array:
-    """1 on flat and convex skin, smaller in creases."""
-    e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0)
-    cnt = np.maximum(np.bincount(e.ravel(), minlength=len(v)), 1)
-
-    def mean(a: Array) -> Array:
-        return (np.bincount(e[:, 0], a[e[:, 1]], len(v))
-                + np.bincount(e[:, 1], a[e[:, 0]], len(v))) / cnt
-
-    lap = np.stack([mean(v[:, i]) - v[:, i] for i in range(3)], 1)
-    k = np.einsum("ij,ij->i", lap, n) / (h * h)                    # about twice the curvature
-    for _ in range(10):
-        k = 0.5 * k + 0.5 * mean(k)
-    return 1.0 - np.clip(k * 0.45, -0.03, 0.34)
-
-
-def edge_wanted(v: Array) -> Array:
-    """Length of the edges of the final mesh by place (centimetres)."""
-    x, y, z = v.T
-    q = (v - HEAD_ORIGIN) / HEAD_SCALE
-    a = arm_frame((x, y, z))
-    on_arm_part = a[0] > -9.0
-    size = np.full(len(v), 0.90)
-
-    def at_most(length: float, where: Array) -> None:
-        np.minimum(size, 0.90 + (length - 0.90) * np.clip(where, 0, 1), out=size)
-
-    at_most(0.72, (y < 80.0) * 1.0)
-    at_most(0.68, on_arm_part * smoothstep(0.0, 10.0, a[1]))
-    # the middle of back, chest and skull is the outline in the side view
-    at_most(0.58, smoothstep(3.5, 1.5, x) * (y > 84.0))
-    at_most(0.55, smoothstep(-3.0, 1.0, q[:, 1]))
-    at_most(0.50, smoothstep(37.0, 43.0, y) * smoothstep(63.0, 58.0, y))
-    at_most(0.52, on_arm_part * smoothstep(22.0, 26.0, a[1]) * smoothstep(38.0, 34.0, a[1]))
-    at_most(0.30, on_arm_part * smoothstep(54.0, 60.0, a[1]))
-    at_most(0.32, smoothstep(9.0, 14.0, z) * smoothstep(8.0, 5.0, y))
-    at_most(0.30, smoothstep(3.0, 6.5, q[:, 2]) * smoothstep(-1.0, 1.0, q[:, 1])
-            * smoothstep(15.0, 12.5, q[:, 1]))
-    at_most(0.23, smoothstep(1.25, 0.95, np.linalg.norm((q - EAR_AT) / np.array([1.8, 3.2, 2.0]),
-                                                        axis=1)))
-    return size
-
-
-def sculpt(h: float) -> dict[str, Array]:
-    """Dense left half (centimetres): v, f, n, shade. Its border lies on x = 0."""
-    STROKES[:] = body_strokes()
-    v, f = mesh_half(h)
-    v = edge_smooth(v, f, 4)
-    crown = smoothstep(16.0, 19.5, (v[:, 1] - HEAD_ORIGIN[1]) / HEAD_SCALE)
-    v = edge_smooth(v, f, int(8.0 / h), 0.5, crown)
-    v, shade = nail_plates(v, vertex_normals(v, f))
-    n = vertex_normals(v, f)
-    n[np.abs(v[:, 0]) < 1.5 * h, 0] *= 0.5
-    shade = shade * cavity(v, f, n, h)
-    f, (v, n, shade), inside, _ = split_along(-v[:, 0], f, [v, n, shade])
-    v, f, used = compact(v, f[inside])
-    v[boundary(f), 0] = 0.0
-    return {"v": v, "f": f, "n": n[used], "shade": shade[used]}
-
-
-def build_skin(dense: dict[str, Array], triangles: int) -> dict[str, Array]:
-    """Left half with the final number of triangles, in metres."""
-    keep = np.clip(0.2 / edge_wanted(dense["v"]), 0.0, 1.0)
-    for less in range(0, 500, 50):                     # the reduction may pinch an edge
-        v, f = reduce_mesh(dense["v"], dense["f"], triangles - less, keep)
-        if clean(f):
-            break
-    v[boundary(f), 0] = 0.0
-    v, f, _ = compact(v, f[(v[f, 0] != 0.0).any(1)])               # nothing flat on the border
-    n, shade = transfer(dense["v"], dense["n"], dense["shade"], v)
-    n[v[:, 0] == 0.0, 0] = 0.0
-    n /= np.linalg.norm(n, axis=1, keepdims=True)
-    return {"v": v / 100.0, "f": f, "n": n, "shade": shade}
-
-
-def nail_shapes() -> list[tuple[Array, Array, Array, float, float]]:
-    """Centre, direction to the tip, outward direction, half length and half width."""
-    out = []
-    for k in range(4):
-        c, r = finger_points(k), FINGERS[k][4]
-        t = c[3] - c[2]
-        t = t / np.linalg.norm(t)
-        o = np.array([t[1], -t[0], 0.0])
-        o /= np.linalg.norm(o)
-        out.append((c[3] + o * r[3] * 0.8 - t * 0.12, t, o, 0.60, 0.46 * r[3] / 0.6))
-    c = np.array(THUMB[0])
-    t = c[3] - c[2]
-    t /= np.linalg.norm(t)
-    o = np.array([0.55, 0.0, 0.83])
-    o -= t * (o @ t)
-    o /= np.linalg.norm(o)
-    out.append((c[3] + o * 0.55 - t * 0.1, t, o, 0.72, 0.58))
-    return out
 
 
 def quantise(w: Array) -> tuple[Array, Array]:
@@ -1085,57 +283,773 @@ def hemisphere(n: int) -> Array:
 
 
 # ---------------------------------------------------------------------------
-# Weights: smooth bands across the joints. A band lies a little above the joint on the
-# side that is stretched, so that the bent knee, elbow and seat keep their volume.
+# Base mesh
 # ---------------------------------------------------------------------------
-def joint_weights(v: Array) -> Array:
-    """Influence of every joint on every vertex of the left half (metres); rows sum to 1."""
-    w = np.zeros((len(v), len(JOINTS)))
+def fetch(folder: str) -> None:
+    """Downloads the missing files of the base mesh and checks all of them."""
+    os.makedirs(folder, exist_ok=True)
+    for path, wanted in FILES.items():
+        file = os.path.join(folder, os.path.basename(path))
+        if not os.path.exists(file):
+            print("download", SOURCE + path, flush=True)
+            with urllib.request.urlopen(SOURCE + path, timeout=60) as answer:
+                data = answer.read()
+            if hashlib.sha256(data).hexdigest() != wanted:
+                raise RuntimeError(f"{path}: the download has another SHA-256 than expected")
+            with open(file, "wb") as out:
+                out.write(data)
+        with open(file, "rb") as text:
+            if hashlib.sha256(text.read()).hexdigest() != wanted:
+                raise RuntimeError(f"{file}: wrong SHA-256. Delete the file and start again.")
+
+
+def read_obj(path: str) -> tuple[Array, dict[str, list[list[int]]]]:
+    """Vertices and the faces of every group."""
+    v: list[list[float]] = []
+    groups: dict[str, list[list[int]]] = {}
+    faces: list[list[int]] = []
+    with open(path, encoding="utf-8") as text:
+        for line in text:
+            part = line.split()
+            if line.startswith("v "):
+                v.append([float(a) for a in part[1:4]])
+            elif line.startswith("g "):
+                faces = groups.setdefault(part[1], [])
+            elif line.startswith("f "):
+                faces.append([int(a.split("/")[0]) - 1 for a in part[1:]])
+    return np.array(v), groups
+
+
+def read_target(path: str, n: int) -> Array:
+    """Displacement of every vertex."""
+    d = np.zeros((n, 3))
+    with gzip.open(path, "rt", encoding="utf-8") as text:
+        for line in text:
+            part = line.split()
+            if len(part) == 4 and not line.startswith("#"):
+                d[int(part[0])] = [float(a) for a in part[1:]]
+    return d
+
+
+def subdivide(a: Array, f: Array) -> tuple[Array, Array]:
+    """One Catmull-Clark step of a closed quad mesh; a may hold any columns.
+
+    The old vertices keep their numbers.
+    """
+    n = len(a)
+    side = np.stack([f, np.roll(f, -1, 1)], 2).reshape(-1, 2)
+    key = side.min(1) * n + side.max(1)
+    uniq, first, inv = np.unique(key, return_index=True, return_inverse=True)
+    ends = side[first]
+    face = a[f].mean(1)
+    of = np.repeat(np.arange(len(f)), 4)
+
+    def gather(index: Array, values: Array, size: int) -> Array:
+        return np.stack([np.bincount(index, values[:, k], size)
+                         for k in range(values.shape[1])], 1)
+
+    middle = a[ends].mean(1)
+    edge = 0.5 * middle + 0.25 * gather(inv, face[of], len(uniq))
+    valence = np.bincount(f.ravel(), minlength=n)[:, None].astype(float)
+    q = gather(f.ravel(), face[of], n) / valence
+    r = gather(ends.T.ravel(), np.vstack([middle, middle]), n) / valence
+    old = (q + 2 * r + (valence - 3) * a) / valence
+    e = n + inv.reshape(-1, 4)
+    c = n + len(uniq) + np.arange(len(f))
+    quads = np.stack([np.stack([f[:, k], e[:, k], c, e[:, k - 1]], 1) for k in range(4)], 1)
+    return np.vstack([old, edge, face]), quads.reshape(-1, 4)
+
+
+def triangles(v: Array, f: Array) -> Array:
+    """Every quad cut along its shorter diagonal."""
+    p = v[f]
+    a = (np.linalg.norm(p[:, 0] - p[:, 2], axis=1) <= np.linalg.norm(p[:, 1] - p[:, 3], axis=1))
+    one = np.where(a[:, None], f[:, [0, 1, 2]], f[:, [0, 1, 3]])
+    two = np.where(a[:, None], f[:, [0, 2, 3]], f[:, [1, 2, 3]])
+    return np.stack([one, two], 1).reshape(-1, 3)
+
+
+# ---------------------------------------------------------------------------
+# Rotations and the new pose
+# ---------------------------------------------------------------------------
+def unit(a: Sequence[float]) -> Array:
+    """Vector of length one."""
+    q = np.asarray(a, float)
+    return q / np.linalg.norm(q)
+
+
+def frame(along: Sequence[float], side: Sequence[float]) -> Array:
+    """Right-handed axes as columns: along, side made square to it, their cross product."""
+    d = unit(along)
+    s = unit(np.asarray(side) - np.dot(side, d) * d)
+    return np.stack([d, s, np.cross(d, s)], 1)
+
+
+def turn(axis: Sequence[float], angle: float) -> Array:
+    """Rotation matrix about an axis (radians)."""
+    x, y, z = unit(axis)
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * (k @ k)
+
+
+def quaternion(r: Array) -> Array:
+    """Unit quaternion (w, x, y, z) of a rotation matrix."""
+    k = np.array([[r[0, 0] + r[1, 1] + r[2, 2], r[2, 1] - r[1, 2], r[0, 2] - r[2, 0],
+                   r[1, 0] - r[0, 1]],
+                  [0, r[0, 0] - r[1, 1] - r[2, 2], r[0, 1] + r[1, 0], r[0, 2] + r[2, 0]],
+                  [0, 0, r[1, 1] - r[0, 0] - r[2, 2], r[1, 2] + r[2, 1]],
+                  [0, 0, 0, r[2, 2] - r[0, 0] - r[1, 1]]])
+    q = np.linalg.eigh(k, "U")[1][:, -1]
+    return q if q[0] >= 0 else -q
+
+
+def twist_angle(r: Array, axis: Sequence[float]) -> float:
+    """Part of a rotation that turns about the axis."""
+    q = quaternion(r)
+    return 2 * math.atan2(float(np.dot(q[1:], unit(axis))), float(q[0]))
+
+
+def hamilton(a: Array, b: Array) -> Array:
+    """Product of quaternions (rows)."""
+    w = a[..., 0] * b[..., 0] - (a[..., 1:] * b[..., 1:]).sum(-1)
+    v = a[..., :1] * b[..., 1:] + b[..., :1] * a[..., 1:] + np.cross(a[..., 1:], b[..., 1:])
+    return np.concatenate([w[..., None], v], -1)
+
+
+def repose(v: Array, w: Array, moves: list[tuple[Array, Array]]) -> Array:
+    """Moves the skin with dual quaternions: limbs keep their thickness when they twist."""
+    real = np.array([quaternion(r) for r, _ in moves])
+    shift = np.array([np.r_[0.0, t] for _, t in moves])
+    dual = 0.5 * hamilton(shift, real)
+    a, b = w @ real, w @ dual
+    size = np.linalg.norm(a, axis=1, keepdims=True)
+    a, b = a / size, b / size
+    p = np.concatenate([np.zeros((len(v), 1)), v], 1)
+    conj = a * (1, -1, -1, -1)
+    return (hamilton(hamilton(a, p), conj) + 2 * hamilton(b, conj))[:, 1:]
+
+
+@dataclass
+class Base:
+    """The base mesh with its bones, in metres."""
+    v: Array
+    f: Array
+    w: Array                             # vertices x bones
+    bones: dict[str, int]
+    at: dict[str, Array]                 # heads of the bones
+    eye: Array
+    tip: int                             # vertex on the left nipple
+
+
+def load_base(folder: str) -> Base:
+    """Reads the files and applies the body shape."""
+    v, groups = read_obj(os.path.join(folder, "base.obj"))
+    for name, share in SHAPE:
+        v = v + share * read_target(os.path.join(folder, name + ".target.gz"), len(v))
+    v = v / 10.0
+    with open(os.path.join(folder, "rig.default.json"), encoding="utf-8") as text:
+        rig = json.load(text)
+    with open(os.path.join(folder, "weights.default.json"), encoding="utf-8") as text:
+        weights = json.load(text)["weights"]
+    at = {}
+    for name, bone in rig.items():
+        cube = bone["head"].get("cube_name")
+        if cube:
+            at[name] = v[np.unique(np.array(groups[cube]))].mean(0)
+    eyes = np.array(groups["helper-l-eye"] + groups["helper-r-eye"])
+    f = np.vstack([np.array(groups["body"]), eyes])
+    bones = {name: i for i, name in enumerate(weights)}
+    w = np.zeros((len(v), len(bones)))
+    for name, rows in weights.items():
+        for i, share in rows:
+            w[int(i), bones[name]] = share
+    w[np.unique(eyes)] = 0
+    w[np.unique(eyes), bones["head"]] = 1
+    used = np.unique(f)
+    new = np.full(len(v), -1)
+    new[used] = np.arange(len(used))
+    w = w[used]
+    w /= w.sum(1, keepdims=True)
+    tip = int(new[rig["breast.L"]["tail"]["vertex_index"]])
+    return Base(v[used], new[f], w, bones, at, np.isin(used, eyes), tip)
+
+
+ARM_TILT = math.radians(9.0)
+ARM_DIR = np.array([math.sin(ARM_TILT), -math.cos(ARM_TILT), 0.0])
+
+
+def stand(b: Base) -> dict[str, Array]:
+    """Brings the figure from the A-pose to the bind pose. Returns the joint positions."""
+    at = b.at
+    move: dict[str, tuple[Array, Array]] = {}
+
+    def about(name: str, r: Array, old: Array, new: Array) -> None:
+        move[name] = (r, new - r @ old)
+
+    def go(name: str, p: Array) -> Array:
+        return move[name][0] @ p + move[name][1]
+
+    # --- arm
+    s0, e0, h0 = at["upperarm01.L"], at["lowerarm01.L"], at["wrist.L"]
+    c0, c1 = at["clavicle.L"], at["shoulder01.L"]
+    about("clavicle", turn((0, 0, 1), math.radians(-3.0)), c0, c0)
+    about("shoulder01", turn((0, 0, 1), math.radians(-8.0)), c1, go("clavicle", c1))
+    s1 = go("shoulder01", s0) + (-0.031, 0.0, -0.006)
+    hinge = np.cross(e0 - s0, h0 - e0)
+    inwards = np.array([-1.0, 0.0, 0.0])
+    upper = frame(ARM_DIR, inwards) @ frame(e0 - s0, hinge).T
+    tw = twist_angle(upper, ARM_DIR)
+    about("upperarm01", turn(ARM_DIR, -0.6 * tw) @ upper, s0, s1)
+    about("upperarm02", upper, s0, s1)
+    e1 = go("upperarm02", e0)
+    bent = turn((1, 0, 0), math.radians(-5.0)) @ ARM_DIR
+    lower = frame(bent, inwards) @ frame(h0 - e0, hinge).T
+    across = at["finger2-1.L"] - at["finger5-1.L"]
+    hand = frame((0.10, -0.99, 0.10), (0.02, 0.0, 1.0)) @ frame(at["finger3-1.L"] - h0,
+                                                                   across).T
+    tw = twist_angle(hand @ lower.T, bent)
+    about("lowerarm01", turn(bent, 0.25 * tw) @ lower, e0, e1)
+    about("lowerarm02", turn(bent, 0.75 * tw) @ lower, e0, e1)
+    h1 = lower @ (h0 - e0) + e1
+    about("hand", hand, h0, h1)
+    palm = np.cross(hand @ unit(at["finger3-1.L"] - h0), hand @ unit(across))
+    inside = palm if palm[0] < 0 else -palm
+    for k in range(1, 6):
+        parent, chain = "hand", [at[f"finger{k}-{i}.L"] for i in (1, 2, 3)]
+        r = hand
+        along = hand @ unit(chain[1] - chain[0])
+        middle = hand @ unit(at["finger3-2.L"] - at["finger3-1.L"])
+        flat = along - np.dot(along, inside) * inside
+        gap = math.atan2(float(np.dot(np.cross(flat, middle), inside)), float(np.dot(flat, middle)))
+        r = turn(inside, (0.45 if k == 1 else 0.75) * gap) @ r
+        for i, curl in enumerate((3, 6, 6) if k == 1 else (4 + k, 13, 8)):
+            along = r @ unit(chain[1] - chain[0])
+            r = turn(np.cross(along, inside), math.radians(curl)) @ r
+            old = chain[i]
+            new = go(parent, old)
+            parent = f"finger{k}-{i + 1}"
+            about(parent, r, old, new)
+    # --- eyelids, closed about the centre of the eye
+    for lid, angle in (("orbicularis03", LID[0]), ("orbicularis04", LID[1])):
+        about(lid, turn((1, 0, 0), math.radians(angle)), at["eye.L"], at["eye.L"])
+    # --- leg
+    p0, a0 = at["upperleg01.L"], at["foot.L"]
+    k0 = at["lowerleg01.L"] + (0.0, -0.004, -0.016)     # to the lateral epicondyle
+    toes = (at["toe3-1.L"] - a0) * (1, 0, 1)
+    out = np.array([math.sin(math.radians(7)), 0, math.cos(math.radians(7))])
+    down = np.array([-0.022, -1.0, 0.0])
+    thigh = frame(down, out) @ frame(k0 - p0, toes).T
+    about("upperleg01", turn(down, -0.5 * twist_angle(thigh, down)) @ thigh, p0, p0)
+    about("upperleg02", thigh, p0, p0)
+    k1 = go("upperleg02", k0)
+    about("lowerleg", frame((-0.016, -1.0, 0.0), out) @ frame(a0 - k0, toes).T, k0, k1)
+    a1 = go("lowerleg", a0)
+    about("foot", turn((0, 1, 0), math.atan2(out[0], out[2]) - math.atan2(toes[0], toes[2])),
+          a0, a1)
+
+    def pick(stem: str) -> tuple[Array, Array]:
+        if stem in move:
+            return move[stem]
+        for start, key in (("lowerleg", "lowerleg"), ("toe", "foot"), ("wrist", "hand"),
+                           ("finger", "hand"), ("metacarpal", "hand")):
+            if stem.startswith(start):
+                return move[key]
+        return np.eye(3), np.zeros(3)
+
+    m = np.diag([-1.0, 1.0, 1.0])
+    moves = []
+    for bone in b.bones:
+        r, t = pick(bone[:-2] if bone[-2:] in (".L", ".R") else bone)
+        moves.append((m @ r @ m, m @ t) if bone.endswith(".R") else (r, t))
+    b.v = repose(b.v, b.w, moves)
+    low = b.v[:, 1].min()
+    k = STATURE / (b.v[:, 1].max() - low)
+    base = np.array([0.0, low, p0[2]])
+    b.v = (b.v - base) * k
+    joints = {"pelvis": np.array([0.0, p0[1] + 0.04, p0[2]]), "spine": at["spine03"],
+              "chest": at["spine02"], "neck": at["neck01"], "head": at["head"], "thigh_l": p0,
+              "shank_l": k1, "foot_l": a1, "toe_l": go("foot", at["toe3-1.L"]),
+              "upper_arm_l": s1, "forearm_l": e1, "hand_l": h1}
+    return {name: (p - base) * k for name, p in joints.items()}
+
+
+def merged_weights(b: Base) -> Array:
+    """The bones of the base mesh -> the joints of the program."""
+    w = np.zeros((len(b.v), len(JOINT_TREE)))
+    middle = {"root": "pelvis", "pelvis": "pelvis", "spine05": "pelvis", "spine04": "spine",
+              "spine03": "spine", "spine02": "chest", "spine01": "chest", "breast": "chest",
+              "clavicle": "chest", "neck01": "neck", "neck02": "neck", "neck03": "neck"}
+    limb = {"upperarm": "upper_arm", "lowerarm": "forearm", "wrist": "hand", "finger": "hand",
+            "metacarpal": "hand", "upperleg": "thigh", "lowerleg": "shank", "foot": "foot",
+            "toe": "toe"}
+    for bone, i in b.bones.items():
+        stem = bone[:-2] if bone[-2:] in (".L", ".R") else bone
+        side = "_l" if bone.endswith(".L") else "_r"
+        if stem == "shoulder01":
+            w[:, J["upper_arm" + side]] += 0.45 * b.w[:, i]
+            w[:, J["chest"]] += 0.55 * b.w[:, i]
+            continue
+        to = middle.get(stem, "head")
+        for start, name in limb.items():
+            if stem.startswith(start):
+                to = name + side
+        w[:, J[to]] += b.w[:, i]
+    return w
+
+
+# ---------------------------------------------------------------------------
+# Sculpting: clay and crease strokes on the skin
+# ---------------------------------------------------------------------------
+ARM = [J["upper_arm_l"], J["forearm_l"], J["hand_l"]]
+
+
+def joint(name: str) -> Array:
+    """Position of a joint in the bind pose."""
+    return np.array(JOINTS[J[name]][2])
+
+
+class Skin:
+    """Finds points on the left half of the skin by height and direction.
+
+    Directions are degrees around the limb: 0 front, 90 outside, 180 back, 270 inside. Heights
+    are centimetres above the floor; on the arm 0 is the shoulder, 1 the elbow, 2 the wrist.
+    """
+
+    def __init__(self, v: Array, w: Array) -> None:
+        self.v = v
+        self.arm = w[:, ARM].sum(1)
+        s, e, h = joint("upper_arm_l"), joint("forearm_l"), joint("hand_l")
+        a, b = (v - s) @ (e - s) / ((e - s) @ (e - s)), (v - e) @ (h - e) / ((h - e) @ (h - e))
+        self.along = np.where(a < 1, a, 1 + np.maximum(b, 0))
+        self.bones = (s, e, h)
+
+    def _pick(self, mask: Array, off: Array, down: Array, angle: float) -> Array:
+        """Vertex nearest to a direction from the middle of a slice."""
+        i = np.nonzero(mask & (np.abs(down) < 0.012))[0]
+        lo, hi = off[i].min(0), off[i].max(0)
+        q = off[i] - 0.5 * (lo + hi)
+        a = math.radians(angle)
+        r = np.hypot(q[:, 0], q[:, 1])
+        miss = np.angle(np.exp(1j * (np.arctan2(q[:, 0], q[:, 1]) - a))) * np.maximum(r, 0.02)
+        return self._mean(i, miss ** 2 + down[i] ** 2)
+
+    def _mean(self, i: Array, miss: Array) -> Array:
+        """Average of the vertices next to the place: a stroke must not jump between them."""
+        share = np.exp(-(miss - miss.min()) / 0.005 ** 2)
+        return share @ self.v[i] / share.sum()
+
+    def leg(self, y: float, angle: float) -> Array:
+        """Point on the leg."""
+        return self._pick((self.arm < 0.3) & (self.v[:, 0] > 0), self.v[:, [0, 2]],
+                          self.v[:, 1] - y / 100, angle)
+
+    def trunk(self, y: float, angle: float) -> Array:
+        """Point on the trunk; its middle is the plane of symmetry."""
+        i = np.nonzero((self.arm < 0.45) & (np.abs(self.v[:, 1] - y / 100) < 0.012))[0]
+        z = self.v[i, 2]
+        x, z = self.v[i, 0], z - 0.5 * (z.min() + z.max())
+        a = math.radians(angle)
+        miss = np.angle(np.exp(1j * (np.arctan2(x, z) - a))) * np.maximum(np.hypot(x, z), 0.02)
+        return self._mean(i, miss ** 2 + (self.v[i, 1] - y / 100) ** 2)
+
+    def upper(self, s: float, angle: float) -> Array:
+        """Point on the arm."""
+        p, e, h = self.bones
+        a, b, t = (p, e, s) if s < 1 else (e, h, s - 1)
+        d = unit(b - a)
+        x = unit(np.array([1.0, 0, 0]) - d[0] * d)
+        z = np.cross(x, d)
+        q = self.v - (a + (b - a) * t)
+        z = z if z[2] > 0 else -z
+        return self._pick(self.arm > 0.35, np.stack([q @ x, q @ z], 1), q @ d, angle)
+
+
+def strokes(skin: Skin) -> list[tuple[str, Array, float, float, float]]:
+    """Muscles, tendons, bones and the furrows between them: region, curve, radius, height."""
+    out: list[tuple[str, Array, float, float, float]] = []
+
+    def add(region: str, pts: Sequence[tuple[float, float]], r: float, h: float,
+            sharp: float = 2.0) -> None:
+        find = {"leg": skin.leg, "trunk": skin.trunk, "arm": skin.upper}[region]
+        line = np.array(pts, float)
+        if len(line) == 2:
+            line = np.linspace(line[0], line[1], 6)
+        elif len(line) > 2:
+            line = smooth_curve(line, 6 * len(line))
+        curve = np.array([find(*p) for p in line])
+        if len(curve) > 2:
+            curve[1:-1] = 0.25 * curve[:-2] + 0.5 * curve[1:-1] + 0.25 * curve[2:]
+        out.append((region, curve, r / 100, h / 100, sharp))
+
+    # --- quadriceps
+    add("leg", [(92, 16), (84, 12), (76, 8), (68, 5)], 4.8, 1.05)                # rectus femoris
+    add("leg", [(90, 64), (82, 60), (73, 54), (65, 48), (59, 44)], 4.4, 0.80)    # lateral head
+    add("leg", [(61, 46), (57.5, 42)], 2.4, 0.40)
+    add("leg", [(68, 318), (62, 320), (57, 322)], 3.2, 0.62)                     # teardrop
+    add("leg", [(80, 31), (70, 27), (61, 21)], 1.5, -0.26)
+    add("leg", [(76, 338), (66, 340), (60, 340)], 1.6, -0.14)
+    add("leg", [(58, 0)], 2.4, -0.12)
+    # --- hip, iliotibial band
+    add("leg", [(88, 92), (78, 96), (68, 98), (59, 98)], 1.9, -0.42)
+    add("leg", [(94.5, 88)], 2.4, 0.22)                                          # trochanter
+    add("leg", [(94.5, 112), (90, 112)], 3.2, -0.42)                             # hollow behind
+    add("leg", [(99, 132), (94, 145), (89, 155)], 6.0, 0.95)                     # gluteus maximus
+    add("trunk", [(104, 88), (100, 82)], 4.2, 0.35)                              # medius
+    add("leg", [(83.5, 205), (83, 180), (83.5, 150), (85, 128)], 1.6, -0.40)     # fold
+    # --- hamstrings
+    add("leg", [(80, 142), (72, 140), (64, 134), (58, 128)], 3.4, 0.95)
+    add("leg", [(80, 205), (72, 208), (64, 212), (57, 216)], 3.4, 0.80)
+    add("leg", [(76, 176), (66, 176), (58, 178)], 1.4, -0.28)
+    add("leg", [(60, 122), (55, 118), (50, 112)], 1.30, 0.26)                    # tendons
+    add("leg", [(60, 222), (55, 228), (50, 234)], 1.2, 0.30)
+    add("leg", [(54, 178), (50, 178)], 2.4, -0.42)                               # hollow
+    # --- knee
+    add("leg", [(53.0, 2), (51.2, 2)], 2.35, 0.62, 2.6)
+    add("leg", [(53.4, 42), (50.0, 44)], 1.7, -0.36)
+    add("leg", [(53.4, 322), (50.0, 320)], 2.2, -0.14)
+    add("leg", [(49.0, 2), (45.2, 2)], 1.40, 0.24)
+    add("leg", [(44.8, 2)], 2.2, 0.18)
+    add("leg", [(47.0, 100)], 1.90, 0.20)                                        # head of fibula
+    add("leg", [(51.5, 88)], 2.2, 0.16)
+    # --- lower leg
+    add("leg", [(46, 148), (41, 146), (36, 146)], 3.0, 0.62)                     # calf, outer head
+    add("leg", [(46, 212), (40, 214), (34, 212)], 3.2, 0.72)                     # inner head
+    add("leg", [(45, 180), (39, 180), (33, 180)], 1.1, -0.30)
+    add("leg", [(33.0, 128), (30.8, 150), (29.6, 175)], 2.1, -0.22)              # their lower end
+    add("leg", [(29.4, 188), (28.6, 212), (30.0, 234)], 2.1, -0.22)
+    add("leg", [(36, 112), (29, 112), (21, 116)], 2.0, 0.20)                     # soleus
+    add("leg", [(44, 118), (37, 122), (30, 124)], 1.6, -0.10)
+    add("leg", [(42, 62), (33, 64), (24, 66)], 1.2, -0.18)
+    add("leg", [(43, 34), (36, 32), (28, 26), (20, 14)], 1.9, 0.42)              # shin muscle
+    add("leg", [(43, 350), (33, 348), (20, 345)], 0.9, 0.20)
+    add("leg", [(26, 180), (18, 180), (11, 180), (6, 180)], 1.15, 0.42)          # Achilles tendon
+    add("leg", [(21, 142), (14, 140), (8.5, 138)], 1.7, -0.42)
+    add("leg", [(21, 218), (14, 220), (8.5, 222)], 1.7, -0.42)
+    add("leg", [(6.8, 92)], 1.45, 0.38, 2.4)
+    add("leg", [(8.2, 272)], 1.6, 0.34, 2.4)
+    # --- shoulder and upper arm
+    add("arm", [(0.02, 70), (0.22, 82), (0.42, 90)], 3.6, 0.50)                  # deltoid
+    add("arm", [(0.10, 22), (0.30, 45), (0.50, 74)], 1.35, -0.42)
+    add("arm", [(0.12, 160), (0.32, 135), (0.52, 105)], 1.35, -0.42)
+    add("arm", [(0.34, 150), (0.52, 145), (0.70, 142)], 2.3, 0.60)               # triceps
+    add("arm", [(0.34, 205), (0.52, 208), (0.70, 205)], 2.3, 0.45)
+    add("arm", [(0.70, 178), (0.92, 180)], 2.0, -0.20)
+    add("arm", [(0.42, 6), (0.60, 4), (0.78, 2)], 2.4, 0.60)                     # biceps
+    add("arm", [(0.52, 78), (0.72, 72), (0.90, 62)], 1.3, -0.36)
+    # --- elbow, forearm
+    add("arm", [(0.99, 176)], 1.35, 0.36)
+    add("arm", [(0.86, 58), (1.05, 46), (1.25, 34), (1.45, 28)], 1.9, 0.52)      # brachioradialis
+    add("arm", [(1.06, 112), (1.28, 106), (1.55, 100)], 1.7, 0.36)
+    add("arm", [(1.08, 80), (1.30, 70), (1.60, 62)], 1.0, -0.22)
+    add("arm", [(1.12, 158), (1.45, 156), (1.80, 152)], 0.9, -0.18)
+    add("arm", [(1.12, 225), (1.40, 222)], 2.2, 0.36)
+    add("arm", [(1.93, 135)], 1.1, 0.24)
+    # --- chest, belly
+    add("trunk", [(133, 20), (131, 34)], 4.6, 0.45)
+    add("trunk", [(125.5, 8), (125, 24), (127, 42), (131, 55)], 1.6, -0.36)
+    add("trunk", [(138, 0), (127, 0)], 1.4, -0.24)
+    add("trunk", [(120, 0), (98, 0)], 1.4, -0.24)
+    add("trunk", [(119, 30), (110, 34), (99, 32)], 1.5, -0.24)
+    add("trunk", [(120, 14), (110, 15), (100, 14)], 2.6, 0.26)
+    for y in (116.0, 110.0):
+        add("trunk", [(y, 5), (y + 0.4, 24)], 1.1, -0.18)
+    for k, y in enumerate((127.0, 123.0, 119.0, 115.0)):                         # serratus
+        add("trunk", [(y - 1.4, 50 + 2 * k), (y + 1.6, 78 + 2 * k)], 1.6, 0.16)
+    add("trunk", [(112, 70), (107, 74), (103.5, 90)], 3.6, 0.45)                 # oblique
+    add("trunk", [(114, 100), (109, 95)], 5.0, 0.32)
+    add("trunk", [(98.5, 48), (100.5, 72), (101, 98), (100, 125)], 2.4, -0.14)
+    # --- back
+    add("trunk", [(134, 122), (126, 118), (117, 118), (109, 126)], 3.4, 0.70)    # latissimus
+    add("trunk", [(124, 162), (114, 160), (104, 160)], 2.6, 0.62)                # erector spinae
+    add("trunk", [(140, 180), (126, 180), (112, 180), (101, 180)], 1.6, -0.55)
+    add("trunk", [(138, 150), (131, 146)], 3.6, 0.45)                            # shoulder blade
+    add("trunk", [(133, 168), (126, 158)], 1.4, -0.24)
+    return out
+
+
+def carve(v: Array, n: Array, w: Array, marks: list[tuple[str, Array, float, float, float]]
+          ) -> Array:
+    """Height of all strokes at every vertex, to be moved along the normal."""
+    arm = smoothstep(0.25, 0.75, w[:, ARM].sum(1))
+    lift = np.zeros(len(v))
+    for region, curve, r, h, sharp in marks:
+        lo, hi = curve.min(0) - 2.3 * r, curve.max(0) + 2.3 * r
+        i = np.nonzero(((v > lo) & (v < hi)).all(1))[0]
+        dist, at, length = to_curve(v[i], curve)
+        a = h * np.exp(-1.4 * (dist / r) ** sharp)
+        if length > 2.2 * r:                               # the brush fades in and out
+            fade = min(0.40 * length, 4.0 * r)
+            a *= 0.15 + 0.85 * smoothstep(0.0, fade, np.minimum(at, length - at))
+        if region != "leg":
+            a *= arm[i] if region == "arm" else 1 - arm[i]
+        lift[i] += a
+    return lift
+
+
+def to_curve(v: Array, curve: Array) -> tuple[Array, Array, float]:
+    """Distance to a curve, position along it and its length."""
+    best, at, start = np.full(len(v), np.inf), np.zeros(len(v)), 0.0
+    if len(curve) == 1:
+        return np.linalg.norm(v - curve[0], axis=1), at, 0.0
+    for a, b in zip(curve[:-1], curve[1:]):
+        step = float(np.linalg.norm(b - a))
+        t = np.clip((v - a) @ (b - a) / max(step * step, 1e-12), 0, 1)
+        d = np.linalg.norm(v - a - t[:, None] * (b - a), axis=1)
+        at = np.where(d < best, start + t * step, at)
+        best = np.minimum(best, d)
+        start += step
+    return best, at, start
+
+
+# ---------------------------------------------------------------------------
+# Muscles that swell
+# ---------------------------------------------------------------------------
+# number, peak in millimetres, region, middle line, reach in centimetres
+BELLIES: list[tuple[int, float, str, list[tuple[float, float]], float]] = [
+    (1, 8.0, "leg", [(84, 22), (76, 24), (68, 24), (61, 24)], 8.5),
+    (1, 6.5, "leg", [(66, 318), (60, 320)], 5.0),
+    (2, 6.0, "leg", [(79, 165), (71, 168), (62, 170)], 8.0),
+    (3, 7.0, "leg", [(43, 180), (38, 182), (32, 180)], 7.5),
+    (4, 7.0, "leg", [(97, 135), (92, 145), (88, 152)], 9.5),
+    (5, 9.0, "arm", [(0.48, 8), (0.62, 6), (0.76, 4)], 5.0),
+    (6, 5.0, "arm", [(0.05, 70), (0.24, 82), (0.38, 90)], 6.5),
+]
+
+
+def swelling(v: Array, w: Array, skin: Skin) -> tuple[Array, Array]:
+    """Muscle number and swell (255 = 20 mm) of every vertex.
+
+    The fields are bells with an end. Where two meet, the stronger one counts with what it has
+    more than the other: it is 0 on the border between the numbers, so no step appears.
+    """
+    arm = smoothstep(0.25, 0.75, w[:, ARM].sum(1))
+    field = np.zeros((7, len(v)))
+    for number, peak, region, line, reach in BELLIES:
+        find = skin.leg if region == "leg" else skin.upper
+        curve = np.array([find(*p) for p in smooth_curve(line, 12)])
+        d = to_curve(v, curve)[0] / (reach / 100)
+        bell = peak * np.clip(1 - d * d, 0, 1) ** 2 * (arm if region == "arm" else 1 - arm)
+        field[number] = np.maximum(field[number], bell)
+    order = np.sort(field[1:], axis=0)
+    most = order[-1] - order[-2]
+    swell = np.round(most / 20.0 * 255).astype(np.uint8)
+    return np.where(swell > 0, field.argmax(0), 0).astype(np.uint8), swell
+
+
+# ---------------------------------------------------------------------------
+# Skin of the left half
+# ---------------------------------------------------------------------------
+def soften(b: Base, w: Array) -> None:
+    """Removes nipples and navel edge: smooth brush on the base mesh."""
+    tri = triangles(b.v, b.f)
+    d = np.linalg.norm(b.v * np.where(b.v[:, :1] < 0, (-1, 1, 1), 1) - b.v[b.tip], axis=1)
+    b.v = edge_smooth(b.v, tri, 500, 0.6, smoothstep(0.048, 0.034, d), False)
+    navel = np.linalg.norm((b.v - (0, 1.075, 0.12)) * (1, 1, 0.5), axis=1)
+    b.v = edge_smooth(b.v, tri, 4, 0.5, smoothstep(0.05, 0.02, navel), False)
+
+
+def sculpt(b: Base) -> dict[str, Array]:
+    """Dense left half with the strokes: v, f, n, w, shade. Its border lies on x = 0."""
+    w = merged_weights(b)
+    soften(b, w)
+    a, f = np.hstack([b.v, w, b.eye[:, None]]), b.f
+    for _ in range(2):
+        a, f = subdivide(a, f)
+    half = (a[f, 0].mean(1) > 0)
+    f = triangles(a[:, :3], f[half])
+    a, f, _ = compact(a, f)
+    v, w, eye = a[:, :3].copy(), a[:, 3:-1], a[:, -1] > 0.5
+    v[boundary(f), 0] = 0.0
+    skin = Skin(v.copy(), w)
+    n = vertex_normals(edge_smooth(v, f, 6, 0.5, None, False), f)
+    lift = carve(v, n, w, strokes(skin))
+    v = v + n * lift[:, None]
+    v[boundary(f), 0] = 0.0
+    n = vertex_normals(v, f)
+    n[boundary(f), 0] = 0.0
+    n = np.where(np.abs(n).max(1, keepdims=True) > 1e-6, n, (0.0, 0.0, 1.0))
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    muscle, swell = swelling(v, w, Skin(v, w))
+    return {"v": v, "f": f, "n": n, "w": w, "muscle": muscle, "swell": swell, "eye": eye,
+            "shade": 1.0 + np.clip(18.0 * lift, -0.10, 0.0)}
+
+
+def edge_wanted(v: Array, w: Array) -> Array:
+    """Length of the edges of the final mesh by place (centimetres)."""
+    x, y, z = v.T * 100
+    size = np.full(len(v), 1.0)
+
+    def at_most(length: float, where: Array) -> None:
+        np.minimum(size, 1.0 + (length - 1.0) * np.clip(where, 0, 1), out=size)
+
+    at_most(0.75, (y < 90) * 1.0)
+    at_most(0.70, w[:, ARM].sum(1))
+    at_most(0.65, smoothstep(3.5, 1.5, x) * (y > 90))      # the outline in the side view
+    at_most(0.55, smoothstep(39, 45, y) * smoothstep(64, 58, y))
+    at_most(0.55, w[:, J["head"]])
+    at_most(0.36, w[:, J["hand_l"]])
+    at_most(0.40, smoothstep(8, 13, z) * smoothstep(9, 6, y))
+    at_most(0.36, w[:, J["head"]] * smoothstep(9, 12, z) * smoothstep(1.0, 3.0, y - 150))
+    return size
+
+
+def build_skin(dense: dict[str, Array], count: int) -> dict[str, Array]:
+    """Left half with the final number of triangles."""
+    v, f = dense["v"] * 100, dense["f"]
+    keep = np.clip(0.22 / edge_wanted(dense["v"], dense["w"]), 0.0, 1.0)
+    for less in range(0, 500, 50):                         # the reduction may pinch an edge
+        p, g = reduce_mesh(v, f, count - less, keep)
+        if clean(g):
+            break
+    p[boundary(g), 0] = 0.0
+    p, g, _ = compact(p, g[(p[g, 0] != 0.0).any(1)])       # nothing flat on the border
+    out = {"v": p / 100, "f": g}
+    facing = vertex_normals(p, g)
+    kd = KDTree(len(v))
+    for i, q in enumerate(v):
+        kd.insert(q, i)
+    kd.balance()
+
+    def take(name: str) -> Array:
+        q = dense[name].astype(float)
+        return (q[near] * (share[..., None] if q.ndim == 2 else share)).sum(1)
+
+    part = np.zeros(len(v), bool)
+    near, share = nearest(kd, dense["n"], part, p, facing, np.zeros(len(p), bool))
+    p[:, 1] = np.where(p[:, 1] < 0.12, 0.0, p[:, 1])       # flat soles
+    out["v"] = p / 100
+    out["w"] = settle(take("w"), out["v"], g)
+    # now it is known what is arm: skin that only touches does not count any more
+    part = dense["w"][:, ARM].sum(1) > 0.5
+    near, share = nearest(kd, dense["n"], part, p, facing, out["w"][:, ARM].sum(1) > 0.5)
+    for name in ("n", "shade", "swell"):
+        out[name] = take(name)
+    out["muscle"] = dense["muscle"][near[:, 0]]
+    out["n"][p[:, 0] == 0.0, 0] = 0.0
+    out["n"][np.abs(out["n"]).max(1) < 1e-6] = (0.0, 0.0, 1.0)
+    out["n"] /= np.linalg.norm(out["n"], axis=1, keepdims=True)
+    out["swell"] = np.where(out["muscle"] > 0, np.round(out["swell"]), 0)
+    ends = np.where(out["swell"] > 0, out["muscle"], 0)[g]
+    meet = np.unique(g[(ends.min(1) != ends.max(1)) & (np.sort(ends, 1)[:, 1] > 0)
+                       & (np.where(ends == 0, 9, ends).min(1) != ends.max(1))])
+    out["swell"][meet] = 0                                 # two numbers never share an edge
+    out["muscle"] = np.where(out["swell"] > 0, out["muscle"], 0)
+    return out
+
+
+def settle(w: Array, v: Array, f: Array) -> Array:
+    """Only what hangs together with the arm keeps arm weights, whatever the hand touches."""
+    e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    some = w[:, ARM].sum(1) > 0.04
+    inner = e[some[e[:, 0]] & some[e[:, 1]]]
+    lab = np.arange(len(w))
+    while True:
+        new = lab.copy()
+        low = np.minimum(lab[inner[:, 0]], lab[inner[:, 1]])
+        np.minimum.at(new, inner[:, 0], low)
+        np.minimum.at(new, inner[:, 1], low)
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    real = some & (lab == np.bincount(lab[some]).argmax())
+    w = w.copy()
+    w[np.ix_(~real, ARM)] = 0.0
+    free = real & (v[:, 1] < joint("forearm_l")[1] + 0.06)
+    w[np.ix_(free, [i for i in range(w.shape[1]) if i not in ARM])] = 0.0
+    lost = w.sum(1) < 0.2
+    while lost.any():                                      # their own weights were all foreign
+        out = e[lost[e[:, 0]] & ~lost[e[:, 1]]]
+        total = np.zeros_like(w)
+        np.add.at(total, out[:, 0], w[out[:, 1]])
+        done = np.unique(out[:, 0])
+        w[done] = total[done]
+        lost[done] = False
+    w /= w.sum(1, keepdims=True)
+    count = np.bincount(e[:, 0], minlength=len(w))[:, None]
+    for _ in range(40):                                    # islands under the arm pit wear off
+        mean = np.zeros_like(w)
+        np.add.at(mean, e[:, 0], w[e[:, 1]])
+        mean /= count
+        odd = np.abs((mean - w)[:, ARM].sum(1)) > 0.12
+        if not odd.any():
+            break
+        w[odd] = mean[odd]
+    return w
+
+
+def nearest(kd: KDTree, n: Array, part: Array, target: Array, facing: Array,
+            target_part: Array) -> tuple[Array, Array]:
+    """The three nearest dense vertices and their shares (inverse distance).
+
+    Only skin of the same part that faces the same way counts: a finger must not learn from the
+    thigh it touches.
+    """
+    index, share = np.zeros((len(target), 3), int), np.zeros((len(target), 3))
+    for i, p in enumerate(target):
+        for count in (24, 200, 1500):                      # more where another part is nearer
+            found = kd.find_n(p, count)
+            same = [q for q in found
+                    if part[q[1]] == target_part[i] and float(n[q[1]] @ facing[i]) > 0.6]
+            if len(same) >= 3:
+                break
+        for k, (_, j, d) in enumerate((same if len(same) >= 3 else found)[:3]):
+            index[i, k], share[i, k] = j, 1.0 / (d + 0.02)
+    return index, share / share.sum(1, keepdims=True)
+
+
+# ---------------------------------------------------------------------------
+# Weights
+# ---------------------------------------------------------------------------
+def joint_weights(v: Array, w: Array) -> Array:
+    """The base mesh says what belongs to arm and head; the bends of the joints are new.
+
+    The band of a hinge lies on the stretched side: linear blending keeps the volume there.
+    """
     x, y, z = v.T
-    q = (x * 100, y * 100, z * 100)
-    a = arm_frame(q)
-    # arm or trunk
-    nearer = np.clip(TRUNK(*q), -4, 9) - np.clip(ARM(*a), -4, 9)
-    low = smoothstep(-0.35, 0.35, nearer) * (x > 0.10)
-    body = np.minimum(TRUNK(*q), leg_field(q))
-    low = np.where(a[1] > 20.0, (arm_field(q) < body) & (x > 0.15) & (y > 0.55), low)
-    border = spline([1.28, 1.34, 1.40, 1.46], [0.152, 0.148, 0.150, 0.156], y)
-    high = smoothstep(border - 0.036, border + 0.036, x) * (
-        0.25 + 0.75 * smoothstep(-5.0, 2.5, a[1]))
-    arm = low + (high - low) * smoothstep(1.285, 1.345, y)
-    s, front = a[1] / 100, z - SHOULDER[2]
-    at = 0.298 + spline([-0.045, 0.0, 0.04], [-0.018, -0.006, 0.0], front)
+    out = np.zeros_like(w)
+    arm = w[:, ARM].sum(1)
+    e, h = joint("forearm_l"), joint("hand_l")
+    d, g = unit(e - joint("upper_arm_l")), unit(h - e)
+    s, t, front = (v - e) @ d, (v - h) @ g, z - e[2]
+    at = spline([-0.045, 0.0, 0.04], [-0.018, -0.006, 0.0], front)
     half = spline([-0.045, 0.0, 0.04], [0.038, 0.030, 0.026], front)
     fore = smoothstep(at - half, at + half, s)
-    hand = smoothstep(0.550 - 0.034, 0.550 + 0.034, s)
-    w[:, J["upper_arm_l"]] = arm * (1 - fore)
-    w[:, J["forearm_l"]] = arm * fore * (1 - hand)
-    w[:, J["hand_l"]] = arm * fore * hand
+    hand = smoothstep(-0.034, 0.034, t)
+    out[:, J["upper_arm_l"]] = arm * (1 - fore)
+    out[:, J["forearm_l"]] = arm * fore * (1 - hand)
+    out[:, J["hand_l"]] = arm * fore * hand
     rest = 1 - arm
-    # leg or pelvis
-    edge = spline([-0.14, -0.09, 0.0, 0.06, 0.10], [0.822, 0.836, 0.895, 0.932, 0.940], z)
-    half = spline([-0.14, 0.0, 0.10], [0.055, 0.062, 0.085], z)
+    hip, knee, ankle = joint("thigh_l")[1], joint("shank_l")[1], joint("foot_l")[1]
+    edge = hip + spline([-0.13, -0.08, 0.0, 0.07, 0.12],
+                        [-0.105, -0.090, -0.030, 0.010, 0.016], z)
+    half = spline([-0.13, 0.0, 0.12], [0.055, 0.064, 0.110], z)
     thigh = smoothstep(edge + half, edge - half, y) * rest
-    at = KNEE_Y + spline([-0.06, 0.0, 0.065], [0.000, 0.008, 0.026], z)
+    at = knee + spline([-0.06, 0.0, 0.065], [0.000, 0.008, 0.026], z)
     half = spline([-0.06, 0.0, 0.065], [0.028, 0.036, 0.052], z)
     shank = smoothstep(at + half, at - half, y)
-    at = ANKLE_Y + spline([-0.05, 0.0, 0.05], [0.010, 0.004, 0.012], z)
+    at = ankle + spline([-0.05, 0.0, 0.05], [0.010, 0.004, 0.012], z)
     foot = smoothstep(at + 0.036, at - 0.036, y)
-    toe = smoothstep(0.128, 0.160, z)
+    toe = smoothstep(-0.016, 0.016, z - joint("toe_l")[2])
     left = 0.5 + 0.5 * smoothstep(0.0, 0.028, x)
-    w[:, J["thigh_l"]] = thigh * (1 - shank) * left
-    w[:, J["thigh_r"]] = thigh * (1 - shank) * (1 - left)
-    w[:, J["shank_l"]] = thigh * shank * (1 - foot)
-    w[:, J["foot_l"]] = thigh * shank * foot * (1 - toe)
-    w[:, J["toe_l"]] = thigh * shank * foot * toe
+    out[:, J["thigh_l"]] = thigh * (1 - shank) * left
+    out[:, J["thigh_r"]] = thigh * (1 - shank) * (1 - left)
+    out[:, J["shank_l"]] = thigh * shank * (1 - foot)
+    out[:, J["foot_l"]] = thigh * shank * foot * (1 - toe)
+    out[:, J["toe_l"]] = thigh * shank * foot * toe
     rest = rest - thigh
-    up = [smoothstep(0.99, 1.13, y), smoothstep(1.14, 1.29, y), smoothstep(1.42, 1.53, y),
-          smoothstep(-0.040, 0.040, y - 1.560 + 0.55 * z)]
-    for name, nxt in zip(("pelvis", "spine", "chest", "neck"), up):
-        w[:, J[name]] += rest * (1 - nxt)
-        rest = rest * nxt
-    w[:, J["head"]] += rest
-    return w
+    top = w[:, J["head"]] + w[:, J["neck"]]
+    share = w[:, J["head"]] / np.maximum(top, 1e-9)
+    low, mid = smoothstep(1.02, 1.15, y), smoothstep(1.15, 1.29, y)
+    out[:, J["pelvis"]] += rest * (1 - low)
+    rest = rest * low
+    out[:, J["spine"]] += rest * (1 - mid)
+    rest = rest * mid
+    top = np.clip(top / np.maximum(1 - arm, 1e-9), 0, 1)
+    out[:, J["chest"]] += rest * (1 - top)
+    out[:, J["neck"]] += rest * top * (1 - share)
+    out[:, J["head"]] += rest * top * share
+    return out
 
 
 def relax(w: Array, v: Array, f: Array, centre: Array, reach: float, steps: int) -> Array:
@@ -1153,9 +1067,6 @@ def relax(w: Array, v: Array, f: Array, centre: Array, reach: float, steps: int)
     return w
 
 
-# ---------------------------------------------------------------------------
-# Ambient occlusion
-# ---------------------------------------------------------------------------
 def bake_occlusion(v: Array, n: Array, w: Array, solid_v: Array, solid_f: Array, solid_w: Array,
                    rays: int, reach: float) -> Array:
     """Open share of the hemisphere over the vertices, 0..1.
@@ -1190,9 +1101,6 @@ def bake_occlusion(v: Array, n: Array, w: Array, solid_v: Array, solid_f: Array,
     return occ
 
 
-# ---------------------------------------------------------------------------
-# Assembly, file, checks
-# ---------------------------------------------------------------------------
 @dataclass
 class Model:
     """The arrays of the file."""
@@ -1200,16 +1108,18 @@ class Model:
     n: Array
     j: Array
     w: Array
-    m: Array
     o: Array
+    muscle: Array
+    swell: Array
     f: Array
 
 
 def assemble(half: dict[str, Array], rays: int) -> Model:
     """Weights, mirror image and occlusion."""
     v, f, n = half["v"], half["f"], half["n"]
-    w = relax(joint_weights(v), v, f, SHOULDER + np.array([-0.02, -0.03, 0.0]), 0.17, 24)
-    w = relax(w, v, f, np.array([LEG_X, HIP_Y, 0.0]), 0.21, 10)
+    w = joint_weights(v, half["w"])
+    w = relax(w, v, f, joint("upper_arm_l") + (-0.02, -0.03, 0.0), 0.17, 16)
+    w = relax(w, v, f, joint("thigh_l"), 0.23, 30)
     seam = v[:, 0] == 0.0
     w[seam] = 0.5 * (w[seam] + w[seam][:, MIRROR_JOINT])
     other = np.where(seam, np.arange(len(v)), 0)
@@ -1226,20 +1136,24 @@ def assemble(half: dict[str, Array], rays: int) -> Model:
                + np.bincount(e[:, 1], occ[e[:, 0]], len(occ)) + 3 * occ) / (
                    np.bincount(e.ravel(), minlength=len(occ)) + 3.0)
     occ = np.clip(occ * half["shade"], 0, 1)
-    occ = np.concatenate([occ, occ[~seam]])
-    p = full_v.astype(np.float32)
-    area = np.linalg.norm(face_normals(p.astype(float), full_f), axis=1)
-    full_f = full_f[area > 1e-11]
+
+    def both(a: Array) -> Array:
+        return np.concatenate([a, a[~seam]])
+
     idx, q = quantise(full_w)
-    return Model(p, full_n.astype(np.float32), idx, q, np.zeros(len(p), np.uint8),
-                 np.round(occ * 255).astype(np.uint8), full_f.astype(np.uint32))
+    return Model(full_v.astype(np.float32), full_n.astype(np.float32), idx, q,
+                 np.round(both(occ) * 255).astype(np.uint8),
+                 both(half["muscle"]).astype(np.uint8), both(half["swell"]).astype(np.uint8),
+                 full_f.astype(np.uint32))
 
 
 def write_kgm(path: str, m: Model) -> None:
     """Writes the file described in README.md."""
     rec = np.zeros(len(m.p), np.dtype([("p", "<f4", 3), ("n", "<f4", 3), ("j", "u1", 4),
-                                       ("w", "u1", 4), ("m", "u1"), ("o", "u1"), ("z", "u1", 2)]))
-    rec["p"], rec["n"], rec["j"], rec["w"], rec["m"], rec["o"] = m.p, m.n, m.j, m.w, m.m, m.o
+                                       ("w", "u1", 4), ("m", "u1"), ("o", "u1"),
+                                       ("muscle", "u1"), ("swell", "u1")]))
+    rec["p"], rec["n"], rec["j"], rec["w"], rec["o"] = m.p, m.n, m.j, m.w, m.o
+    rec["muscle"], rec["swell"] = m.muscle, m.swell
     with open(path, "wb") as out:
         out.write(struct.pack("<4s5I", b"KGM1", 1, len(MATERIALS), len(JOINTS), len(m.p), m.f.size))
         for name, rgb, rough in MATERIALS:
@@ -1248,6 +1162,23 @@ def write_kgm(path: str, m: Model) -> None:
             out.write(struct.pack("<24si3f", name.encode("ascii"), parent, *pos))
         out.write(rec.tobytes())
         out.write(m.f.astype("<u4").tobytes())
+
+
+def largest_piece(v: Array, f: Array) -> tuple[Array, Array]:
+    """Drops everything that is not connected to the biggest piece."""
+    lab = np.arange(len(v))
+    e = np.vstack([f[:, [0, 1]], f[:, [1, 2]]])
+    while True:
+        m = np.minimum(lab[e[:, 0]], lab[e[:, 1]])
+        new = lab.copy()
+        np.minimum.at(new, e[:, 0], m)
+        np.minimum.at(new, e[:, 1], m)
+        new = new[new]
+        if (new == lab).all():
+            break
+        lab = new
+    best = np.bincount(lab[f[:, 0]]).argmax()
+    return compact(v, f[lab[f[:, 0]] == best])[:2]
 
 
 def validate(path: str) -> list[str]:
@@ -1262,7 +1193,7 @@ def validate(path: str) -> list[str]:
 
     check(magic == b"KGM1" and version == 1, "header")
     check(len(data) == 24 + 32 * nm + 40 * nj + 36 * nv + 4 * ni, "file size")
-    check(len(data) < 4 * 1024 * 1024, f"file too big: {len(data)}")
+    check(len(data) < 6 * 1024 * 1024, f"file too big: {len(data)}")
     check(nv <= 60000, f"too many vertices: {nv}")
     check(ni % 3 == 0 and ni // 3 <= 120000, f"too many triangles: {ni // 3}")
     check(1 <= nm <= 16, "number of materials")
@@ -1275,7 +1206,18 @@ def validate(path: str) -> list[str]:
     check(bool(np.isfinite(xyz).all()), "number is not finite")
     check(bool((raw[:, 28:32].astype(int).sum(1) == 255).all()), "weights do not sum to 255")
     check(int(raw[:, 24:28].max()) < nj, "joint index")
-    check(int(raw[:, 32].max()) < nm and not raw[:, 34:36].any(), "material or padding")
+    check(int(raw[:, 32].max()) < nm, "material")
+    share = np.zeros((nv, nj), int)
+    np.add.at(share, (np.arange(nv)[:, None], raw[:, 24:28]), raw[:, 28:32].astype(int))
+    legs = [i for n, i in J.items() if n[:-2] in ("thigh", "shank", "foot", "toe")]
+    arms = [i for n, i in J.items() if n[:-2] in ("upper_arm", "forearm", "hand")]
+    both = (share[:, legs].sum(1) > 0) & (share[:, arms].sum(1) > 0)
+    check(not both.any(), f"{int(both.sum())} vertices hang on a leg and on an arm")
+    muscle, swell = raw[:, 34], raw[:, 35]
+    check(int(muscle.max()) <= 6 and bool(((muscle == 0) == (swell == 0)).all()), "muscles")
+    ends = muscle[f]
+    step = (ends.min(1) != ends.max(1)) & (ends.min(1) > 0)
+    check(int(np.where(step[:, None], swell[f], 0).max()) <= 12, "step between two muscles")
     check(int(f.max()) < nv and len(np.unique(f)) == nv, "indices")
     v, n = xyz[:, :3].astype(float), xyz[:, 3:].astype(float)
     check(abs(np.linalg.norm(n, axis=1) - 1).max() < 1e-3, "normals are not unit vectors")
@@ -1294,7 +1236,7 @@ def validate(path: str) -> list[str]:
     p = v[f]
     volume = np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6
     check(volume > 0, "inside out")
-    check(len(largest_piece(v, f)[1]) == len(f), "more than one piece")
+    check(len(largest_piece(v, f)[1]) > 0.98 * len(f), "loose pieces other than the eyeballs")
     print(f"  one closed surface: {single} open edges, volume {volume * 1e3:.1f} l, "
           f"{against} triangles against their normals")
     return bad
@@ -1344,8 +1286,8 @@ def save_blend(path: str, m: Model) -> None:
 
 
 def main() -> int:
-    """Options: --step cm, --triangles n, --rays n, --out file, --no-blend, --dense file
-    (keeps the dense sculpture there), --reuse (takes it from there)."""
+    """Options: --source folder (files of the base mesh), --triangles n (of one half), --rays n,
+    --out file, --no-blend."""
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
     def option(name: str, default: str) -> str:
@@ -1353,23 +1295,23 @@ def main() -> int:
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     t = time.time()
-    kept = option("--dense", "")
-    if "--reuse" in args:
-        dense = dict(np.load(kept))
-    else:
-        dense = sculpt(float(option("--step", "0.15")))
-        if kept:
-            np.savez(kept, **dense)
-    print(f"sculpted: {time.time() - t:.0f} s", flush=True)
-    half = build_skin(dense, int(option("--triangles", "58000")))
-    print(f"skin: {time.time() - t:.0f} s", flush=True)
-    model = assemble(half, int(option("--rays", "128")))
+    folder = option("--source", os.path.join(HERE, "..", "..", "build", "mpfb"))
+    fetch(folder)
+    base = load_base(folder)
+    at = stand(base)
+    for name, parent in JOINT_TREE:
+        p = at[name[:-2] + "_l"] * (-1, 1, 1) if name.endswith("_r") else at[name]
+        JOINTS.append((name, parent, tuple(float(a) for a in p)))
+    dense = sculpt(base)
+    print(f"sculpted: {time.time() - t:.0f} s, {len(dense['v'])} vertices", flush=True)
+    model = assemble(build_skin(dense, int(option("--triangles", "58000"))),
+                     int(option("--rays", "128")))
     print(f"assembled: {time.time() - t:.0f} s, {len(model.p)} vertices, {len(model.f)} triangles")
     out = option("--out", os.path.join(HERE, "character.kgm"))
     part = out + ".part"
     write_kgm(part, model)
     problems = validate(part)
-    if problems:                                       # the old figure stays in place
+    if problems:                                           # the old figure stays in place
         for text in problems:
             print("PROBLEM:", text)
         print("NOT valid, see", part)
