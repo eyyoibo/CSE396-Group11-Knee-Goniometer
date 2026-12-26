@@ -110,6 +110,62 @@ static void test_unusual_input(void)
     }
 }
 
+/** Lines that end with a carriage return only, in the header and in the recording. */
+static void test_old_line_ends(void)
+{
+    static const char header[] = "# A\rk1\tv1\rk2\tv2\r# B\rk3\tv3\rk4\tv4\r# C\rk5\tv5\rlast\tvalue";
+    size_t length = make_csv(ROWS);
+    char *data;
+    size_t size;
+
+    CHECK(report(KG_REPORT_TEXT, length, header, &data, &size) == NULL);
+    CHECK(contains(data, size, "last") && contains(data, size, "value"));
+    free(data);
+    for (size_t i = 0; i < length; i++) {
+        csv[i] = csv[i] == '\n' ? '\r' : csv[i];
+    }
+    if (report(KG_REPORT_TEXT, length, HEADER, &data, &size) == NULL) {
+        CHECK(contains(data, size, "1020") && contains(data, size, "2.00"));
+    }
+    free(data);
+}
+
+/** A recording of the desktop program with a second camera on the right leg. */
+static void test_two_cameras(void)
+{
+    static const kg_session_camera_t second = { KG_RIGHT, 7.0, NAN, 0.8, true };
+    size_t length = (size_t)snprintf(csv, sizeof(csv), "%s\n",
+                                     KG_SESSION_CSV_HEADER KG_SESSION_CSV_SECOND_HEADER);
+    char *data;
+    size_t size;
+
+    for (int i = 0; i < 100; i++) {
+        const kg_session_row_t row = { .timestamp_ms = 20u * (uint32_t)i,
+                                       .seq = (uint32_t)i,
+                                       .left_angle = 40.0,
+                                       .right_angle = 10.0,
+                                       .camera_side = KG_LEFT,
+                                       .camera_angle = 43.0,
+                                       .camera_ankle = NAN,
+                                       .visibility = 0.9,
+                                       .valid = true };
+
+        CHECK(kg_session_csv_row(&row, 3, csv + length, sizeof(csv) - length) == KG_OK);
+        length += strlen(csv + length);
+        CHECK(kg_session_csv_second(&second, csv + length, sizeof(csv) - length) == KG_OK);
+        length += strlen(csv + length);
+        csv[length++] = '\n';
+    }
+    CHECK(report(KG_REPORT_TEXT, length, HEADER, &data, &size) == NULL);
+    CHECK(contains(data, size, "valid_flag\tcamera2_side\t"));
+    CHECK(contains(data, size, "0.900\t1\tright\t7.000\t\t0.800\t1\r\n"));
+    CHECK(contains(data, size, "3.00")); /* mean absolute error of +3 and -3 */
+    free(data);
+    CHECK(report(KG_REPORT_WORKBOOK, length, HEADER, &data, &size) == NULL);
+    CHECK(size > 10000);
+    free(data);
+}
+
 static void test_errors(void)
 {
     static const char *const headers[] = { "Task\tSQUAT", "# Session\nno value", "#Session" };
@@ -132,6 +188,8 @@ int main(void)
     test_text();
     test_workbook();
     test_unusual_input();
+    test_old_line_ends();
+    test_two_cameras();
     test_errors();
     return kg_test_result("test_csv_report");
 }

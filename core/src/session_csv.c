@@ -48,6 +48,18 @@ static void add_number(writer_t *writer, double value, int decimals)
     }
 }
 
+/** The five cells of a camera, each with a comma before it. */
+static void add_camera(writer_t *writer, const kg_session_camera_t *camera)
+{
+    add_text(writer, camera->side == KG_LEFT    ? ",left"
+                     : camera->side == KG_RIGHT ? ",right"
+                                                : ",");
+    add_number(writer, camera->angle, CAMERA_DECIMALS);
+    add_number(writer, camera->ankle, CAMERA_DECIMALS);
+    add_number(writer, camera->visibility, CAMERA_DECIMALS);
+    add_text(writer, camera->valid ? ",1" : ",0");
+}
+
 kg_status_t kg_session_csv_row(const kg_session_row_t *row, int encoder_decimals, char *out,
                                size_t capacity)
 {
@@ -62,13 +74,19 @@ kg_status_t kg_session_csv_row(const kg_session_row_t *row, int encoder_decimals
     add_text(&writer, integers);
     add_number(&writer, row->left_angle, encoder_decimals);
     add_number(&writer, row->right_angle, encoder_decimals);
-    add_text(&writer, row->camera_side == KG_LEFT    ? ",left"
-                      : row->camera_side == KG_RIGHT ? ",right"
-                                                     : ",");
-    add_number(&writer, row->camera_angle, CAMERA_DECIMALS);
-    add_number(&writer, row->camera_ankle, CAMERA_DECIMALS);
-    add_number(&writer, row->visibility, CAMERA_DECIMALS);
-    add_text(&writer, row->valid ? ",1" : ",0");
+    add_camera(&writer, &(kg_session_camera_t){ row->camera_side, row->camera_angle,
+                                                row->camera_ankle, row->visibility, row->valid });
+    return writer.ok ? KG_OK : KG_ERR_SIZE;
+}
+
+kg_status_t kg_session_csv_second(const kg_session_camera_t *camera, char *out, size_t capacity)
+{
+    writer_t writer = { out, capacity, 0, true };
+
+    if (camera == NULL || out == NULL || capacity == 0) {
+        return KG_ERR_ARGUMENT;
+    }
+    add_camera(&writer, camera);
     return writer.ok ? KG_OK : KG_ERR_SIZE;
 }
 

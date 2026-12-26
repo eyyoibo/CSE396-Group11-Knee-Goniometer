@@ -153,7 +153,11 @@ static void put_table(writer_t *writer, const kg_session_columns_t *c)
     put_title(writer, "Data");
     put(writer, "timestamp_ms\tseq\tleft_count\tright_count\tleft_angle (deg)\tright_angle (deg)\t"
                 "camera_side\tcamera_angle (deg)\tcamera_ankle (deg)\tvisibility (0-1)\t"
-                "valid_flag\r\n");
+                "valid_flag");
+    put(writer, c->second_side != NULL ? "\tcamera2_side\tcamera2_angle (deg)\t"
+                                         "camera2_ankle (deg)\tcamera2_visibility (0-1)\t"
+                                         "camera2_valid\r\n"
+                                       : "\r\n");
     for (size_t i = 0; i < c->count && writer->ok; i++) {
         const kg_session_row_t row = {
             (uint32_t)c->timestamp_ms[i], (uint32_t)c->seq[i],     (int32_t)c->left_count[i],
@@ -161,12 +165,24 @@ static void put_table(writer_t *writer, const kg_session_columns_t *c)
             (kg_side_t)c->camera_side[i], c->camera_angle[i],      c->camera_ankle[i],
             c->visibility[i],             c->valid[i] == 1.0,
         };
-        char line[KG_SESSION_CSV_ROW_MAX];
+        char line[2 * KG_SESSION_CSV_ROW_MAX];
 
         if (kg_session_csv_row(&row, KG_SESSION_CSV_DESKTOP_DECIMALS, line, sizeof(line))
             != KG_OK) {
             writer->ok = false;
             return;
+        }
+        if (c->second_side != NULL) {
+            const kg_session_camera_t second = {
+                (kg_side_t)c->second_side[i], c->second_angle[i],      c->second_ankle[i],
+                c->second_visibility[i],      c->second_valid[i] == 1.0,
+            };
+            const size_t length = strlen(line);
+
+            if (kg_session_csv_second(&second, line + length, sizeof(line) - length) != KG_OK) {
+                writer->ok = false;
+                return;
+            }
         }
         for (char *comma = strchr(line, ','); comma != NULL; comma = strchr(comma, ',')) {
             *comma = '\t';

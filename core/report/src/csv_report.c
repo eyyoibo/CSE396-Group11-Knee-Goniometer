@@ -47,17 +47,25 @@ static char *next_line(char **rest)
     return line;
 }
 
-static const char *read_header(const char *text, size_t length, header_t *out)
+/** At least as many as next_line() finds, whatever ends the lines. */
+static size_t count_lines(const char *text, size_t length)
 {
     size_t lines = 1;
+
+    for (size_t i = 0; i < length; i++) {
+        lines += text[i] == '\n' || text[i] == '\r';
+    }
+    return lines;
+}
+
+static const char *read_header(const char *text, size_t length, header_t *out)
+{
+    const size_t lines = count_lines(text, length);
     size_t field_count = 0;
     kg_report_section_t *section = NULL;
     char *rest;
 
     *out = (header_t){ 0 };
-    for (size_t i = 0; i < length; i++) {
-        lines += text[i] == '\n';
-    }
     out->text = calloc(length + 1, 1);
     out->sections = calloc(lines, sizeof(*out->sections));
     out->fields = calloc(lines, sizeof(*out->fields));
@@ -89,9 +97,11 @@ static const char *read_header(const char *text, size_t length, header_t *out)
 /* --------------------------------------------------------------- recording */
 
 enum { TIME, SEQ, LEFT_COUNT, RIGHT_COUNT, LEFT_ANGLE, RIGHT_ANGLE, SIDE, ANGLE, ANKLE, VISIBILITY,
-       VALID, SECONDS, ENCODER, CAMERA, COLUMNS };
+       VALID, SIDE_2, ANGLE_2, ANKLE_2, VISIBILITY_2, VALID_2, SECONDS, ENCODER, ENCODER_2, CAMERA,
+       CAMERA_2, COLUMNS };
 
-static const char *read_rows(const char *csv, size_t length, double **values, size_t *count)
+static const char *read_rows(const char *csv, size_t length, double **values, size_t *count,
+                             bool *two_cameras)
 {
     kg_session_reader_t reader;
     kg_session_row_t row;
@@ -116,7 +126,10 @@ static const char *read_rows(const char *csv, size_t length, double **values, si
         const double cells[SECONDS] = { row.timestamp_ms, row.seq,          row.left_count,
                                         row.right_count,  row.left_angle,   row.right_angle,
                                         row.camera_side,  row.camera_angle, row.camera_ankle,
-                                        row.visibility,   row.valid };
+                                        row.visibility,   row.valid,
+                                        reader.second.side, reader.second.angle,
+                                        reader.second.ankle, reader.second.visibility,
+                                        reader.second.valid };
 
         for (size_t c = 0; c < SECONDS; c++) {
             v[c * capacity + n] = cells[c];
@@ -128,6 +141,7 @@ static const char *read_rows(const char *csv, size_t length, double **values, si
         memmove(v + c * n, v + c * capacity, n * sizeof(*v));
     }
     *count = n;
+    *two_cameras = reader.columns == KG_SESSION_CSV_TWO_CAMERAS;
     return NULL;
 }
 
@@ -182,6 +196,7 @@ const char *kg_report_from_csv(kg_report_kind_t kind, const char *csv, size_t cs
     header_t head;
     double *v = NULL;
     size_t n = 0;
+    bool two = false;
     const char *error;
 
     *data = NULL;
@@ -191,13 +206,16 @@ const char *kg_report_from_csv(kg_report_kind_t kind, const char *csv, size_t cs
     }
     error = read_header(header, header_length, &head);
     if (error == NULL) {
-        error = read_rows(csv, csv_length, &v, &n);
+        error = read_rows(csv, csv_length, &v, &n, &two);
     }
     if (error == NULL) {
         const kg_session_columns_t columns = {
             n,           v + TIME * n,       v + SEQ * n,         v + LEFT_COUNT * n,
             v + RIGHT_COUNT * n, v + LEFT_ANGLE * n, v + RIGHT_ANGLE * n, v + SIDE * n,
-            v + ANGLE * n, v + ANKLE * n,    v + VISIBILITY * n,  v + VALID * n
+            v + ANGLE * n, v + ANKLE * n,    v + VISIBILITY * n,  v + VALID * n,
+            two ? v + SIDE_2 * n : NULL,     two ? v + ANGLE_2 * n : NULL,
+            two ? v + ANKLE_2 * n : NULL,    two ? v + VISIBILITY_2 * n : NULL,
+            two ? v + VALID_2 * n : NULL
         };
         kg_session_summary_t summary;
         const kg_session_report_t report = { head.sections,   head.section_count, columns,

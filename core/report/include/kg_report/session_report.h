@@ -38,7 +38,7 @@ typedef struct {
     size_t section_count;
     kg_session_columns_t columns;
     const double *seconds; /**< kg_session_time()  */
-    const double *encoder; /**< kg_session_pairs() */
+    const double *encoder; /**< kg_session_pairs(), of both cameras if there were two */
     const double *camera;
     const kg_session_summary_t *summary;
 } kg_session_report_t;

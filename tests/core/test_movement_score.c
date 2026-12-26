@@ -660,6 +660,36 @@ static void test_hold(void)
     CHECK(score_samples(&movement, count).match == KG_MATCH_OTHER);
 }
 
+/** Stop is pressed by somebody else while the pose is still held. */
+static void test_hold_stopped(void)
+{
+    kg_movement_options_t options = options_for(0);
+    kg_movement_t movement;
+    size_t count = way(0.0, 85.0, 1.0, 16.0, 1.5, 0.0);
+
+    options.target_hold_s = 5.0;
+    CHECK(kg_movement_build(&work, samples, count, &options, &movement, NULL) == KG_BUILD_OK);
+    count = way(0.0, 85.0, 1.0, 5.5, 1.5, 0.0); /* in the pose for about 3 seconds */
+    CHECK(score_samples(&movement, count).repetitions == 1);
+    CHECK_BETWEEN(scorer.last.hold_s, 2.9, 3.4);
+    CHECK_NEAR(scorer.last.points[KG_PART_SHAPE], 40.0 * scorer.last.completion, 0.1);
+
+    options.target_hold_s = 1.0;
+    count = way(0.0, 85.0, 1.0, 16.0, 1.5, 0.0);
+    CHECK(kg_movement_build(&work, samples, count, &options, &movement, NULL) == KG_BUILD_OK);
+    count = way(0.0, 85.0, 1.0, 3.7, 1.5, 0.0); /* long enough, and stopped at once */
+    CHECK(score_samples(&movement, count).repetitions == 1);
+    CHECK(scorer.last.hold_s >= 1.0);
+
+    /* no samples for 0.4 seconds: the camera did not see the person then */
+    options.target_hold_s = 5.0;
+    count = way(0.0, 85.0, 1.0, 16.0, 1.5, 0.0);
+    CHECK(kg_movement_build(&work, samples, count, &options, &movement, NULL) == KG_BUILD_OK);
+    memmove(samples + 160, samples + 176, (count - 176) * sizeof(samples[0]));
+    CHECK(score_samples(&movement, count - 16).repetitions == 1);
+    CHECK_BETWEEN(scorer.last.match.seen, 0.88, 0.96);
+}
+
 static void test_single(void)
 {
     kg_movement_options_t options = options_for(1);
@@ -741,6 +771,7 @@ int main(void)
     test_exchanged_legs();
     test_not_checked();
     test_hold();
+    test_hold_stopped();
     test_single();
     test_arguments();
     test_nonsense();

@@ -1088,6 +1088,17 @@ static unsigned end_hold(kg_scorer_t *scorer)
     return add_repetition(scorer, &repetition);
 }
 
+/** Adds the steps of the pose up to @p last that were not added yet. */
+static void add_hold_steps(kg_scorer_t *scorer, long last)
+{
+    long next = scorer->valley_at > scorer->entered ? scorer->valley_at : scorer->entered;
+
+    for (; next <= last; next++) {
+        hold_add(scorer, next);
+    }
+    scorer->valley_at = next;
+}
+
 /**
  * Steps are added half a second late, so that the way out of the pose does not count
  * as unrest.
@@ -1121,13 +1132,7 @@ static unsigned step_hold(kg_scorer_t *scorer, long g)
         return end_hold(scorer);
     }
     if (g - STEPS(HOLD_LEAVE_S) >= scorer->entered && scorer->outside == 0) {
-        /* everything up to half a second ago that was not added yet */
-        long next = scorer->valley_at > scorer->entered ? scorer->valley_at : scorer->entered;
-
-        for (; next <= g - STEPS(HOLD_LEAVE_S); next++) {
-            hold_add(scorer, next);
-        }
-        scorer->valley_at = next;
+        add_hold_steps(scorer, g - STEPS(HOLD_LEAVE_S));
     }
     scorer->live.hold_s = scorer->hold.inside * KG_STEP_S;
     scorer->live.progress = kg_clamp(scorer->live.hold_s / target, 0.0, 1.0);
@@ -1423,6 +1428,7 @@ static void update_live(kg_scorer_t *scorer, const kg_movement_sample_t *sample)
 unsigned kg_scorer_push(kg_scorer_t *scorer, const kg_movement_sample_t *sample)
 {
     unsigned events = 0;
+    bool bridged;
     long steps;
     long first = scorer->steps;
 
@@ -1440,13 +1446,16 @@ unsigned kg_scorer_push(kg_scorer_t *scorer, const kg_movement_sample_t *sample)
         }
         scorer->origin = sample->t - scorer->steps * KG_STEP_S;
     }
+    /* a longer gap is not filled by fill_body(): nobody was seen in it */
+    bridged = scorer->steps > 0 && sample->t - scorer->last_t <= MAX_BODY_GAP_S;
     scorer->last_t = sample->t;
     steps = (long)floor((sample->t - scorer->origin) / KG_STEP_S + 1e-6) + 1;
     for (; scorer->steps < steps; scorer->steps++) {
         kg_scorer_step_t *next = step_at(scorer, scorer->steps);
 
         clear_step(next);
-        next->body_seen = sample->pose_from_camera && kg_pose_is_finite(&sample->pose);
+        next->body_seen = (bridged || scorer->steps == steps - 1) && sample->pose_from_camera
+                          && kg_pose_is_finite(&sample->pose);
     }
     fill_knee(scorer, KG_LEFT, sample);
     fill_knee(scorer, KG_RIGHT, sample);
@@ -1464,6 +1473,9 @@ unsigned kg_scorer_finish(kg_scorer_t *scorer)
         return 0;
     }
     if (scorer->movement.kind == KG_MOVEMENT_HOLD) {
+        if (scorer->outside == 0) { /* stopped in the pose: the last half second counts */
+            add_hold_steps(scorer, scorer->steps - 1);
+        }
         return end_hold(scorer);
     }
     if (scorer->movement.kind == KG_MOVEMENT_SINGLE && scorer->reached_at >= 0) {

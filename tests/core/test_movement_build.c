@@ -184,6 +184,13 @@ static void test_kinds(void)
     count = stand_up(85.0, 86.0, 8.0);
     CHECK(kg_movement_build(&work, samples, count, &options, &movement, &report) == KG_BUILD_OK);
     CHECK(movement.kind == KG_MOVEMENT_HOLD && isnan(movement.rest_deg[0]));
+
+    /* the same with one knee a little less still: it is a pose of both legs */
+    for (size_t i = 0; i < count; i++) {
+        samples[i].knee_deg[1] += 3.0 * sin(samples[i].t);
+    }
+    CHECK(kg_movement_build(&work, samples, count, &options, &movement, &report) == KG_BUILD_OK);
+    CHECK(movement.legs == KG_LEGS_BOTH);
 }
 
 static void test_refusals(void)

@@ -260,6 +260,7 @@ void kg_separate_tags(kg_vec2_t *a, kg_vec2_t *b, kg_size2_t tag, kg_box_t box)
 
 #define SCENE_HEIGHT 1.9 /* metres of the scene on 80 % of the picture's height */
 #define FLOOR_Y 0.94     /* the floor in the picture */
+#define LEAST_WIDTH 0.05 /* of hips and shoulders together, metres */
 
 kg_person_options_t kg_person_options(void)
 {
@@ -456,6 +457,25 @@ void kg_synthetic_person(double left_knee_deg, double right_knee_deg,
     }
 }
 
+bool kg_front_points(const kg_landmark_t world[KG_LANDMARK_COUNT],
+                     kg_vec2_t out[KG_LANDMARK_COUNT])
+{
+    /* from the right side of the body to the left one, seen from above */
+    const double x = world[KG_L_HIP].x - world[KG_R_HIP].x + world[KG_L_SHOULDER].x
+                     - world[KG_R_SHOULDER].x;
+    const double z = world[KG_L_HIP].z - world[KG_R_HIP].z + world[KG_L_SHOULDER].z
+                     - world[KG_R_SHOULDER].z;
+    const double width = hypot(x, z);
+
+    if (!isfinite(width) || width < LEAST_WIDTH) {
+        return false;
+    }
+    for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
+        out[i] = kg_vec2((world[i].x * x + world[i].z * z) / width, world[i].y);
+    }
+    return true;
+}
+
 /* ------------------------------------------------------- the moving figure */
 
 #define VISIBILITY_ON 0.5
@@ -483,6 +503,7 @@ void kg_synthetic_person(double left_knee_deg, double right_knee_deg,
 #define BODY_PER_TORSO 2.7   /* shoulder to ankle over shoulder to hip              */
 #define BODY_PER_LEG 1.6     /* shoulder to ankle over hip to ankle                 */
 #define SEAT_HEIGHT 0.365     /* hips of a seated person above the floor             */
+#define LEAST_BODY 0.3       /* shoulder to ankle, metres                           */
 #define FRAME_PX 1000.0      /* picture height for kg_fit_body(), any large number  */
 
 static const int LEG_POINT[4] = { KG_L_KNEE, KG_L_ANKLE, KG_L_HEEL, KG_L_FOOT_INDEX };
@@ -498,6 +519,8 @@ static void synthetic_points(const kg_figure2d_input_t *input, kg_side_t near_si
 {
     kg_person_options_t options = kg_person_options();
     kg_landmark_t image[KG_LANDMARK_COUNT];
+    kg_landmark_t world[KG_LANDMARK_COUNT];
+    kg_vec2_t front[KG_LANDMARK_COUNT];
     double knee[2];
     kg_fit_t fit;
 
@@ -513,7 +536,7 @@ static void synthetic_points(const kg_figure2d_input_t *input, kg_side_t near_si
             knee[s] = input->sitting ? 90.0 : knee[1 - s];
         }
     }
-    kg_synthetic_person(knee[KG_LEFT], knee[KG_RIGHT], &options, 1.0, image, NULL);
+    kg_synthetic_person(knee[KG_LEFT], knee[KG_RIGHT], &options, 1.0, image, world);
     fit = kg_fit_body(image, FRAME_PX, FRAME_PX, 0.0, 1.0, 1.0);
     fit.offset_y -= KG_FIGURE2D_GROUND;
     if (input->sitting) { /* the pelvis rests on the stool, not the feet on the floor */
@@ -522,6 +545,11 @@ static void synthetic_points(const kg_figure2d_input_t *input, kg_side_t near_si
     for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
         out[i] = kg_apply_fit(kg_vec2(image[i].x * FRAME_PX, image[i].y * FRAME_PX), fit);
         opacity[i] = 1.0;
+    }
+    if (input->from_front && kg_front_points(world, front)) { /* the heights stay */
+        for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
+            out[i].x = front[i].x * (0.8 / SCENE_HEIGHT) * FRAME_PX * fit.scale;
+        }
     }
 }
 
@@ -532,8 +560,42 @@ typedef struct {
     bool leg[2];
     kg_vec2_t point[KG_LANDMARK_COUNT]; /**< Picture heights */
     kg_vec2_t center;
-    double size; /**< Body length, picture heights */
+    double size;      /**< Body length, picture heights */
+    double body_size; /**< The same in the unit of point: metres in the view from the front */
 } picture_t;
+
+/** Shoulder to ankle in metres: seen from the front, bent legs look shorter than they are. */
+static double body_metres(const kg_landmark_t *world, const picture_t *picture)
+{
+    static const int CHAIN[4] = { KG_L_SHOULDER, KG_L_HIP, KG_L_KNEE, KG_L_ANKLE };
+    double longest = 0.0;
+
+    for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
+        double sum = 0.0;
+
+        for (int k = 0; k < 3; k++) {
+            const kg_landmark_t *a = &world[CHAIN[k] + s];
+            const kg_landmark_t *b = &world[CHAIN[k + 1] + s];
+
+            sum += sqrt((a->x - b->x) * (a->x - b->x) + (a->y - b->y) * (a->y - b->y)
+                        + (a->z - b->z) * (a->z - b->z));
+        }
+        if (picture->leg[s] || !(picture->leg[KG_LEFT] || picture->leg[KG_RIGHT])) {
+            longest = fmax(longest, sum);
+        }
+    }
+    return longest;
+}
+
+/** Replaces the points of the picture by the person seen from the front. */
+static bool turn_picture(const kg_figure2d_input_t *input, picture_t *picture)
+{
+    if (input->world == NULL || !kg_front_points(input->world, picture->point)) {
+        return false;
+    }
+    picture->body_size = body_metres(input->world, picture);
+    return picture->body_size > LEAST_BODY && isfinite(picture->body_size);
+}
 
 static void read_picture(kg_figure2d_t *figure, const kg_figure2d_input_t *input,
                          picture_t *picture)
@@ -587,6 +649,7 @@ static void read_picture(kg_figure2d_t *figure, const kg_figure2d_input_t *input
     } else {
         picture->size = leg * BODY_PER_LEG;
     }
+    picture->body_size = picture->size;
     picture->found = picture->size > 0.05 && isfinite(picture->size);
 }
 
@@ -627,15 +690,15 @@ static void update_fit(kg_figure2d_t *figure, const picture_t *picture, double f
             hip = picture->point[KG_R_HIP - s];
         }
     }
-    next.scale = 1.0 / picture->size;
+    next.scale = 1.0 / picture->body_size;
     next.offset_x = -hip.x * next.scale;
     next.offset_y = figure->fit.offset_y;
     figure->fit = kg_blend_fit(&figure->fit, next, factor);
 }
 
 /**
- * Puts the lowest foot, or the stool of a seated person, on the floor. Seated the
- * hips decide: a person who stretches both legs would sink into the floor.
+ * Puts the lowest foot on the floor. Seated the hips count too: a person who stretches both
+ * legs would sink into the floor. Not the hips alone: the person may still be standing.
  */
 static void update_floor(kg_figure2d_t *figure, bool sitting, double factor)
 {
@@ -644,7 +707,7 @@ static void update_floor(kg_figure2d_t *figure, bool sitting, double factor)
 
     for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
         lowest = fmax(lowest, figure->live[KG_L_HIP + s].y + (sitting ? SEAT_HEIGHT : 0.0));
-        for (int k = 1; !sitting && k < 4; k++) {
+        for (int k = 1; k < 4; k++) {
             lowest = fmax(lowest, figure->live[LEG_POINT[k] + s].y);
         }
     }
@@ -778,7 +841,7 @@ static void follow_picture(kg_figure2d_t *figure, const kg_figure2d_input_t *inp
             feet += point[KG_L_FOOT_INDEX + s].x - point[KG_L_HEEL + s].x;
         }
     }
-    if (fabs(feet) > FACING_LENGTH) {
+    if (!input->from_front && fabs(feet) > FACING_LENGTH) {
         figure->near_seen = feet > 0.0 ? KG_RIGHT : KG_LEFT;
     }
     if (picture->usable[KG_L_SHOULDER] && picture->usable[KG_R_SHOULDER]) {
@@ -837,6 +900,9 @@ static kg_frame_quality_t take_person(kg_figure2d_t *figure, const kg_figure2d_i
     } else {
         figure->candidate_last = NAN; /* the known person is back */
     }
+    if (input->from_front && !turn_picture(input, &picture)) {
+        return KG_FRAME_BAD;
+    }
     follow_picture(figure, input, &picture, rest);
     return KG_FRAME_GOOD;
 }
@@ -854,23 +920,38 @@ static int synthetic_sign(const kg_figure2d_t *figure)
     return figure->near_side == KG_RIGHT ? 1 : -1;
 }
 
+kg_side_t kg_figure2d_near(const kg_figure2d_t *figure)
+{
+    const kg_body_state_t state = figure->presence.state;
+
+    return state == KG_BODY_TRACKING || state == KG_BODY_HOLD ? figure->near_shown
+                                                              : figure->near_side;
+}
+
 /** Turns the shown knees towards the side of the current pose. */
 static void update_bend(kg_figure2d_t *figure, double dt)
 {
     const double step = figure->primed ? dt / BEND_CHANGE_S : 2.0;
+    double front = 0.0;
 
     if (figure->presence.state == KG_BODY_HOLD) {
         return;
     }
     for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
-        const int sign = figure->presence.state == KG_BODY_TRACKING ? figure->leg[s].sign
+        const int seen = figure->presence.state == KG_BODY_TRACKING ? figure->leg[s].sign
                                                                     : synthetic_sign(figure);
+        const int outwards = s == KG_LEFT ? 1 : -1; /* the left knee is on the right */
+        const int sign = figure->from_front ? outwards : seen;
 
         figure->bend[s] =
             kg_clamp(sign, figure->bend[s] - 2.0 * step, figure->bend[s] + 2.0 * step);
     }
-    figure->front = kg_clamp(figure->presence.state == KG_BODY_TRACKING ? figure->front_seen : 0.0,
-                             figure->front - step, figure->front + step);
+    if (figure->from_front) {
+        front = 1.0;
+    } else if (figure->presence.state == KG_BODY_TRACKING) {
+        front = figure->front_seen;
+    }
+    figure->front = kg_clamp(front, figure->front - step, figure->front + step);
 }
 
 void kg_figure2d_reset(kg_figure2d_t *figure)
@@ -880,6 +961,7 @@ void kg_figure2d_reset(kg_figure2d_t *figure)
     kg_presence_reset(&figure->presence);
     figure->primed = false;
     figure->knee_source = 0;
+    figure->from_front = false;
     figure->near_side = KG_LEFT;
     figure->near_seen = KG_LEFT;
     figure->near_shown = KG_LEFT;
@@ -924,6 +1006,14 @@ void kg_figure2d_update(kg_figure2d_t *figure, const kg_figure2d_input_t *input)
     double seat;
     int source = input->sitting ? 4 : 0;
 
+    if (input->from_front != figure->from_front) {
+        /* The points of the old view say nothing about the new one: start again and
+         * glide there. The source changes too, which starts the blend below. */
+        figure->from_front = input->from_front;
+        figure->knee_source = -1;
+        figure->front_seen = 0.0;
+        forget_person(figure);
+    }
     for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
         source |= input->knees_from_encoders && isfinite(input->knee_deg[s]) ? 1 << s : 0;
     }
@@ -1071,8 +1161,9 @@ void kg_figure2d_layout(const kg_figure2d_t *figure, const kg_figure2d_view_t *v
         leg->ankle = ankle;
         leg->angle_deg = kg_flexion_towards(leg->hip, leg->knee, ankle);
         drawn = leg->angle_deg;
+        /* From the front the bend lies in the depth: the drawing shows no angle. */
         leg->known = from_encoder || isfinite(camera)
-                     || figure->presence.state == KG_BODY_TRACKING;
+                     || (figure->presence.state == KG_BODY_TRACKING && figure->front < 0.5);
         if (from_encoder || isfinite(camera)) {
             leg->angle_deg = from_encoder ? view->knee_deg[s] : camera;
             drawn = leg->angle_deg * fabs(bend);

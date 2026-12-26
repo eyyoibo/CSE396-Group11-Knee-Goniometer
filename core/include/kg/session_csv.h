@@ -27,6 +27,10 @@ extern "C" {
     "timestamp_ms,seq,left_count,right_count,left_angle,right_angle,"          \
     "camera_side,camera_angle,camera_ankle,visibility,valid_flag"
 
+/** Follows the header above if a second camera was chosen for the recording. */
+#define KG_SESSION_CSV_SECOND_HEADER                                           \
+    ",camera2_side,camera2_angle,camera2_ankle,camera2_visibility,camera2_valid"
+
 /** Enough for every row with plausible angles, with NUL. */
 #define KG_SESSION_CSV_ROW_MAX 256
 
@@ -51,6 +55,18 @@ typedef struct {
 /** @brief One row without its line end. */
 kg_status_t kg_session_csv_row(const kg_session_row_t *row, int encoder_decimals, char *out,
                                size_t capacity);
+
+/** What a second camera measured, usually the other leg. The same cells as above. */
+typedef struct {
+    kg_side_t side;
+    double angle;
+    double ankle;
+    double visibility;
+    bool valid;
+} kg_session_camera_t;
+
+/** @brief The cells of KG_SESSION_CSV_SECOND_HEADER, to be put behind a row. */
+kg_status_t kg_session_csv_second(const kg_session_camera_t *camera, char *out, size_t capacity);
 
 /** Local start time of a recording, for its file name. */
 typedef struct {

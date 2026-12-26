@@ -9,6 +9,7 @@
  */
 
 #include "kg/figure2d.h"
+#include "kg/vec3.h"
 
 #include "kg_test.h"
 
@@ -359,9 +360,11 @@ static void test_lost_and_found(void)
         CHECK_NEAR(run.figure.point[KG_L_HIP].x, 0.0, 1e-9);
         CHECK(run.figure.point[KG_L_FOOT_INDEX].x > run.figure.point[KG_L_HEEL].x);
         CHECK(run.figure.bend[0] == 1.0 && run.figure.bend[1] == 1.0);
+        CHECK(kg_figure2d_near(&run.figure) == KG_RIGHT); /* the leg that is drawn on top */
         held = run.figure;
         run_for(&run, KG_CAMERA_NO_PERSON, NULL, 0.55);
         CHECK(run.figure.presence.state == KG_BODY_HOLD);
+        CHECK(kg_figure2d_near(&run.figure) == KG_RIGHT);
         CHECK(difference(&run.figure, &held) < 1e-12);
         run.largest_step = 0.0;
         run_for(&run, KG_CAMERA_NO_PERSON, NULL, 1.2);
@@ -372,6 +375,28 @@ static void test_lost_and_found(void)
         held = run.figure;
         run_for(&run, KG_CAMERA_NO_PERSON, NULL, 1.0);
         CHECK(difference(&run.figure, &held) == 0.0);
+    }
+}
+
+/** "Sitting" is chosen, but the person in the picture stands: nobody sinks into the floor. */
+static void test_standing_with_the_sitting_choice(void)
+{
+    const kg_person_options_t options = kg_person_options();
+    kg_landmark_t image[KG_LANDMARK_COUNT];
+    run_t run;
+
+    kg_synthetic_person(5.0, 5.0, &options, ASPECT, image, NULL);
+    for (int sitting = 0; sitting < 2; sitting++) {
+        double lowest = -1.0;
+
+        run_init(&run, 30.0);
+        run.input.sitting = sitting != 0;
+        run_for(&run, KG_CAMERA_PERSON, image, 2.0);
+        CHECK(run.figure.presence.state == KG_BODY_TRACKING);
+        for (int i = KG_L_KNEE; i < KG_LANDMARK_COUNT; i++) {
+            lowest = fmax(lowest, run.figure.point[i].y);
+        }
+        CHECK_NEAR(lowest, 0.0, 0.01);
     }
 }
 
@@ -413,6 +438,108 @@ static void test_encoders_drive_the_synthetic_person(void)
         CHECK_NEAR(run.figure.point[KG_L_HIP].y, hip, 1e-9);
         CHECK_NEAR(run.figure.point[KG_L_KNEE].y, hip, 1e-9);
     }
+}
+
+/** Turns the person as if the camera stood somewhere else. */
+static void turn_world(const kg_landmark_t *world, double deg, kg_landmark_t *out)
+{
+    const double c = cos(deg * KG_RAD_PER_DEG);
+    const double s = sin(deg * KG_RAD_PER_DEG);
+
+    for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
+        out[i] = world[i];
+        out[i].x = c * world[i].x + s * world[i].z;
+        out[i].z = c * world[i].z - s * world[i].x;
+    }
+}
+
+static void test_front(void)
+{
+    kg_person_options_t options = kg_person_options();
+    kg_landmark_t image[KG_LANDMARK_COUNT];
+    kg_landmark_t world[KG_LANDMARK_COUNT];
+    kg_landmark_t turned[KG_LANDMARK_COUNT];
+    kg_vec2_t point[KG_LANDMARK_COUNT];
+    run_t run;
+
+    /* The same picture from wherever the camera looks; one arm is held out sideways. */
+    for (int near = KG_LEFT; near <= KG_RIGHT; near++) {
+        const double outwards = near == KG_LEFT ? -1.0 : 1.0;
+
+        options.near_side = (kg_side_t)near;
+        kg_synthetic_person(80.0, 40.0, &options, ASPECT, image, world);
+        world[KG_L_WRIST].z = outwards * 0.7;
+        for (int deg = -180; deg < 180; deg += 45) {
+            turn_world(world, deg, turned);
+            CHECK(kg_front_points(turned, point));
+            CHECK_NEAR(point[KG_L_HIP].x, 0.1, 1e-9);
+            CHECK_NEAR(point[KG_R_SHOULDER].x, -0.18, 1e-9);
+            CHECK_NEAR(point[KG_L_WRIST].x, 0.7, 1e-9);
+            CHECK_NEAR(point[KG_L_KNEE].y, world[KG_L_KNEE].y, 1e-12);
+        }
+    }
+    memset(turned, 0, sizeof(turned));
+    CHECK(!kg_front_points(turned, point));
+
+    /* Without a camera; the way between the views is a movement, not a jump. */
+    run_init(&run, 30.0);
+    run.input.knees_from_encoders = true;
+    run.input.knee_deg[0] = 80.0;
+    run.input.knee_deg[1] = 40.0;
+    run_for(&run, KG_CAMERA_OFF, NULL, 1.0);
+    {
+        const kg_figure2d_t side = run.figure;
+
+        run.largest_step = 0.0;
+        run.input.from_front = true;
+        run_for(&run, KG_CAMERA_OFF, NULL, 1.0);
+        CHECK(run.largest_step < 0.12);
+        CHECK(run.figure.front == 1.0);
+        CHECK(run.figure.point[KG_L_HIP].x > 0.04 && run.figure.point[KG_R_HIP].x < -0.04);
+        for (int i = 0; i < KG_LANDMARK_COUNT; i++) {
+            CHECK_NEAR(run.figure.point[i].y, side.point[i].y, 1e-9);
+        }
+        run.input.from_front = false;
+        run_for(&run, KG_CAMERA_OFF, NULL, 1.0);
+        CHECK(difference(&run.figure, &side) < 1e-9);
+    }
+
+    /* With a camera at the side: the arm that is held out can be seen, the size stays. */
+    options.near_side = KG_RIGHT;
+    run_init(&run, 30.0);
+    run.input.from_front = true;
+    for (int knee = 0; knee <= 100; knee += 50) {
+        kg_synthetic_person(knee, knee, &options, ASPECT, image, world);
+        world[KG_L_WRIST].z = 0.7;
+        run.input.world = world;
+        run_for(&run, KG_CAMERA_PERSON, image, 2.0);
+        CHECK(run.figure.presence.state == KG_BODY_TRACKING);
+        CHECK_NEAR(run.figure.point[KG_L_WRIST].x, 0.7 / 1.36, 0.02);
+        CHECK_NEAR(run.figure.point[KG_L_SHOULDER].x, 0.18 / 1.36, 0.01);
+        {
+            kg_figure2d_view_t view = make_view(300.0, 400.0);
+            kg_figure2d_drawing_t drawing;
+
+            kg_figure2d_layout(&run.figure, &view, &drawing);
+            CHECK(!drawing.leg[0].known); /* no wrong angle from the shortened legs */
+            view.knee_deg[0] = knee;
+            kg_figure2d_layout(&run.figure, &view, &drawing);
+            CHECK(drawing.leg[0].known && drawing.leg[0].angle_deg == knee);
+        }
+    }
+    run.largest_step = 0.0;
+    run.input.from_front = false;
+    run_for(&run, KG_CAMERA_PERSON, image, 1.0);
+    CHECK(run.figure.presence.state == KG_BODY_TRACKING && run.figure.front < 0.01);
+    run.input.from_front = true;
+    run_for(&run, KG_CAMERA_PERSON, image, 1.0);
+    CHECK(run.largest_step < 0.15);
+    CHECK_NEAR(run.figure.point[KG_L_WRIST].x, 0.7 / 1.36, 0.02);
+
+    /* A frame without metres cannot be shown from the front. */
+    run.input.world = NULL;
+    run_for(&run, KG_CAMERA_PERSON, image, 3.0);
+    CHECK(run.figure.presence.state == KG_BODY_REST);
 }
 
 static void test_hidden_leg_follows(void)
@@ -579,7 +706,9 @@ int main(void)
     test_same_person_as_on_the_phone();
     test_person_options();
     test_lost_and_found();
+    test_standing_with_the_sitting_choice();
     test_encoders_drive_the_synthetic_person();
+    test_front();
     test_hidden_leg_follows();
     test_other_person_and_bad_numbers();
     test_tags_keep_off_the_head();

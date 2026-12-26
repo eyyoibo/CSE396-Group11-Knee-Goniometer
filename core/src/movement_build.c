@@ -192,7 +192,9 @@ static kg_build_result_t choose_legs(recording_t *rec, kg_movement_legs_t *legs,
     if (*legs == KG_LEGS_AUTO) {
         *legs = KG_LEGS_BOTH;
         for (int s = KG_LEFT; s <= KG_RIGHT; s++) {
-            const bool resting = moved[s] < KG_MIN_RANGE_DEG && moved[s] < 0.3 * moved[1 - s];
+            /* only beside a leg that moved: in a held pose both are still */
+            const bool resting = moved[s] < KG_MIN_RANGE_DEG && moved[1 - s] >= KG_MIN_RANGE_DEG
+                                 && moved[s] < 0.3 * moved[1 - s];
 
             if (!measured[s] || resting) {
                 *legs = s == KG_LEFT ? KG_LEGS_RIGHT : KG_LEGS_LEFT;

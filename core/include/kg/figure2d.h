@@ -158,6 +158,21 @@ void kg_synthetic_person(double left_knee_deg, double right_knee_deg,
                          kg_landmark_t image[KG_LANDMARK_COUNT],
                          kg_landmark_t world[KG_LANDMARK_COUNT]);
 
+/**
+ * @brief Turns a person about the vertical until they face the viewer.
+ *
+ * The hips and shoulders say where the person looks, so it does not matter from
+ * which side the camera sees them. The left side of the person comes to the right,
+ * as for somebody who stands opposite. From a camera at the side the widths come
+ * from its depth, which is less exact than what lies in the picture.
+ *
+ * @param world Landmarks in metres, see kg_synthetic_person().
+ * @param out x to the right and y down, metres from the middle of the hips.
+ * @return False if the hips and shoulders do not show a direction.
+ */
+bool kg_front_points(const kg_landmark_t world[KG_LANDMARK_COUNT],
+                     kg_vec2_t out[KG_LANDMARK_COUNT]);
+
 /* ------------------------------------------------------- the moving figure */
 
 /** One displayed frame of the 2D figure. */
@@ -165,6 +180,9 @@ typedef struct {
     double t; /**< Seconds, see kg_side_input_t */
     kg_camera_event_t camera;
     const kg_landmark_t *image; /**< Needed for KG_CAMERA_PERSON */
+    /** Show the person from the front, whatever the camera sees; needs world. */
+    bool from_front;
+    const kg_landmark_t *world; /**< Landmarks in metres, only used for from_front */
     double aspect;
     double knee_deg[2];       /**< Encoder angles, NaN = none */
     bool knees_from_encoders; /**< Show knee_deg where it is a number */
@@ -194,6 +212,7 @@ typedef struct {
     bool gate[KG_LANDMARK_COUNT];
     bool primed;
     int knee_source;    /**< See kg_side_pose_t */
+    bool from_front;    /**< The view of the last update */
     kg_one_euro_t smooth[KG_LANDMARK_COUNT][2]; /**< Against the jitter of the landmarks */
     kg_fit_t fit;       /**< Picture to body units */
     double fit_clock;   /**< Clock of the last followed frame, NaN = no fit */
@@ -218,6 +237,7 @@ typedef struct {
     /**
      * Side to which each knee bends, see kg_bend_sign(). It moves between -1 and
      * 1 within a quarter of a second, so a shank never jumps to the other side.
+     * In the view from the front it says on which side of the knee its tag is.
      */
     double bend[2];
     /**
@@ -232,6 +252,9 @@ void kg_figure2d_init(kg_figure2d_t *figure);
 
 /** @brief Forgets the person; the next update starts from the synthetic one. */
 void kg_figure2d_reset(kg_figure2d_t *figure);
+
+/** @brief The side of the shown person that is towards the viewer: this leg is drawn on top. */
+kg_side_t kg_figure2d_near(const kg_figure2d_t *figure);
 
 /** @brief One displayed frame; the result is figure->point and figure->opacity. */
 void kg_figure2d_update(kg_figure2d_t *figure, const kg_figure2d_input_t *input);

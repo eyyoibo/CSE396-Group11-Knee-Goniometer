@@ -141,6 +141,77 @@ static void test_files(void)
     CHECK(read_all("\xEF\xBB", rows, &damaged) == -1);
 }
 
+/** Two cameras: the writer's rows come back, and each camera is compared with its own leg. */
+static void test_two_cameras(void)
+{
+    static const kg_session_row_t row = { 1000, 1, 10, 20, 50.0, 30.0, KG_LEFT, 52.0, 1.5, 0.9,
+                                          true };
+    static const kg_session_camera_t second = { KG_RIGHT, 29.0, NAN, 0.8, true };
+    static const kg_session_camera_t none = { KG_SIDE_NONE, NAN, NAN, NAN, false };
+    char text[1024] = KG_SESSION_CSV_HEADER KG_SESSION_CSV_SECOND_HEADER "\r\n";
+    kg_session_reader_t reader;
+    kg_session_row_t back;
+    char *end;
+
+    for (int i = 0; i < 2; i++) {
+        end = text + strlen(text);
+        CHECK(kg_session_csv_row(&row, 4, end, KG_SESSION_CSV_ROW_MAX) == KG_OK);
+        end += strlen(end);
+        CHECK(kg_session_csv_second(i == 0 ? &second : &none, end, KG_SESSION_CSV_ROW_MAX)
+              == KG_OK);
+        strcat(end, "\r\n");
+    }
+    CHECK(strstr(text, "left,52.000,1.500,0.900,1,right,29.000,,0.800,1\r\n") != NULL);
+    CHECK(strstr(text, ",1,,,,,0\r\n") != NULL);
+    strcat(text, "1040,3,10,20,1,2,left,1,2,0.9,1,right,5"); /* cut by a crash */
+
+    CHECK(kg_session_reader_init(&reader, text, strlen(text)) == KG_OK);
+    CHECK(reader.columns == KG_SESSION_CSV_TWO_CAMERAS);
+    CHECK(kg_session_reader_next(&reader, &back) && same_row(&back, &row, 1e-9));
+    CHECK(reader.second.side == KG_RIGHT && reader.second.angle == 29.0 && reader.second.valid);
+    CHECK(isnan(reader.second.ankle) && reader.second.visibility == 0.8);
+    CHECK(kg_session_reader_next(&reader, &back) && same_row(&back, &row, 1e-9));
+    CHECK(reader.second.side == KG_SIDE_NONE && !reader.second.valid);
+    CHECK(!kg_session_reader_next(&reader, &back) && reader.damaged == 1);
+
+    CHECK(kg_session_csv_second(&second, text, 5) == KG_ERR_SIZE);
+    CHECK(kg_session_csv_second(NULL, text, 100) == KG_ERR_ARGUMENT);
+
+    const double ms[2] = { 1000, 1020 }, seq[2] = { 1, 2 }, count[2] = { 0, 0 };
+    const double left[2] = { 50, 60 }, right[2] = { 30, 40 };
+    const double side[2] = { KG_LEFT, KG_LEFT }, angle[2] = { 52, 63 }, valid[2] = { 1, 1 };
+    const double side2[2] = { KG_RIGHT, KG_SIDE_NONE }, angle2[2] = { 29, NAN };
+    const double valid2[2] = { 1, 0 };
+    kg_session_columns_t columns = { .count = 2,
+                                     .timestamp_ms = ms,
+                                     .seq = seq,
+                                     .left_count = count,
+                                     .right_count = count,
+                                     .left_angle = left,
+                                     .right_angle = right,
+                                     .camera_side = side,
+                                     .camera_angle = angle,
+                                     .camera_ankle = angle,
+                                     .visibility = valid,
+                                     .valid = valid };
+    double encoder[4];
+    double camera[4];
+    kg_session_summary_t s;
+
+    CHECK(kg_session_pair_count(&columns) == 2);
+    columns.second_side = side2;
+    columns.second_angle = columns.second_ankle = angle2;
+    columns.second_visibility = columns.second_valid = valid2;
+    CHECK(kg_session_pair_count(&columns) == 4);
+    kg_session_pairs(&columns, encoder, camera);
+    CHECK(encoder[0] == 50 && camera[0] == 52 && encoder[1] == 60 && camera[1] == 63);
+    CHECK(encoder[2] == 30 && camera[2] == 29 && isnan(encoder[3]) && isnan(camera[3]));
+    kg_session_summary(&columns, encoder, camera, &s);
+    CHECK(s.rows == 2 && s.agreement.n == 3 && s.camera_side == KG_LEFT);
+    CHECK(s.camera_pairs[KG_LEFT] == 2 && s.camera_pairs[KG_RIGHT] == 1);
+    CHECK_NEAR(s.agreement.bias, 4.0 / 3.0, 1e-12);
+}
+
 /** Columns of a few rows, filled by the tests. */
 typedef struct {
     double value[11][ROWS_MAX];
@@ -164,8 +235,11 @@ static void add(table_t *table, double ms, double seq, double left, double right
 static kg_session_summary_t summarise(table_t *table)
 {
     double(*v)[ROWS_MAX] = table->value;
-    const kg_session_columns_t columns = { table->count, v[0], v[1], v[2], v[3], v[4],
-                                           v[5],         v[6], v[7], v[8], v[9], v[10] };
+    const kg_session_columns_t columns = {
+        .count = table->count, .timestamp_ms = v[0], .seq = v[1],          .left_count = v[2],
+        .right_count = v[3],   .left_angle = v[4],   .right_angle = v[5],  .camera_side = v[6],
+        .camera_angle = v[7],  .camera_ankle = v[8], .visibility = v[9],   .valid = v[10],
+    };
     kg_session_summary_t summary;
 
     kg_session_time(&columns, table->seconds);
@@ -259,6 +333,7 @@ int main(void)
     test_round_trip();
     test_damaged_rows();
     test_files();
+    test_two_cameras();
     test_summary();
     test_counter_wrap();
     test_empty_sessions();

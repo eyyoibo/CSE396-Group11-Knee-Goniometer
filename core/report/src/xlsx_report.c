@@ -16,6 +16,7 @@
 #define COLOR_LEFT 0x1AA3D9
 #define COLOR_RIGHT 0xD9822B
 #define COLOR_CAMERA 0xE0508C
+#define COLOR_CAMERA_2 0x7D6BE8
 #define COLOR_LINES 0x37474F
 #define COLOR_GRID 0xD9DEE2
 #define COLOR_HEADER 0xE8EEF2
@@ -32,7 +33,9 @@ enum {
     COLUMN_TIME = 11,
     COLUMN_CAMERA = 12,
     COLUMN_MEAN = 13,
-    COLUMN_DIFFERENCE = 14
+    COLUMN_DIFFERENCE = 14,
+    COLUMN_SECOND = 15, /* the five cells of the second camera, and the same three results */
+    COLUMN_SECOND_CAMERA = 20
 };
 
 /** Columns of the sheet Summary. */
@@ -103,6 +106,22 @@ static void write_number(lxw_worksheet *sheet, lxw_row_t row, lxw_col_t column, 
 
 /* -------------------------------------------------------------- sheet Data */
 
+static void write_side(lxw_worksheet *sheet, lxw_row_t row, lxw_col_t column, double side)
+{
+    if (side == KG_LEFT || side == KG_RIGHT) {
+        worksheet_write_string(sheet, row, column, side == KG_LEFT ? "left" : "right", NULL);
+    }
+}
+
+/** Valid camera angle, mean and difference: three columns from @p column on. */
+static void write_pair(lxw_worksheet *sheet, lxw_row_t row, lxw_col_t column, double encoder,
+                       double camera, const formats_t *formats)
+{
+    write_number(sheet, row, column, camera, formats->decimals[3]);
+    write_number(sheet, row, column + 1, (encoder + camera) / 2.0, formats->decimals[3]);
+    write_number(sheet, row, column + 2, camera - encoder, formats->decimals[3]);
+}
+
 static void write_data(lxw_worksheet *sheet, const kg_session_report_t *report,
                        const formats_t *formats)
 {
@@ -120,12 +139,21 @@ static void write_data(lxw_worksheet *sheet, const kg_session_report_t *report,
         { "valid camera angle (deg)", 13, 3 },
         { "mean of encoder and camera (deg)", 17, 3 },
         { "camera - encoder (deg)", 13, 3 },
+        { "camera2_side", 13, 0 },         { "camera2_angle (deg)", 13, 3 },
+        { "camera2_ankle (deg)", 13, 3 }, { "camera2_visibility (0-1)", 15, 3 },
+        { "camera2_valid", 10, 0 },       { "valid camera 2 angle (deg)", 13, 3 },
+        { "mean of encoder and camera 2 (deg)", 17, 3 },
+        { "camera 2 - encoder (deg)", 13, 3 },
     };
     const kg_session_columns_t *c = &report->columns;
     const double *values[] = { c->timestamp_ms, c->seq,          c->left_count,   c->right_count,
                                c->left_angle,   c->right_angle,  c->camera_side,  c->camera_angle,
                                c->camera_ankle, c->visibility,   c->valid };
-    const int count = report->summary->agreement.n > 0 ? COLUMN_DIFFERENCE + 1 : COLUMN_TIME + 1;
+    const double *second[] = { c->second_side, c->second_angle, c->second_ankle,
+                               c->second_visibility, c->second_valid };
+    const int count = c->second_side != NULL             ? COLUMN_SECOND_CAMERA + 3
+                      : report->summary->agreement.n > 0 ? COLUMN_DIFFERENCE + 1
+                                                         : COLUMN_TIME + 1;
 
     worksheet_set_row(sheet, 0, 45, NULL);
     for (int i = 0; i < count; i++) {
@@ -133,7 +161,7 @@ static void write_data(lxw_worksheet *sheet, const kg_session_report_t *report,
 
         worksheet_set_column(sheet, column, column, columns[i].width, NULL);
         worksheet_write_string(sheet, 0, column, columns[i].title,
-                               i == COLUMN_SIDE ? formats->header : formats->header_right);
+                               i == COLUMN_SIDE || i == COLUMN_SECOND ? formats->header : formats->header_right);
     }
     worksheet_freeze_panes(sheet, 1, 0);
     worksheet_repeat_rows(sheet, 0, 0);
@@ -145,17 +173,22 @@ static void write_data(lxw_worksheet *sheet, const kg_session_report_t *report,
             if (column != COLUMN_SIDE) {
                 write_number(sheet, row, (lxw_col_t)column, values[column][i],
                              formats->decimals[columns[column].decimals]);
-            } else if (c->camera_side[i] == KG_LEFT || c->camera_side[i] == KG_RIGHT) {
-                worksheet_write_string(sheet, row, COLUMN_SIDE,
-                                       c->camera_side[i] == KG_LEFT ? "left" : "right", NULL);
+            } else {
+                write_side(sheet, row, COLUMN_SIDE, c->camera_side[i]);
             }
         }
         write_number(sheet, row, COLUMN_TIME, report->seconds[i], formats->decimals[3]);
-        write_number(sheet, row, COLUMN_CAMERA, report->camera[i], formats->decimals[3]);
-        write_number(sheet, row, COLUMN_MEAN, (report->encoder[i] + report->camera[i]) / 2.0,
-                     formats->decimals[3]);
-        write_number(sheet, row, COLUMN_DIFFERENCE, report->camera[i] - report->encoder[i],
-                     formats->decimals[3]);
+        write_pair(sheet, row, COLUMN_CAMERA, report->encoder[i], report->camera[i], formats);
+        if (c->second_side == NULL) {
+            continue;
+        }
+        write_side(sheet, row, COLUMN_SECOND, c->second_side[i]);
+        for (int k = 1; k < 5; k++) {
+            write_number(sheet, row, (lxw_col_t)(COLUMN_SECOND + k), second[k][i],
+                         formats->decimals[columns[COLUMN_SECOND + k].decimals]);
+        }
+        write_pair(sheet, row, COLUMN_SECOND_CAMERA, report->encoder[c->count + i],
+                   report->camera[c->count + i], formats);
     }
 }
 
@@ -224,7 +257,7 @@ static limits_t write_limits(lxw_worksheet *sheet, const kg_session_report_t *re
     if (!limits.present) {
         return limits;
     }
-    for (size_t i = 0; i < report->columns.count; i++) {
+    for (size_t i = 0; i < kg_session_pair_count(&report->columns); i++) {
         double mean = (report->encoder[i] + report->camera[i]) / 2.0;
 
         if (isfinite(mean)) {
@@ -304,6 +337,10 @@ static lxw_chart *angle_chart(lxw_workbook *workbook, const kg_session_report_t 
         add_line(chart, DATA, "Camera", 1, last, COLUMN_TIME, COLUMN_CAMERA, COLOR_CAMERA, 1.5f,
                  LXW_CHART_LINE_DASH_DASH);
     }
+    if (report->columns.second_side != NULL) {
+        add_line(chart, DATA, "Camera 2", 1, last, COLUMN_TIME, COLUMN_SECOND_CAMERA,
+                 COLOR_CAMERA_2, 1.5f, LXW_CHART_LINE_DASH_DASH);
+    }
     chart_axis_set_min(chart->x_axis, 0);
     if (report->seconds[last - 1] > 0) {
         chart_axis_set_max(chart->x_axis, ceil(report->seconds[last - 1]));
@@ -311,28 +348,41 @@ static lxw_chart *angle_chart(lxw_workbook *workbook, const kg_session_report_t 
     return chart;
 }
 
+/** The pairs that write_pair() put into the sheet from @p column on. */
+static void add_points(lxw_chart *chart, const char *name, lxw_row_t last, lxw_col_t column,
+                       lxw_color_t color)
+{
+    lxw_chart_series *points = chart_add_series(chart, NULL, NULL);
+    lxw_chart_fill fill = { .color = color };
+    lxw_chart_line none = { .none = LXW_TRUE };
+    lxw_chart_line marker_line = { .color = color, .width = 0.25f };
+
+    chart_series_set_categories(points, DATA, 1, column + 1, last, column + 1);
+    chart_series_set_values(points, DATA, 1, column + 2, last, column + 2);
+    chart_series_set_name(points, name);
+    chart_series_set_line(points, &none);
+    chart_series_set_marker_type(points, LXW_CHART_MARKER_CIRCLE);
+    chart_series_set_marker_size(points, 3);
+    chart_series_set_marker_fill(points, &fill);
+    chart_series_set_marker_line(points, &marker_line);
+}
+
 static lxw_chart *bland_altman_chart(lxw_workbook *workbook, const kg_session_report_t *report,
                                      limits_t limits)
 {
     lxw_chart *chart = workbook_add_chart(workbook, LXW_CHART_SCATTER);
-    lxw_chart_series *points = chart_add_series(chart, NULL, NULL);
-    lxw_chart_fill fill = { .color = COLOR_CAMERA };
-    lxw_chart_line none = { .none = LXW_TRUE };
-    lxw_chart_line marker_line = { .color = COLOR_CAMERA, .width = 0.25f };
     lxw_row_t last = (lxw_row_t)report->columns.count;
     lxw_row_t row = limits.first_row;
 
     style_chart(chart, "Bland-Altman: camera against encoder",
                 "Mean of encoder and camera angle (deg)", "Camera - encoder (deg)");
     chart_axis_set_num_format(chart->y_axis, "0.0");
-    chart_series_set_categories(points, DATA, 1, COLUMN_MEAN, last, COLUMN_MEAN);
-    chart_series_set_values(points, DATA, 1, COLUMN_DIFFERENCE, last, COLUMN_DIFFERENCE);
-    chart_series_set_name(points, "Pairs");
-    chart_series_set_line(points, &none);
-    chart_series_set_marker_type(points, LXW_CHART_MARKER_CIRCLE);
-    chart_series_set_marker_size(points, 3);
-    chart_series_set_marker_fill(points, &fill);
-    chart_series_set_marker_line(points, &marker_line);
+    if (report->columns.second_side == NULL) {
+        add_points(chart, "Pairs", last, COLUMN_CAMERA, COLOR_CAMERA);
+    } else {
+        add_points(chart, "Pairs, camera 1", last, COLUMN_CAMERA, COLOR_CAMERA);
+        add_points(chart, "Pairs, camera 2", last, COLUMN_SECOND_CAMERA, COLOR_CAMERA_2);
+    }
     chart_series_set_marker_type(add_line(chart, SUMMARY, "Bias", row, row + 1, 0, 1, COLOR_LINES,
                                           1.5f, LXW_CHART_LINE_DASH_SOLID),
                                  LXW_CHART_MARKER_NONE);
@@ -401,7 +451,10 @@ static const char *write_workbook(const kg_session_report_t *report, const char 
 
     error = workbook_close(workbook);
     *data = (char *)buffer;
-    return error == LXW_NO_ERROR && buffer != NULL ? NULL : lxw_strerror(error);
+    if (error != LXW_NO_ERROR) {
+        return lxw_strerror(error);
+    }
+    return buffer != NULL ? NULL : "The Excel file could not be created.";
 }
 
 const char *kg_xlsx_report(const kg_session_report_t *report, const char *temporary_folder,
