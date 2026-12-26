@@ -155,7 +155,8 @@ MSYS2 to run. Options, output and CSV files are those of the Python tools:
   `sessionId()` leaves empty labels out.
 - `kg_camera_pairer_next()` returns one pair per call; the pairs of the whole session
   stay with the caller, who passes them to `kg_agreement()`.
-- Reading a CSV back is not in libkg: the desktop never does it.
+- `kg_session_reader_t` (`session_summary.h`) reads a CSV back, also the 16 columns of a desktop
+  recording with two cameras; the phone writes 11.
 
 ## Camera contract
 

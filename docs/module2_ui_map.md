@@ -12,7 +12,7 @@ Frequency: **always** = during every measurement, **sometimes** = now and then,
 +--------------------------------------------------------------------------------+
 | Person [v] Task [SQUAT]  People Recordings Movements Guide | Camera Device ...  |
 +-------------+-------------------------------+----------------------+------------+
-| Left  Right |  Figure            [2D | 3D]  |  Camera picture      | Panel, one |
+| Left  Right | [2D | 3D]      [Side | Front] |  Camera picture      | Panel, one |
 |  0.0   0.0  |                               |                      | at a time: |
 | Encoder vs  |                               |                      | Camera,    |
 | camera      |                               |                      | Device,    |
@@ -43,7 +43,7 @@ charts now have.
 | Live values | Angles | always | top left |
 | | Raw counts | sometimes | chart Counts |
 | Camera | Start / Stop | always | command bar, key C; Esc stops |
-| | Source, Rescan | sometimes | panel Camera |
+| | Source, Rescan | sometimes | panel Camera; new: a second source for the other leg |
 | | Leg, smoothing | sometimes | panel Camera |
 | | Status text | sometimes | panel Camera and status bar |
 | | Latency, exposure, backend, rotation, metrics on raw or smoothed angle | set-up | Settings, Camera |
@@ -54,7 +54,8 @@ charts now have.
 | | Standing / Sitting | sometimes | above the figure |
 | | Knees from the encoders | set-up | Settings, View |
 | | Dragging a leg, double click (simulator) | sometimes | on the 2D figure |
-| Camera preview | Picture | always | next to the figure; can be hidden (Settings, View) |
+| | New: Side / Front | sometimes | upper right corner of the figure, key V; remembered |
+| Camera preview | Picture, with two cameras two | always | next to the figure; can be hidden (Settings, View) |
 | Link health | All nine values, Reset counters | sometimes | panel Device |
 | Recording | Start / Stop | always | command bar, key R |
 | | Subject | always | person selector; new persons in People |

@@ -39,8 +39,42 @@ Each entry: the question, the options, what was decided and why, how it turned o
   would have made 3D possible.
 - **Suggested order.** Two side cameras without 3D first, the laptop camera later, and the
   encoder decides whether 3D is better.
-- **Decision.** Put aside in favour of finishing the port to C. One camera from the side
-  measures the nearer leg. The idea stays open in issues 56 and 68 to 73.
+- **Decision, first.** Put aside in favour of finishing the port to C. One camera from the side
+  measures the nearer leg.
+- **Decision, December 2026.** The desktop program takes a **second camera without
+  calibration**. Each camera has its own thread and measures one leg; the second one always
+  takes the leg that the first one leaves. Each knee is compared with its own encoder, and a
+  recording has columns for both. For the figure the leg of the second camera is turned into the
+  view of the first one: hips and shoulders say how the person stands in each picture
+  (`kg/two_views.h`). If one camera fails, the other goes on alone.
+- **What this does not give.** The depth of each camera is still a guess of the model, so
+  neither angle gets more exact than with one camera. Triangulation needs calibrated cameras
+  and stays open in issues 69 to 73.
+- **The phone keeps one camera.** It has to be held or put somewhere, and Android phones do not
+  reliably open two cameras at the same time.
+- **Not measured yet.** Two real cameras at once: whether the USB bus carries both, and how many
+  pictures per second remain. The tests use simulated and fake cameras.
+
+## 1c. A camera at 45 degrees, and the figure from the front
+
+- **Idea.** Put the camera in front and to the side at 45 degrees, so that it sees both legs and
+  the program can show the person from the front too.
+- **Checked.** From the side the knee angle lies in the picture. At 45 degrees a part of the
+  bend points towards the camera, where a single camera only guesses. In the picture alone a knee
+  bent by 90 degrees in a squat (thigh and shank both 45 degrees from the vertical) looks like
+  71 degrees.
+- **Decision.** The figures got a switch **Side | Front**; the camera stays at the side for
+  measuring. From the front the program shows the angle as a number and draws no arc, because an
+  arc seen from the front would show another angle than the number.
+- **Limit.** The 3D figure bends arms and legs only forwards and backwards. An arm that waves to
+  the side moves in the 2D figure from the front, not in 3D.
+- **A shoulder for both views.** With the front view the shoulder of a raised arm showed: the arm
+  turns about the axis through both shoulders, so the round cap on top of the shoulder came to
+  lie below, beside the chest, as if the arm were cut off. The first repair, other joint weights
+  for the cap, looked right from the front and twisted the shoulder seen from the side. The
+  second one follows the body: the shoulder blade turns with a raised arm, so arm and cap move
+  towards the middle of the body. That is a movement in the depth of the side view, where nothing
+  changes its outline, and the joints keep their angles.
 
 ## 2. What the camera angle is compared with
 
@@ -249,7 +283,7 @@ What makes the movement look natural, without touching the measured angles:
 
 - **Muscles work.** Six groups on each side swell and flatten. The thigh of a leg that carries the
   body is tense, that of a sitting person is not until the shank is lifted.
-- **The shoulder goes up with the arm**, as collar bone and shoulder blade do.
+- **The shoulder goes up and inwards with the arm**, as collar bone and shoulder blade do.
 - **Bending forwards starts at the hips**; the back stays nearly straight.
 - **Arms hang relaxed**, with slightly bent elbows.
 

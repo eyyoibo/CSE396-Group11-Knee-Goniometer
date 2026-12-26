@@ -52,10 +52,15 @@ with the real thing yet:
       while sitting are not told apart, and a lunge in which only the front leg is seen is the
       weakest case.
 - [ ] **Usability test** (issue 97): two people who did not build the program.
-- [ ] **Two cameras** (issues 56, 58, 68 to 73): not started, the team put it aside.
+- [ ] **Two cameras** (issues 56, 58, 68 to 73): a second camera for the other leg works with
+      simulated cameras (`device/camera_set.hpp`, `kg/two_views.h`). Open: a try with two real
+      ones, then calibration and triangulation (69 to 73).
 - [ ] **Frame rate with a real camera** (issue 79): measure again.
 - [ ] **Hypothesis 2** of the README names a Spearman correlation; no program calculates it.
 - [ ] `docs/experiment_protocol.md` puts the camera at knee height and shows only the legs. The
       figure and the check of copied movements need the whole person, shoulders to feet. The team
       has to decide which of the two it wants for the experiments.
 - [ ] **Calibration page** of the camera guide: empty until the team decides how to calibrate.
+- [ ] **Small wishes** from the check of the desktop program: exchange movements as files; show the
+      new code of a person in old recordings after it was edited (they keep the old one); disable
+      Leg and Smoothing for the simulated camera, where they do nothing.
