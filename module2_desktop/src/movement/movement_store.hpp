@@ -49,9 +49,20 @@ public:
     /** Deletes the file. */
     bool remove(const QString &id);
 
+    /**
+     * Adds the movement of a file from somebody else, also from the phone app.
+     * If the name is taken it gets a number. Returns the id, empty = failed.
+     */
+    QString importFile(const QString &path);
+    /** Writes a movement to a file for somebody else. */
+    bool exportFile(const QString &id, const QString &path);
+    /** The name of the movement without what a file name must not have. */
+    static QString fileName(const kg_movement_t &movement);
+
 private:
     QString pathOf(const QString &id) const;
     bool save(const kg_movement_t &movement);
+    bool write(const kg_movement_t &movement, const QString &path);
     bool fail(const QString &message);
     void sort();
 

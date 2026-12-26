@@ -38,6 +38,8 @@ private:
     void showChosen();
     void editText();
     void removeChosen();
+    void openFile();
+    void saveFile();
 
     MovementStore *store_;
     QLineEdit *search_;
@@ -50,6 +52,8 @@ private:
     QPushButton *try_;
     QPushButton *edit_;
     QPushButton *remove_;
+    QPushButton *save_;
+    QString fileFolder_; ///< Where the last file was opened or saved
 };
 
 #endif // KG_DESKTOP_MOVEMENT_LIBRARY_PAGE_HPP

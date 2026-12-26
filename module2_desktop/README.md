@@ -58,6 +58,8 @@ wrong landmarks and a second person in the picture are left out (`kg/side_pose.h
 it a few times in front of the camera. *Try it*: a small 3D figure shows the movement, and the
 person who copies it gets a score out of 10 after every repetition and one sentence of advice.
 
+- *Save file* and *Open file* give a movement to somebody else, also to and from the phone app
+  (`.kgmove`).
 - The encoders judge the knee: shape, depth, tempo, left and right.
 - The camera checks that it was the same movement. A lunge or a seated leg extension with the
   same knee angles as a squat gets a low score. Without the camera the program says that the

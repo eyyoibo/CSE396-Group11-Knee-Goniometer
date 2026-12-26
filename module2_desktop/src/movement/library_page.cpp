@@ -9,6 +9,8 @@
 
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -54,8 +56,13 @@ LibraryPage::LibraryPage(MovementStore *store, const QString &characterFile, QWi
       description_(plainLabel()), facts_(plainLabel()),
       try_(button(tr("Try it"), tr("Do this movement and get points"), "tryIt")),
       edit_(button(tr("Edit text..."), QString(), "editText")),
-      remove_(button(tr("Delete..."), QString(), "deleteMovement"))
+      remove_(button(tr("Delete..."), QString(), "deleteMovement")),
+      save_(button(tr("Save file..."), tr("Save this movement as a file for somebody else"),
+                   "saveFile"))
 {
+    auto *open = button(tr("Open file..."),
+                        tr("Add a movement from a file, for example from the phone app"),
+                        "openFile");
     auto *record = button(tr("Record new"), tr("Do a movement yourself and keep it here"),
                           "recordNew");
 
@@ -83,7 +90,10 @@ LibraryPage::LibraryPage(MovementStore *store, const QString &characterFile, QWi
     left->addWidget(search_);
     left->addWidget(list_, 1);
     left->addWidget(problems_);
-    left->addWidget(record);
+    auto *add = new QHBoxLayout;
+    add->addWidget(record, 1);
+    add->addWidget(open);
+    left->addLayout(add);
 
     auto *text = new QWidget;
     auto *textLayout = new QVBoxLayout(text);
@@ -102,6 +112,7 @@ LibraryPage::LibraryPage(MovementStore *store, const QString &characterFile, QWi
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(edit_);
     buttons->addWidget(remove_);
+    buttons->addWidget(save_);
     buttons->addStretch(1);
     auto *right = new QVBoxLayout;
     right->addWidget(scroll, 1);
@@ -120,6 +131,8 @@ LibraryPage::LibraryPage(MovementStore *store, const QString &characterFile, QWi
     connect(try_, &QPushButton::clicked, this, [this] { emit tryRequested(chosen()); });
     connect(record, &QPushButton::clicked, this, &LibraryPage::recordRequested);
     connect(edit_, &QPushButton::clicked, this, &LibraryPage::editText);
+    connect(open, &QPushButton::clicked, this, &LibraryPage::openFile);
+    connect(save_, &QPushButton::clicked, this, &LibraryPage::saveFile);
     connect(remove_, &QPushButton::clicked, this, &LibraryPage::removeChosen);
     reload();
 }
@@ -183,6 +196,7 @@ void LibraryPage::showChosen()
     const bool own = movement != nullptr && !MovementStore::isExample(id);
 
     try_->setEnabled(movement != nullptr);
+    save_->setEnabled(movement != nullptr);
     edit_->setEnabled(own);
     remove_->setEnabled(own);
     const QString fixed = tr("The example belongs to the program and stays as it is");
@@ -265,4 +279,40 @@ void LibraryPage::removeChosen()
         QMessageBox::warning(this, tr("Delete movement"), store_->lastError());
     }
     reload();
+}
+
+void LibraryPage::openFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Open movement"), fileFolder_,
+        tr("Movements (*%1)").arg(QStringLiteral(KG_MOVEMENT_FILE_EXTENSION)));
+    if (path.isEmpty()) {
+        return;
+    }
+    fileFolder_ = QFileInfo(path).absolutePath();
+    const QString id = store_->importFile(path);
+    if (id.isEmpty()) {
+        QMessageBox::warning(this, tr("Open movement"), store_->lastError());
+        return;
+    }
+    reload(id);
+}
+
+void LibraryPage::saveFile()
+{
+    const kg_movement_t *movement = store_->find(chosen());
+    if (movement == nullptr) {
+        return;
+    }
+    const QString id = QString::fromLatin1(movement->id);
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("Save movement"), QDir(fileFolder_).filePath(MovementStore::fileName(*movement)),
+        tr("Movements (*%1)").arg(QStringLiteral(KG_MOVEMENT_FILE_EXTENSION)));
+    if (path.isEmpty()) {
+        return;
+    }
+    fileFolder_ = QFileInfo(path).absolutePath();
+    if (!store_->exportFile(id, path)) {
+        QMessageBox::warning(this, tr("Save movement"), store_->lastError());
+    }
 }

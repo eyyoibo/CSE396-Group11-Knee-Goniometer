@@ -61,6 +61,6 @@ with the real thing yet:
       figure and the check of copied movements need the whole person, shoulders to feet. The team
       has to decide which of the two it wants for the experiments.
 - [ ] **Calibration page** of the camera guide: empty until the team decides how to calibrate.
-- [ ] **Small wishes** from the check of the desktop program: exchange movements as files; show the
-      new code of a person in old recordings after it was edited (they keep the old one); disable
-      Leg and Smoothing for the simulated camera, where they do nothing.
+- [ ] **Small wishes** from the check of the desktop program: show the new code of a person in old
+      recordings after it was edited (they keep the old one); disable Leg and Smoothing for the
+      simulated camera, where they do nothing.

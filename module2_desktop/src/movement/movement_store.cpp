@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QUuid>
 #include <algorithm>
@@ -131,17 +132,22 @@ bool MovementStore::fail(const QString &message)
 
 bool MovementStore::save(const kg_movement_t &movement)
 {
-    QByteArray text(KG_MOVEMENT_FILE_CAPACITY + 1, Qt::Uninitialized);
-    size_t length = 0;
-
     if (!isNameFree(QString::fromUtf8(movement.name), movement.id)) {
         return fail(tr("There is already a movement with this name."));
     }
+    return write(movement, pathOf(movement.id));
+}
+
+bool MovementStore::write(const kg_movement_t &movement, const QString &path)
+{
+    QByteArray text(KG_MOVEMENT_FILE_CAPACITY + 1, Qt::Uninitialized);
+    size_t length = 0;
+
     if (kg_movement_write(&movement, text.data(), size_t(text.size()), &length) != KG_OK) {
         return fail(tr("This movement cannot be saved: a value is outside its limits."));
     }
-    QSaveFile file(pathOf(movement.id));
-    if (!QDir().mkpath(folder_) || !file.open(QIODevice::WriteOnly)
+    QSaveFile file(path);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()) || !file.open(QIODevice::WriteOnly)
         || file.write(text.constData(), qint64(length)) != qint64(length) || !file.commit()) {
         return fail(tr("The movement cannot be saved: %1").arg(file.errorString()));
     }
@@ -216,4 +222,57 @@ bool MovementStore::remove(const QString &id)
     movements_.erase(movements_.begin() + (old - movements_.data()));
     error_.clear();
     return true;
+}
+
+QString MovementStore::importFile(const QString &path)
+{
+    QFile file(path);
+    kg_movement_t movement;
+
+    if (!file.open(QIODevice::ReadOnly)) {
+        fail(tr("The file cannot be read: %1").arg(file.errorString()));
+        return QString();
+    }
+    const QByteArray text = file.read(KG_MOVEMENT_FILE_CAPACITY + 1);
+    if (kg_movement_read(text.constData(), size_t(text.size()), &movement) != KG_OK) {
+        fail(tr("This is not a movement of this program, or the file is damaged."));
+        return QString();
+    }
+    const QString id = QString::fromLatin1(movement.id);
+    if (find(id) != nullptr) {
+        fail(tr("This movement is already in the list: %1").arg(QString::fromUtf8(find(id)->name)));
+        return QString();
+    }
+    const QString name = QString::fromUtf8(movement.name);
+    const QByteArray description(movement.description);
+    for (int number = 2; !isNameFree(QString::fromUtf8(movement.name)); number++) {
+        const QString other = QStringLiteral("%1 (%2)").arg(name).arg(number);
+        if (kg_movement_set_text(&movement, other.toUtf8().constData(), description.constData())
+            != KG_OK) {
+            fail(tr("There is already a movement with this name."));
+            return QString();
+        }
+    }
+    return create(movement) ? id : QString();
+}
+
+bool MovementStore::exportFile(const QString &id, const QString &path)
+{
+    const kg_movement_t *movement = find(id);
+
+    return movement != nullptr ? write(*movement, path)
+                               : fail(tr("This movement does not exist any more."));
+}
+
+QString MovementStore::fileName(const kg_movement_t &movement)
+{
+    static const QRegularExpression forbidden(QStringLiteral("[\\x{0000}-\\x{001f}\\\\/:*?\"<>|]+"));
+    static const QRegularExpression dots(QStringLiteral("^\\.+|\\.+$"));
+    const QString name = QString::fromUtf8(movement.name)
+                             .replace(forbidden, QStringLiteral(" "))
+                             .simplified()
+                             .remove(dots)
+                             .left(60)
+                             .trimmed();
+    return (name.isEmpty() ? QStringLiteral("movement") : name) + kEnding;
 }

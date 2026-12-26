@@ -31,6 +31,12 @@ void write(const QString &path, const QByteArray &content)
     CHECK(file.open(QIODevice::WriteOnly) && file.write(content) == content.size());
 }
 
+QByteArray contentOf(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
 QStringList namesOf(const MovementStore &store)
 {
     QStringList names;
@@ -113,6 +119,38 @@ void testNoFolder(const QString &root)
     CHECK(store.movements().size() == 1);
 }
 
+/** A movement goes to somebody else as a file, and theirs come back. */
+void testExchange(const QString &root)
+{
+    MovementStore mine(root + "/mine");
+    MovementStore theirs(root + "/theirs");
+    const kg_movement_t squat = movementWith("Squat: 1/2 \"slow\"");
+    const QString path = root + '/' + MovementStore::fileName(squat);
+
+    CHECK(MovementStore::fileName(squat) == "Squat 1 2 slow.kgmove");
+    CHECK(MovementStore::fileName(movementWith("...")) == "movement.kgmove");
+    CHECK(mine.create(squat) && mine.exportFile(squat.id, path));
+    CHECK(theirs.importFile(path) == squat.id);
+    /* nothing got lost: their file is the same, byte by byte */
+    CHECK(theirs.exportFile(squat.id, root + "/back.kgmove"));
+    CHECK(contentOf(path).size() > 100 && contentOf(root + "/back.kgmove") == contentOf(path));
+    CHECK(theirs.importFile(path).isEmpty() && theirs.lastError().contains("already"));
+
+    MovementStore third(root + "/third"); // has another movement with this name
+    CHECK(third.create(movementWith("squat: 1/2 \"SLOW\"")));
+    CHECK(third.importFile(path) == squat.id);
+    CHECK(QString::fromUtf8(third.find(squat.id)->name) == "Squat: 1/2 \"slow\" (2)");
+    CHECK(MovementStore(root + "/third").movements().size() == 3);
+
+    write(root + "/bad.kgmove", "kgmove 1\nnonsense");
+    CHECK(theirs.importFile(root + "/bad.kgmove").isEmpty() && !theirs.lastError().isEmpty());
+    CHECK(theirs.importFile(root + "/missing.kgmove").isEmpty());
+    CHECK(theirs.importFile(path + "x").isEmpty());
+    CHECK(theirs.movements().size() == 2);
+    CHECK(!mine.exportFile("no-such-id", root + "/none.kgmove"));
+    CHECK(!QFile::exists(root + "/none.kgmove"));
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -125,5 +163,6 @@ int main(int argc, char **argv)
     testLifeCycle(root);
     testDamagedFiles(root);
     testNoFolder(root);
+    testExchange(root);
     return kg_test_result("test_movement_store");
 }
