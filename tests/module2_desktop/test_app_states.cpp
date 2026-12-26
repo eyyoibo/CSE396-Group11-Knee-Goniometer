@@ -7,6 +7,7 @@
  */
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -102,6 +103,20 @@ DeviceLink &linkOf(const MainWindow &window)
     return *window.findChild<DeviceLink *>();
 }
 
+/** Never a real port: this computer may have some, even with a board. */
+void connectSimulator(MainWindow &window)
+{
+    for (QComboBox *box : window.findChildren<QComboBox *>()) {
+        const int simulator = box->findData(DeviceLink::simulatorPort());
+        if (simulator >= 0) {
+            box->setCurrentIndex(simulator);
+            window.connectDevice();
+            return;
+        }
+    }
+    CHECK(!"there is no list of ports");
+}
+
 bool zeroIsSet(const MainWindow &window)
 {
     return waitFor([&] {
@@ -167,7 +182,7 @@ void test_silent_board()
     QTemporaryDir folder;
     MainWindow window(withCamera(folder));
     window.show();
-    window.connectDevice();
+    connectSimulator(window);
     window.toggleCamera();
     CHECK(zeroIsSet(window));
     CHECK(waitFor([&] { return valueOf(window, "MAE, 5 s") != kNone; }));
@@ -197,7 +212,7 @@ void test_after_disconnecting()
     QTemporaryDir folder;
     MainWindow window(withCamera(folder));
     window.show();
-    window.connectDevice();
+    connectSimulator(window);
     window.toggleCamera();
     CHECK(zeroIsSet(window));
     CHECK(waitFor([&] { return valueOf(window, "RMSE, 5 s") != kNone; }));
@@ -209,13 +224,13 @@ void test_after_disconnecting()
     }
     CHECK(valueOf(window, "Camera") != kNone);
 
-    window.connectDevice(); // the zero is set again; this time it is interrupted
+    connectSimulator(window); // the zero is set again; this time it is interrupted
     CHECK(waitFor([&] { return window.isZeroing(); }));
     CHECK(shows(window, "stand still"));
     window.disconnectDevice();
     CHECK(!shows(window, "stand still"));
 
-    window.connectDevice();
+    connectSimulator(window);
     CHECK(waitFor([&] { return window.isZeroing(); }));
     press(window, "Pause"); // nobody can stand still for a board that does not send
     CHECK(!window.isZeroing());
@@ -228,7 +243,7 @@ void test_zero_not_sent()
     QTemporaryDir folder;
     MainWindow window(environment(folder));
     window.show();
-    window.connectDevice();
+    connectSimulator(window);
     CHECK(zeroIsSet(window));
     window.toggleZeroing();
     CHECK(window.isZeroing());
@@ -254,7 +269,7 @@ void test_settings_and_zero()
     QTemporaryDir folder;
     MainWindow window(environment(folder));
     window.show();
-    window.connectDevice();
+    connectSimulator(window);
     CHECK(zeroIsSet(window));
 
     const auto change = [&](const char *button, const std::function<void(SettingsDialog &)> &work) {
