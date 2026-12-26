@@ -40,8 +40,8 @@
     { "name": "linux-sanitize", "configurePreset": "linux-sanitize" }
   ],
   "testPresets": [
-    { "name": "ucrt64", "configurePreset": "ucrt64", "output": { "outputOnFailure": true } },
-    { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true } },
-    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "output": { "outputOnFailure": true } }
+    { "name": "ucrt64", "configurePreset": "ucrt64", "output": { "outputOnFailure": true }, "execution": { "jobs": 4 } },
+    { "name": "linux", "configurePreset": "linux", "output": { "outputOnFailure": true }, "execution": { "jobs": 4 } },
+    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "output": { "outputOnFailure": true }, "execution": { "jobs": 4 } }
   ]
 }
