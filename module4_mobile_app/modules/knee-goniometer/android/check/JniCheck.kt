@@ -116,6 +116,7 @@ fun main() {
     for (i in 1..500) {
       val now = START_MS + 20 * i
       val size = LibKg.logPoll(log, now, wire, 33, event)
+      if (event.at(0).toInt() == end) return // the end of a transfer is noticed here
       if (size > 0) check(LibKg.boardCommand(board, wire, size - 1, 1000.0, 5.0) == 1) { "line" }
       val length = LibKg.boardPoll(board, 1000.0, sent)
       var at = 0
